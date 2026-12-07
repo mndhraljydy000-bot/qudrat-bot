@@ -60,6 +60,9 @@ DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 DEFAULT_RPD = int(os.environ.get("GEMINI_DEFAULT_RPD", "20"))
 DEFAULT_RPM = int(os.environ.get("GEMINI_DEFAULT_RPM", "2"))
 MAX_MODEL_ATTEMPTS = int(os.environ.get("GEMINI_MAX_PROJECT_ATTEMPTS", "9"))
+MAX_CONCURRENT_GEMINI_REQUESTS = max(
+    1, int(os.environ.get("GEMINI_MAX_CONCURRENT_REQUESTS", "3"))
+)
 
 MAX_TELEGRAM_TEXT = 3800
 MAX_CONTEXT_RECORDS = 12
@@ -100,6 +103,9 @@ class GeminiProjectPool:
         self._projects = []
         self._cursor = 0
         self._lock = threading.Lock()
+        self._request_semaphore = threading.BoundedSemaphore(
+            MAX_CONCURRENT_GEMINI_REQUESTS
+        )
 
         for slot in range(1, 10):
             key = os.environ.get(f"GEMINI_API_KEY_{slot}")
@@ -194,6 +200,12 @@ class GeminiProjectPool:
         return [p for p in ordered if p.slot not in excluded_slots]
 
     def generate(self, contents, config=None):
+        # Bound simultaneous Gemini calls to keep image/text memory use
+        # predictable on the small Render instance.
+        with self._request_semaphore:
+            return self._generate_unlimited(contents, config)
+
+    def _generate_unlimited(self, contents, config=None):
         if not self._projects:
             raise NoGeminiCapacity(
                 "No Gemini API project is configured. Add GEMINI_API_KEY_1."
