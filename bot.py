@@ -617,7 +617,7 @@ def solve_text_or_image(user_text, image_bytes=None, mime_type=None, parent_cont
         useful_caption = re.sub(
             r"[\s\.،,!?؟]+", " ", user_text.strip().lower()
         ).strip()
-        caption_word_count = len(re.findall(r"\\w+", useful_caption))
+        caption_word_count = len(re.findall(r"\w+", useful_caption))
         if (
             useful_caption in generic_captions
             or len(useful_caption) < 20
