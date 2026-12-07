@@ -541,14 +541,14 @@ def build_answer_prompt(user_text, records, parent_context=None):
                     history_lines.append(f"{role}: {content[:1800]}")
             if history_lines:
                 parent_block += (
-                    "\\nسجل المحادثة السابقة بالترتيب:\\n"
-                    + "\\n".join(history_lines)
-                    + "\\n"
+                    "\nسجل المحادثة السابقة بالترتيب:\n"
+                    + "\n".join(history_lines)
+                    + "\n"
                 )
 
         parent_block += (
             "تعامل مع الرسالة الحالية كسؤال متابعة على الإجابة السابقة، "
-            "إلا إذا أوضح الطالب أنه انتقل إلى سؤال جديد.\\n"
+            "إلا إذا أوضح الطالب أنه انتقل إلى سؤال جديد.\n"
         )
 
     section_instruction = ""
