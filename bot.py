@@ -580,9 +580,13 @@ def solve_text_or_image(user_text, image_bytes=None, mime_type=None, parent_cont
         generic_captions = {
             "حل", "حل السؤال", "حلها", "اشرح", "اشرح السؤال",
             "حل السؤال واشرح", "جاوب",
+            "حل السؤال أو الأسئلة الظاهرة في الصورة واشرح طريقة الحل",
+            "حل السؤال الموجود في الصورة واشرح طريقة الحل",
         }
-        useful_caption = user_text.strip()
-        if useful_caption.lower() in generic_captions or len(useful_caption) < 8:
+        useful_caption = re.sub(
+            r"[\\s\\.،,!?؟]+", " ", user_text.strip().lower()
+        ).strip()
+        if useful_caption in generic_captions or len(useful_caption) < 8:
             image_question_text, ocr_result = extract_problem_from_image(
                 image_bytes, mime_type or "image/jpeg"
             )
@@ -763,7 +767,9 @@ def send_answer(message, answer_text, meta, parent_context=None):
 
     sent = None
     for index, chunk in enumerate(chunks):
-        markup = build_feedback_keyboard("00000000-0000-0000-0000-000000000000") if index == len(chunks) - 1 else None
+        # Attach the feedback keyboard only after the answer row has been saved
+        # and its real UUID is available.
+        markup = None
 
         try:
             if index == 0:
@@ -809,15 +815,22 @@ def send_answer(message, answer_text, meta, parent_context=None):
     )
 
     # Replace the temporary callback token with the saved answer UUID.
-    if answer_row and answer_row.get("id"):
-        try:
+    try:
+        if answer_row and answer_row.get("id"):
             bot.edit_message_reply_markup(
                 message.chat.id,
                 sent.message_id,
                 reply_markup=build_feedback_keyboard(answer_row["id"]),
             )
-        except Exception as exc:
-            print("Feedback keyboard update failed:", type(exc).__name__)
+        else:
+            # No persistent answer ID means no functional feedback button.
+            bot.edit_message_reply_markup(
+                message.chat.id,
+                sent.message_id,
+                reply_markup=None,
+            )
+    except Exception as exc:
+        print("Feedback keyboard update failed:", type(exc).__name__)
 
     return sent
 
@@ -866,14 +879,29 @@ def handle_feedback_callback(call):
 
         bot.answer_callback_query(call.id, "تم تسجيل تقييمك. شكرًا لك.")
 
-        if rating == "incorrect":
+        if rating in ("incorrect", "needs_clarification"):
+            prompt_text = (
+                "ما الجزء الذي ترى أنه غير صحيح؟ اكتب ملاحظتك بالرد على هذه الرسالة."
+                if rating == "incorrect"
+                else "ما النقطة التي تحتاج إلى توضيح؟ اكتب ملاحظتك بالرد على هذه الرسالة."
+            )
             prompt = bot.send_message(
                 call.message.chat.id,
-                "ما الجزء الذي ترى أنه غير صحيح؟ اكتب ملاحظتك بالرد على هذه الرسالة.",
+                prompt_text,
                 reply_markup=tg_types.ForceReply(selective=True),
                 reply_to_message_id=call.message.message_id,
             )
             rows = upsert_result.data or []
+            if not rows:
+                rows = (
+                    supabase.table("answer_feedback")
+                    .select("id")
+                    .eq("answer_id", answer_id)
+                    .eq("telegram_user_id", call.from_user.id)
+                    .limit(1)
+                    .execute()
+                    .data or []
+                )
             if rows and rows[0].get("id"):
                 supabase.table("answer_feedback").update(
                     {"feedback_prompt_message_id": prompt.message_id}
@@ -1020,6 +1048,14 @@ def webhook():
         return "", 200
     except Exception as exc:
         print("Telegram update dispatch failed:", type(exc).__name__)
+        # Release the idempotency record only when the update could not be
+        # handed to the bot dispatcher, allowing Telegram's retry to work.
+        try:
+            supabase.table("processed_telegram_updates").delete().eq(
+                "update_id", update_id
+            ).execute()
+        except Exception:
+            pass
         return "Update processing error", 500
 
 
