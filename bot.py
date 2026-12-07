@@ -527,8 +527,28 @@ def build_answer_prompt(user_text, records, parent_context=None):
             "\nسياق الإجابة التي يرد عليها الطالب:\n"
             f"السؤال السابق: {parent_context.get('question_text', '')[:1500]}\n"
             f"إجابة البوت السابقة: {parent_context.get('answer_text', '')[:2500]}\n"
+        )
+
+        history = parent_context.get("conversation_context")
+        if isinstance(history, list) and history:
+            history_lines = []
+            for item in history[-8:]:
+                if not isinstance(item, dict):
+                    continue
+                role = "الطالب" if item.get("role") == "user" else "البوت"
+                content = str(item.get("content") or "").strip()
+                if content:
+                    history_lines.append(f"{role}: {content[:1800]}")
+            if history_lines:
+                parent_block += (
+                    "\\nسجل المحادثة السابقة بالترتيب:\\n"
+                    + "\\n".join(history_lines)
+                    + "\\n"
+                )
+
+        parent_block += (
             "تعامل مع الرسالة الحالية كسؤال متابعة على الإجابة السابقة، "
-            "إلا إذا أوضح الطالب أنه انتقل إلى سؤال جديد.\n"
+            "إلا إذا أوضح الطالب أنه انتقل إلى سؤال جديد.\\n"
         )
 
     section_instruction = ""
