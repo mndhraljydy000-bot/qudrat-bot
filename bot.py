@@ -584,7 +584,7 @@ def solve_text_or_image(user_text, image_bytes=None, mime_type=None, parent_cont
             "حل السؤال الموجود في الصورة واشرح طريقة الحل",
         }
         useful_caption = re.sub(
-            r"[\\s\\.،,!?؟]+", " ", user_text.strip().lower()
+            r"[\s\.،,!?؟]+", " ", user_text.strip().lower()
         ).strip()
         if useful_caption in generic_captions or len(useful_caption) < 8:
             image_question_text, ocr_result = extract_problem_from_image(
