@@ -2,6 +2,7 @@ import os
 import sys
 import re
 import json
+import math
 import html
 import base64
 import mimetypes
@@ -85,6 +86,7 @@ class GeminiProject:
     model: str
     daily_limit: int
     rpm_limit: int
+    tpm_limit: int
     client: Any
 
 
@@ -109,8 +111,11 @@ class GeminiProjectPool:
             model = os.environ.get(f"GEMINI_MODEL_{slot}", DEFAULT_MODEL)
             daily_limit = int(os.environ.get(f"GEMINI_RPD_{slot}", str(DEFAULT_RPD)))
             rpm_limit = int(os.environ.get(f"GEMINI_RPM_{slot}", str(DEFAULT_RPM)))
+            # 0 disables TPM reservation until the project's exact value is
+            # checked in AI Studio. The estimated token count is still stored.
+            tpm_limit = int(os.environ.get(f"GEMINI_TPM_{slot}", os.environ.get("GEMINI_DEFAULT_TPM", "0")))
 
-            if daily_limit < 1 or rpm_limit < 1:
+            if daily_limit < 1 or rpm_limit < 1 or tpm_limit < 0:
                 print(f"Gemini slot {slot} disabled: invalid software limits.")
                 continue
 
@@ -121,6 +126,7 @@ class GeminiProjectPool:
                     model=model,
                     daily_limit=daily_limit,
                     rpm_limit=rpm_limit,
+                    tpm_limit=tpm_limit,
                     client=genai.Client(api_key=key),
                 )
             )
@@ -131,7 +137,27 @@ class GeminiProjectPool:
             [p.slot for p in self._projects],
         )
 
-    def _reserve(self, project: GeminiProject) -> bool:
+    def _estimate_tokens(self, contents, config=None) -> int:
+        text_chars = 0
+        image_count = 0
+
+        for item in contents if isinstance(contents, list) else [contents]:
+            if isinstance(item, str):
+                text_chars += len(item)
+            elif getattr(item, "inline_data", None) is not None:
+                image_count += 1
+
+        output_tokens = getattr(config, "max_output_tokens", None) or int(
+            os.environ.get("GEMINI_MAX_OUTPUT_TOKENS", "1800")
+        )
+        image_tokens = int(os.environ.get("GEMINI_IMAGE_TOKEN_ESTIMATE", "3072"))
+
+        # Conservative approximation; configure TPM from AI Studio for each
+        # project. It is not Google's tokenizer and is used for admission only.
+        estimated = math.ceil(text_chars / 3.5) + image_count * image_tokens + output_tokens
+        return max(1, int(estimated))
+
+    def _reserve(self, project: GeminiProject, token_estimate: int) -> bool:
         result = supabase.rpc(
             "reserve_gemini_request",
             {
@@ -139,6 +165,8 @@ class GeminiProjectPool:
                 "p_model": project.model,
                 "p_daily_limit": project.daily_limit,
                 "p_rpm_limit": project.rpm_limit,
+                "p_tpm_limit": project.tpm_limit,
+                "p_token_estimate": token_estimate,
             },
         ).execute()
 
@@ -170,6 +198,7 @@ class GeminiProjectPool:
                 "No Gemini API project is configured. Add GEMINI_API_KEY_1."
             )
 
+        token_estimate = self._estimate_tokens(contents, config)
         excluded = set()
         last_error = None
         attempts = min(MAX_MODEL_ATTEMPTS, len(self._projects))
@@ -179,7 +208,7 @@ class GeminiProjectPool:
 
             for project in self._candidate_order(excluded):
                 try:
-                    if self._reserve(project):
+                    if self._reserve(project, token_estimate):
                         reserved_project = project
                         break
                     excluded.add(project.slot)
