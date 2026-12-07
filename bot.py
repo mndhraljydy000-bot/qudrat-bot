@@ -59,7 +59,7 @@ DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 # each project's real limits in Google AI Studio.
 DEFAULT_RPD = int(os.environ.get("GEMINI_DEFAULT_RPD", "20"))
 DEFAULT_RPM = int(os.environ.get("GEMINI_DEFAULT_RPM", "2"))
-MAX_MODEL_ATTEMPTS = int(os.environ.get("GEMINI_MAX_PROJECT_ATTEMPTS", "3"))
+MAX_MODEL_ATTEMPTS = int(os.environ.get("GEMINI_MAX_PROJECT_ATTEMPTS", "9"))
 
 MAX_TELEGRAM_TEXT = 3800
 MAX_CONTEXT_RECORDS = 12
@@ -801,19 +801,16 @@ def send_answer(message, answer_text, meta, parent_context=None):
     if not chunks:
         chunks = ["لم أتمكن من تكوين إجابة واضحة. أعد إرسال السؤال بصورة أوضح."]
 
-    sent = None
-    for index, chunk in enumerate(chunks):
-        # Attach the feedback keyboard only after the answer row has been saved
-        # and its real UUID is available.
-        markup = None
+    sent_messages = []
+    reply_anchor_id = message.message_id
 
+    for index, chunk in enumerate(chunks):
         try:
             if index == 0:
                 sent = bot.reply_to(
                     message,
                     chunk,
                     parse_mode="HTML",
-                    reply_markup=markup,
                     allow_sending_without_reply=True,
                 )
             else:
@@ -821,8 +818,7 @@ def send_answer(message, answer_text, meta, parent_context=None):
                     message.chat.id,
                     chunk,
                     parse_mode=None,
-                    reply_to_message_id=sent.message_id if sent else message.message_id,
-                    reply_markup=markup,
+                    reply_to_message_id=reply_anchor_id,
                     allow_sending_without_reply=True,
                 )
         except Exception as exc:
@@ -836,39 +832,46 @@ def send_answer(message, answer_text, meta, parent_context=None):
                     message.chat.id,
                     plain,
                     parse_mode=None,
-                    reply_to_message_id=sent.message_id if sent else message.message_id,
+                    reply_to_message_id=reply_anchor_id,
+                    allow_sending_without_reply=True,
                 )
 
-    if not sent:
+        if not sent:
+            continue
+
+        sent_messages.append(sent)
+        reply_anchor_id = sent.message_id
+
+    if not sent_messages:
         return None
 
-    answer_row = persist_answer(
-        message,
-        sent.message_id,
-        answer_text,
-        meta,
-        parent_context=parent_context,
-    )
+    # Persist every chunk so a student can reply to any part of a long answer.
+    # The full answer is stored in each row to reconstruct the same context.
+    final_answer_row = None
+    for index, sent in enumerate(sent_messages):
+        answer_row = persist_answer(
+            message,
+            sent.message_id,
+            answer_text,
+            meta,
+            parent_context=parent_context,
+        )
 
-    # Replace the temporary callback token with the saved answer UUID.
-    try:
-        if answer_row and answer_row.get("id"):
-            bot.edit_message_reply_markup(
-                message.chat.id,
-                sent.message_id,
-                reply_markup=build_feedback_keyboard(answer_row["id"]),
-            )
-        else:
-            # No persistent answer ID means no functional feedback button.
-            bot.edit_message_reply_markup(
-                message.chat.id,
-                sent.message_id,
-                reply_markup=None,
-            )
-    except Exception as exc:
-        print("Feedback keyboard update failed:", type(exc).__name__)
+        # Keep one feedback keyboard for the complete multi-part answer.
+        # The last Telegram message is the canonical point for rating.
+        if index == len(sent_messages) - 1:
+            final_answer_row = answer_row
+            try:
+                if answer_row and answer_row.get("id"):
+                    bot.edit_message_reply_markup(
+                        message.chat.id,
+                        sent.message_id,
+                        reply_markup=build_feedback_keyboard(answer_row["id"]),
+                    )
+            except Exception as exc:
+                print("Feedback keyboard update failed:", type(exc).__name__)
 
-    return sent
+    return sent_messages[-1]
 
 
 @bot.callback_query_handler(func=lambda call: bool(call.data and call.data.startswith("qfb:")))
@@ -903,7 +906,6 @@ def handle_feedback_callback(call):
             "telegram_chat_id": call.message.chat.id,
             "telegram_user_id": call.from_user.id,
             "rating": rating,
-            "comment": None,
             "review_status": "pending",
             "feedback_prompt_message_id": None,
         }
