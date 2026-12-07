@@ -28,8 +28,9 @@ jobs:
           GEMINI_API_KEY_1: "not-a-real-api-key"
         run: |
           python - <<'PY'
+          import threading
+          from types import SimpleNamespace
           import bot
-          from telebot import types
 
           assert bot.gemini_pool._estimate_tokens(["اختبار نصي"], None) > 0
           assert len(bot.split_telegram_text("أ" * 8000)) >= 2
@@ -42,5 +43,42 @@ jobs:
           sample = bot.fix_bidi("<pre>اختبار عربي 123</pre>")
           assert "<pre>" in sample and "</pre>" in sample
 
-          print("Qudrat helper smoke tests passed")
+          class FakeModels:
+              def generate_content(self, **kwargs):
+                  return SimpleNamespace(text="ok")
+
+          pool = bot.GeminiProjectPool()
+          pool._projects = [
+              bot.GeminiProject(
+                  slot=i,
+                  api_key="dummy",
+                  model="fake-model",
+                  daily_limit=20,
+                  rpm_limit=2,
+                  tpm_limit=0,
+                  client=SimpleNamespace(models=FakeModels()),
+              )
+              for i in range(1, 4)
+          ]
+          pool._reserve = lambda project, token_estimate: True
+
+          barrier = threading.Barrier(3)
+          slots = []
+
+          def worker():
+              barrier.wait()
+              result = pool.generate(
+                  ["parallel test"],
+                  config=SimpleNamespace(max_output_tokens=10),
+              )
+              slots.append(result["project_slot"])
+
+          threads = [threading.Thread(target=worker) for _ in range(3)]
+          for thread in threads:
+              thread.start()
+          for thread in threads:
+              thread.join()
+
+          assert len(slots) == 3 and len(set(slots)) == 3, slots
+          print("Qudrat helper and three-project concurrency smoke tests passed")
           PY
