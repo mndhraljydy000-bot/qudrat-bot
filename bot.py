@@ -154,14 +154,16 @@ class GeminiProjectPool:
             elif getattr(item, "inline_data", None) is not None:
                 image_count += 1
 
-        output_tokens = getattr(config, "max_output_tokens", None) or int(
-            os.environ.get("GEMINI_MAX_OUTPUT_TOKENS", "1800")
+        image_tokens = int(os.environ.get("GEMINI_IMAGE_TOKEN_ESTIMATE", "4096"))
+        chars_per_input_token = float(
+            os.environ.get("GEMINI_CHARS_PER_INPUT_TOKEN", "2.5")
         )
-        image_tokens = int(os.environ.get("GEMINI_IMAGE_TOKEN_ESTIMATE", "3072"))
+        if chars_per_input_token <= 0:
+            chars_per_input_token = 2.5
 
-        # Conservative approximation; configure TPM from AI Studio for each
-        # project. It is not Google's tokenizer and is used for admission only.
-        estimated = math.ceil(text_chars / 3.5) + image_count * image_tokens + output_tokens
+        # Gemini TPM is an input-token limit. This is a conservative local
+        # estimate, not Google's tokenizer; actual per-project TPM is configurable.
+        estimated = math.ceil(text_chars / chars_per_input_token) + image_count * image_tokens
         return max(1, int(estimated))
 
     def _reserve(self, project: GeminiProject, token_estimate: int) -> bool:
@@ -265,7 +267,7 @@ class GeminiProjectPool:
 
                 # Try another independent project only for capacity or transient
                 # service errors. Invalid requests/configuration are not retried.
-                if code in (429, 500, 502, 503, 504):
+                if code in (401, 403, 429, 500, 502, 503, 504):
                     excluded.add(reserved_project.slot)
                     continue
                 raise
