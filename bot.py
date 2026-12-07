@@ -7,6 +7,7 @@ import html
 import base64
 import mimetypes
 import threading
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -387,6 +388,7 @@ def retrieve_parent_answer(message):
             .select("*")
             .eq("telegram_chat_id", message.chat.id)
             .eq("bot_message_id", reply.message_id)
+            .gt("expires_at", datetime.now(timezone.utc).isoformat())
             .limit(1)
             .execute()
         )
@@ -615,7 +617,12 @@ def solve_text_or_image(user_text, image_bytes=None, mime_type=None, parent_cont
         useful_caption = re.sub(
             r"[\s\.،,!?؟]+", " ", user_text.strip().lower()
         ).strip()
-        if useful_caption in generic_captions or len(useful_caption) < 8:
+        caption_word_count = len(re.findall(r"\\w+", useful_caption))
+        if (
+            useful_caption in generic_captions
+            or len(useful_caption) < 20
+            or caption_word_count <= 4
+        ):
             image_question_text, ocr_result = extract_problem_from_image(
                 image_bytes, mime_type or "image/jpeg"
             )
