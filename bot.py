@@ -43,7 +43,7 @@ def fix_bidi(text):
 
 
 def search_similar_questions(query_text):
-    """Search Al-Moaser only and include source page metadata."""
+    """Search enabled quantitative books and include source page metadata."""
     return search_source_questions(supabase, query_text, match_count=3)
 
 def ask_gemini(
@@ -89,7 +89,7 @@ def ask_gemini(
             ])
         for index, source_image in enumerate(source_images or [], start=1):
             contents.extend([
-                f"صورة صفحة المصدر رقم {index} من كتاب المعاصر — صفحة المسح {source_image.get('scan_page')}. هذه صفحة مرجعية وليست صورة الطالب.",
+                f"صورة صفحة المصدر رقم {index} من كتاب {source_image.get('book_name', 'المصدر')} — صفحة المسح {source_image.get('scan_page')}. هذه صفحة مرجعية وليست صورة الطالب.",
                 types.Part.from_bytes(
                     data=source_image["image_bytes"],
                     mime_type=source_image.get("mime_type", "image/png"),
