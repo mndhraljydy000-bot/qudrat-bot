@@ -7,21 +7,21 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 BUCKET_NAME = "qudrat-source-pages"
-ALLOWED_SOURCE = "muaser"
+ALLOWED_SOURCES = ("muaser", "einstein")
 MAX_SOURCE_IMAGES = 1
 _IMAGE_CACHE_LIMIT = 1
 _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
-_VALID_PATH = re.compile(r"^muaser/muaser_p\d{3}\.png$")
+_VALID_PATH = re.compile(r"^(?:muaser/muaser_p\d{3}|einstein/einstein_p\d{3})\.png$")
 
 def search_source_questions(supabase_client: Any, query_text: str, match_count: int = 3) -> List[Dict[str, Any]]:
-    """Search source-aware RPC, restricted to Al-Moaser."""
+    """Search source-aware RPC across the enabled quantitative source books."""
     if not isinstance(query_text, str) or not query_text.strip():
         return []
     safe_count = max(1, min(int(match_count or 3), 5))
     try:
         response = supabase_client.rpc(
-            "search_qudrat_questions_for_source",
-            {"query_text": query_text.strip(), "match_count": safe_count, "source_code_filter": ALLOWED_SOURCE},
+            "search_qudrat_questions_for_sources",
+            {"query_text": query_text.strip(), "match_count": safe_count, "source_code_filters": list(ALLOWED_SOURCES)},
         ).execute()
         rows = getattr(response, "data", None)
         return rows if isinstance(rows, list) else []
@@ -54,7 +54,11 @@ def load_source_images(
     similar_questions: Optional[Iterable[Dict[str, Any]]],
     max_images: int = MAX_SOURCE_IMAGES,
 ) -> List[Dict[str, Any]]:
-    """Load at most one relevant private Moaser page image, only when needed."""
+    """Load at most one relevant private source-page image per request.
+
+Moaser images remain selective (needs_image=true). Einstein currently lacks
+populated needs_image flags, so its matched page image is loaded automatically.
+"""
     if not similar_questions:
         return []
     limit = max(0, min(int(max_images), MAX_SOURCE_IMAGES))
@@ -65,9 +69,13 @@ def load_source_images(
     for question in similar_questions:
         if not isinstance(question, dict):
             continue
-        if question.get("source_code") != ALLOWED_SOURCE:
+        source_code = question.get("source_code")
+        if source_code not in ALLOWED_SOURCES:
             continue
-        if not bool(question.get("needs_image")):
+        # Einstein currently has no populated needs_image flags. Once an Einstein
+        # question is retrieved, its original page is useful visual context even
+        # when that flag is NULL/false. Keep Moaser's selective image behavior.
+        if source_code == "muaser" and not bool(question.get("needs_image")):
             continue
         path = question.get("image_storage_path")
         if not isinstance(path, str) or not _VALID_PATH.fullmatch(path):
@@ -82,7 +90,8 @@ def load_source_images(
             "path": path,
             "image_bytes": image_bytes,
             "mime_type": "image/png",
-            "source_code": question.get("source_code"),
+            "source_code": source_code,
+            "book_name": "المعاصر" if source_code == "muaser" else "إينشتاين",
             "scan_page": question.get("scan_page"),
             "printed_page_label": question.get("printed_page_label"),
             "page_audit_status": question.get("page_audit_status"),
@@ -99,7 +108,9 @@ def build_source_context(similar_questions: Optional[Iterable[Dict[str, Any]]]) 
     for index, question in enumerate(similar_questions, start=1):
         if not isinstance(question, dict):
             continue
-        book_name = "المعاصر" if question.get("source_code") == "muaser" else "مصدر غير مفعل"
+        book_name = {"muaser": "المعاصر", "einstein": "إينشتاين"}.get(
+            question.get("source_code"), "مصدر غير مفعل"
+        )
         scan_page = question.get("scan_page")
         location = f"صفحة المسح رقم {scan_page}" if scan_page is not None else "رقم صفحة المسح غير متاح"
         printed_label = question.get("printed_page_label")
