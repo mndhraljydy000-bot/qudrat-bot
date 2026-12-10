@@ -54,7 +54,11 @@ def load_source_images(
     similar_questions: Optional[Iterable[Dict[str, Any]]],
     max_images: int = MAX_SOURCE_IMAGES,
 ) -> List[Dict[str, Any]]:
-    """Load at most one relevant private Moaser page image, only when needed."""
+    """Load at most one relevant private source-page image per request.
+
+Moaser images remain selective (needs_image=true). Einstein currently lacks
+populated needs_image flags, so its matched page image is loaded automatically.
+"""
     if not similar_questions:
         return []
     limit = max(0, min(int(max_images), MAX_SOURCE_IMAGES))
