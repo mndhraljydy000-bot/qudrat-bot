@@ -9,6 +9,12 @@ from supabase import create_client
 from google import genai
 from google.genai import types, errors
 
+from source_rag import (
+    search_source_questions,
+    load_source_images,
+    build_source_context,
+)
+
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN")
@@ -37,18 +43,13 @@ def fix_bidi(text):
 
 
 def search_similar_questions(query_text):
-    try:
-        response = supabase.rpc(
-            'search_qudrat_questions',
-            {'query_text': query_text, 'match_count': 3}
-        ).execute()
-        return response.data
-    except Exception as e:
-        print("Search Error:", e)
-        return []
+    """Search Al-Moaser only and include source page metadata."""
+    return search_source_questions(supabase, query_text, match_count=3)
 
-
-def ask_gemini(user_text, similar_questions=None, image_b64=None):
+def ask_gemini(
+    user_text, similar_questions=None, image_b64=None, source_images=None,
+    image_bytes=None, image_mime_type="image/jpeg",
+):
     prompt = (
         "أنت خبير القدرات السعودي. أجب باللغة العربية الفصحى المبسطة.\n\n"
         "قواعد التنسيق (مهمة جداً):\n"
@@ -56,58 +57,82 @@ def ask_gemini(user_text, similar_questions=None, image_b64=None):
         "2. لا تستخدم أبداً رموز الماركداون مثل # أو ** أو $.\n"
         "3. لعرض الكسور أو المعادلات الرياضية، استخدم وسم <pre> لإنشاء كتلة نصية.\n"
         "4. يمكنك استخدام الحروف العربية (مثل ب ج، س، ص) داخل الكسور بأمان تام. النظام سيقوم بإصلاح اتجاه النص تلقائياً.\n"
-        "مثال للكسر:\n"
-        "<pre>\n"
-        "  16       ب ج\n"
-        " ---- =  -------\n"
-        "  24        30\n"
-        "</pre>\n"
-        "مثال للضرب التبادلي:\n"
-        "<pre>\n"
-        "16 × 30 = 24 × ب ج\n"
-        "</pre>\n"
+        "مثال للكسر:\n<pre>\n  16       ب ج\n ---- =  -------\n  24        30\n</pre>\n"
+        "مثال للضرب التبادلي:\n<pre>\n16 × 30 = 24 × ب ج\n</pre>\n"
         "5. تأكد من محاذاة الأرقام والحروف داخل الـ <pre> باستخدام المسافات لتظهر ككسر حقيقي.\n\n"
     )
-    
-    if similar_questions:
-        prompt += "إليك أسئلة مشابهة للاستئناس (لا تنسخها):\n"
-        for q in similar_questions:
-            prompt += f"سؤال: {q['question_text']}\nإجابة: {q['stored_answer']}\n---\n"
-            
-    prompt += f"\nسؤال الطالب: {user_text}\n\nاكتب الحل الآن:"
-
+    prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
+    prompt += (
+        "\n\nقواعد التعامل مع المصدر والصور:\n"
+        "- نتائج البحث أمثلة مرشحة؛ لا تفترض أن السؤال مطابق تماماً لمجرد تشابه النص.\n"
+        "- الإجابات المسجلة غير الموثقة أمثلة للاستئناس فقط، ولا تنقلها باعتبارها صحيحة.\n"
+        "- الشرح المخزن يساعد في فهم الطريقة، لكنه لا يثبت صحة الإجابة. تحقق رياضياً من الحل.\n"
+        "- عند توفر صورة صفحة المصدر، اقرأ الرسم منها ولا تستنتج تفاصيله من النص وحده.\n"
+        "- صورة الطالب هي المرجع الأول؛ صورة المصدر مرجع مساعد منفصل.\n"
+        "- لا تذكر رقم صفحة مطبوع إلا إذا كان مسجلاً صراحة؛ رقم المسح قد يختلف عن رقم الكتاب.\n"
+        "- ميّز بين ما ورد في المصدر وبين الحل الذي استنتجته أنت.\n"
+        "- إذا كانت الصورة أو الأرقام أو الرسوم غير واضحة، اذكر ذلك ولا تخمّن.\n"
+    )
+    prompt += f"\nسؤال الطالب:\n{user_text}\n\nاكتب الحل الآن:"
     try:
         client = genai.Client(api_key=GEMINI_API_KEY)
         contents = [prompt]
-        if image_b64:
-            image_part = types.Part.from_bytes(
-                data=base64.b64decode(image_b64),
-                mime_type="image/jpeg",
-            )
-            contents.append(image_part)
-        response = client.models.generate_content(
-            model="gemini-3.6-flash",
-            contents=contents,
-        )
-        return fix_bidi(response.text)
+        if image_bytes:
+            contents.extend([
+                "صورة السؤال التي أرسلها الطالب:",
+                types.Part.from_bytes(data=image_bytes, mime_type=image_mime_type),
+            ])
+        elif image_b64:
+            contents.extend([
+                "صورة السؤال التي أرسلها الطالب:",
+                types.Part.from_bytes(data=base64.b64decode(image_b64), mime_type=image_mime_type),
+            ])
+        for index, source_image in enumerate(source_images or [], start=1):
+            contents.extend([
+                f"صورة صفحة المصدر رقم {index} من كتاب المعاصر — صفحة المسح {source_image.get('scan_page')}. هذه صفحة مرجعية وليست صورة الطالب.",
+                types.Part.from_bytes(
+                    data=source_image["image_bytes"],
+                    mime_type=source_image.get("mime_type", "image/png"),
+                ),
+            ])
+        response = client.models.generate_content(model="gemini-3.6-flash", contents=contents)
+        return fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
     except errors.ClientError as e:
         if e.code == 429:
-            print(f"QUOTA EXHAUSTED: {e.message}")
-            return "عذراً، لقد استنفدت الحصة اليومية للذكاء الاصطناعي. يرجى المحاولة غداً أو استخدام مفتاح آخر."
-        else:
-            print(f"Client Error {e.code}: {e.message}")
-            return f"عذراً، حدث خطأ في الطلب ({e.code})."
+            print("QUOTA EXHAUSTED:", e.code)
+            return "عذراً، لقد استنفدت الحصة اليومية للذكاء الاصطناعي. يرجى المحاولة لاحقاً."
+        print("Client Error:", e.code)
+        return f"عذراً، حدث خطأ في الطلب ({e.code})."
     except errors.ServerError as e:
-        print(f"Server Error {e.code}: {e.message}")
+        print("Server Error:", e.code)
         return "عذراً، خادم الذكاء الاصطناعي مشغول حالياً. يرجى المحاولة بعد قليل."
     except Exception as e:
-        print(f"Gemini Error: {e}")
+        print("Gemini Error:", type(e).__name__)
         return "عذراً، حدث خطأ غير متوقع أثناء الاتصال بالذكاء الاصطناعي."
-
 
 @bot.message_handler(commands=['start', 'help'])
 def send_welcome(message):
     bot.reply_to(message, "أهلاً بك! أنا خبير القدرات. أرسل لي سؤالك نصاً أو صورة وسأحله لك فوراً. 🚀", parse_mode='HTML')
+
+
+def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
+    """OCR-only pass to build a searchable query from a student's image."""
+    prompt = (
+        "استخرج نص سؤال القدرات الظاهر في الصورة كما هو، بما في ذلك الخيارات "
+        "والأرقام والرموز الرياضية. لا تحل السؤال ولا تخمّن الأجزاء غير الواضحة. "
+        "ضع [غير واضح] مكان الجزء الذي لا يمكن قراءته. أعد النص فقط.\n"
+        + (f"تعليق الطالب: {caption}\n" if caption else "")
+    )
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        response = client.models.generate_content(
+            model="gemini-3.6-flash",
+            contents=[prompt, types.Part.from_bytes(data=image_bytes, mime_type=mime_type)],
+        )
+        return (response.text or "").strip() or caption or ""
+    except Exception as exc:
+        print("Question OCR Error:", type(exc).__name__)
+        return caption or ""
 
 
 @bot.message_handler(content_types=['photo'])
@@ -116,26 +141,44 @@ def handle_photo(message):
         bot.send_chat_action(message.chat.id, 'typing')
         file_info = bot.get_file(message.photo[-1].file_id)
         image_bytes = bot.download_file(file_info.file_path)
-        image_b64 = base64.b64encode(image_bytes).decode('utf-8')
-        caption = message.caption if message.caption else "حل السؤال الموجود في الصورة واشرح خطوات الحل."
-        response_text = ask_gemini(caption, image_b64=image_b64)
+        caption = message.caption or ""
+        extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
+        search_text = extracted_text or caption
+        similar = search_similar_questions(search_text) if search_text else []
+        source_images = load_source_images(supabase, similar)
+        student_prompt = (
+            "حل سؤال الصورة التي أرسلها الطالب. النص المستخرج للمساعدة في البحث، "
+            "لكن ارجع إلى صورة الطالب نفسها عند أي اختلاف:\n"
+            + (extracted_text or "تعذر استخراج النص بدقة؛ اقرأ الصورة مباشرة.")
+        )
+        response_text = ask_gemini(
+            student_prompt,
+            similar_questions=similar,
+            source_images=source_images,
+            image_bytes=image_bytes,
+            image_mime_type="image/jpeg",
+        )
         bot.reply_to(message, response_text, parse_mode='HTML')
     except Exception as e:
-        print("Photo Error:", e)
+        print("Photo Error:", type(e).__name__)
         bot.reply_to(message, "عذراً، حدث خطأ في معالجة الصورة.")
-
 
 @bot.message_handler(func=lambda message: True)
 def handle_text(message):
     try:
         bot.send_chat_action(message.chat.id, 'typing')
-        similar = search_similar_questions(message.text)
-        response_text = ask_gemini(message.text, similar_questions=similar)
+        user_text = message.text or ""
+        similar = search_similar_questions(user_text)
+        source_images = load_source_images(supabase, similar)
+        response_text = ask_gemini(
+            user_text,
+            similar_questions=similar,
+            source_images=source_images,
+        )
         bot.reply_to(message, response_text, parse_mode='HTML')
     except Exception as e:
-        print("Text Error:", e)
+        print("Text Error:", type(e).__name__)
         bot.reply_to(message, "عذراً، حدث خطأ في معالجة النص.")
-
 
 @app.route(f"/{WEBHOOK_SECRET}", methods=['POST'])
 def webhook():
