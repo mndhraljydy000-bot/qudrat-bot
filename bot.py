@@ -226,10 +226,15 @@ def generate_gemini_content(contents):
     raise GeminiTemporarilyUnavailable("No Gemini API key is currently ready")
 
 
-def search_similar_questions(query_text):
+def search_similar_questions(query_text, expand_query=False):
     """Search enabled sources and record retrieval latency without logging user text."""
     started = time.perf_counter()
-    rows = search_source_questions(supabase, query_text, match_count=5)
+    rows = search_source_questions(
+        supabase,
+        query_text,
+        match_count=5,
+        expand_query=expand_query,
+    )
     print(
         f"Source retrieval completed in {time.perf_counter() - started:.3f}s "
         f"({len(rows)} matches)."
