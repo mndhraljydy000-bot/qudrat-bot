@@ -176,6 +176,9 @@ def build_source_context(
 
         answer = question.get("stored_answer")
         verified = bool(question.get("verified"))
+        explanation = question.get("explanation")
+        audit_status = question.get("page_audit_status") or "unknown"
+        needs_image = bool(question.get("needs_image"))
         options = question.get("options")
         if options is None or options == []:
             options_text = "لا توجد خيارات محفوظة"
@@ -201,6 +204,9 @@ def build_source_context(
                 if verified
                 else "حالة الإجابة: غير موثقة؛ لا تعتمد عليها كحقيقة، بل تحقق منها."
             ),
+            f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}",
+            f"هل يعتمد السؤال على صورة/رسم؟: {'نعم' if needs_image else 'غير محدد أنه يحتاج صورة'}.",
+            f"حالة تدقيق صورة الصفحة: {audit_status}.",
         ]
 
         if question.get("answer_selection_method"):
