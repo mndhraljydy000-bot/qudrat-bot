@@ -9,9 +9,9 @@ from telebot import TeleBot
 class RuntimeDependencyApiTests(unittest.TestCase):
     def test_gemini_retry_and_timeout_options_are_supported(self):
         retry_options = types.HttpRetryOptions(
-            attempts=2,
-            initial_delay=0.3,
-            max_delay=1.0,
+            attempts=3,
+            initial_delay=0.8,
+            max_delay=3.0,
             http_status_codes=[408, 500, 502, 503, 504, 529],
         )
         http_options = types.HttpOptions(
