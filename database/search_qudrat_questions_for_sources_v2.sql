@@ -77,7 +77,7 @@ AS $function$
                 )
                 WHEN p.passage_text IS NOT NULL
                  AND strpos(
-                     regexp_replace(lower(p.passage_text), 'و(ال)', '\\1', 'g'),
+                     regexp_replace(lower(p.passage_text), 'و(ال)', '\1', 'g'),
                      lower(btrim(query_text))
                  ) > 0
                 THEN 1.0::real
@@ -93,7 +93,7 @@ AS $function$
                 OR (
                     p.passage_text IS NOT NULL
                     AND strpos(
-                        regexp_replace(lower(p.passage_text), 'و(ال)', '\\1', 'g'),
+                        regexp_replace(lower(p.passage_text), 'و(ال)', '\1', 'g'),
                         lower(btrim(query_text))
                     ) > 0
                 )
@@ -118,7 +118,7 @@ AS $function$
               OR (
                   p.passage_text IS NOT NULL
                   AND strpos(
-                      regexp_replace(lower(p.passage_text), 'و(ال)', '\\1', 'g'),
+                      regexp_replace(lower(p.passage_text), 'و(ال)', '\1', 'g'),
                       lower(btrim(query_text))
                   ) > 0
               )
