@@ -38,7 +38,7 @@ class GeminiKeyPoolTests(unittest.TestCase):
         pool.cool_down_service(8, now=100)
         self.assertEqual(pool.candidates(now=101), [])
         self.assertEqual(pool.service_cooldown_remaining(now=101), 7)
-        self.assertEqual(pool.candidates(now=109), ["k2", "k1"])
+        self.assertEqual(pool.candidates(now=109), ["k1", "k2"])
 
     def test_environment_accepts_comma_and_newline_separated_keys(self):
         with patch.dict(os.environ, {
