@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -14,6 +15,7 @@ IMAGE_SOURCE_CODES = ("muaser", "einstein")
 MAX_SOURCE_IMAGES = 1
 _IMAGE_CACHE_LIMIT = 1
 _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
+_IMAGE_CACHE_LOCK = threading.RLock()
 _VALID_PATH = re.compile(r"^(?:muaser/muaser_p\d{3}|einstein/einstein_p\d{3})\.png$")
 
 SOURCE_NAMES = {
@@ -50,10 +52,11 @@ def search_source_questions(
 
 
 def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:
-    cached = _IMAGE_CACHE.get(path)
-    if cached is not None:
-        _IMAGE_CACHE.move_to_end(path)
-        return cached
+    with _IMAGE_CACHE_LOCK:
+        cached = _IMAGE_CACHE.get(path)
+        if cached is not None:
+            _IMAGE_CACHE.move_to_end(path)
+            return cached
 
     try:
         blob = supabase_client.storage.from_(BUCKET_NAME).download(path)
@@ -61,10 +64,11 @@ def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:
             logger.warning("Source page download returned no bytes")
             return None
         image_bytes = bytes(blob)
-        _IMAGE_CACHE[path] = image_bytes
-        _IMAGE_CACHE.move_to_end(path)
-        while len(_IMAGE_CACHE) > _IMAGE_CACHE_LIMIT:
-            _IMAGE_CACHE.popitem(last=False)
+        with _IMAGE_CACHE_LOCK:
+            _IMAGE_CACHE[path] = image_bytes
+            _IMAGE_CACHE.move_to_end(path)
+            while len(_IMAGE_CACHE) > _IMAGE_CACHE_LIMIT:
+                _IMAGE_CACHE.popitem(last=False)
         return image_bytes
     except Exception as exc:
         logger.warning("Source page image download failed (%s)", type(exc).__name__)
@@ -260,4 +264,5 @@ def build_source_context(
 
 def clear_source_image_cache() -> None:
     """Clear the small in-process source-image cache (mainly useful in tests)."""
-    _IMAGE_CACHE.clear()
+    with _IMAGE_CACHE_LOCK:
+        _IMAGE_CACHE.clear()
