@@ -99,6 +99,40 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(client.args[1]["source_code_filters"], list(SEARCH_SOURCE_CODES))
         self.assertIn("ihab_verbal", client.args[1]["source_code_filters"])
 
+    def test_search_falls_back_to_heading_when_full_ocr_has_no_match(self):
+        row = question(
+            "ihab_verbal",
+            section_name="البرق و فوائد الشجر",
+            section_number=5,
+            passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء.",
+            match_origin="page_passage",
+        )
+
+        class SequentialClient:
+            def __init__(self):
+                self.responses = [[], [row]]
+                self.calls = []
+                self.current_rows = []
+
+            def rpc(self, name, args):
+                self.calls.append((name, args))
+                self.current_rows = self.responses.pop(0)
+                return self
+
+            def execute(self):
+                return SimpleNamespace(data=self.current_rows)
+
+        client = SequentialClient()
+        rows = search_source_questions(
+            client,
+            "فوائد الشجر :: تمد الأشجار الناس بالغذاء والألياف والعقاقير",
+            5,
+        )
+
+        self.assertEqual(rows, [row])
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
+
     def test_search_clamps_requested_limit(self):
         client = FakeSupabase([])
         search_source_questions(client, "سؤال", 99)
