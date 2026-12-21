@@ -1,7 +1,6 @@
 import os
 import sys
 import base64
-import hmac
 import re
 import time
 import telebot
@@ -16,6 +15,7 @@ from bot_runtime import (
     sanitize_telegram_html,
     should_respond_to_message,
     strip_telegram_html,
+    verify_webhook_secret,
 )
 
 from source_rag import (
@@ -328,7 +328,7 @@ def webhook():
     supplied_secret = request.headers.get(
         "X-Telegram-Bot-Api-Secret-Token", ""
     )
-    if not hmac.compare_digest(supplied_secret, WEBHOOK_SECRET):
+    if not verify_webhook_secret(supplied_secret, WEBHOOK_SECRET):
         return "Unauthorized", 401
     if not request.is_json:
         return "Expected application/json", 415
