@@ -384,6 +384,8 @@ def handle_text(message):
         send_private_group_notice(message)
         return
     if not is_allowed_group_message(message):
+        if should_redirect_to_primary_group(message):
+            send_primary_group_notice(message)
         return
     try:
         send_typing_action(message)
