@@ -1,15 +1,22 @@
 import os
 import sys
 import base64
+import hmac
 import re
+import time
 import telebot
-from flask import Flask, request, abort
+from flask import Flask, request
 from waitress import serve
 from supabase import create_client
 from google import genai
 from google.genai import types, errors
 
 from gemini_key_pool import GeminiKeyPool
+from bot_runtime import (
+    sanitize_telegram_html,
+    should_respond_to_message,
+    strip_telegram_html,
+)
 
 from source_rag import (
     search_source_questions,
@@ -23,19 +30,55 @@ BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 GEMINI_KEY_POOL = GeminiKeyPool.from_environment()
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_SECRET = os.environ.get("SUPABASE_SECRET")
-WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "qudrat_secret")
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
+BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
+BOT_ID = None
 
-if not BOT_TOKEN or not SUPABASE_URL:
-    raise ValueError("Missing environment variables!")
+required_environment = {
+    "TELEGRAM_TOKEN": BOT_TOKEN,
+    "SUPABASE_URL": SUPABASE_URL,
+    "SUPABASE_SECRET": SUPABASE_SECRET,
+    "WEBHOOK_SECRET": WEBHOOK_SECRET,
+}
+missing_environment = [name for name, value in required_environment.items() if not value]
+if missing_environment:
+    raise ValueError("Missing required environment variables: " + ", ".join(missing_environment))
+if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
+    raise ValueError("WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, _ or -")
 
 print(f"Gemini key pool loaded: {GEMINI_KEY_POOL.size} unique keys")
+print(f"Gemini model configured: {GEMINI_MODEL}")
 
 # Render's free instance has 512 MB RAM. Four workers allow useful overlap
 # without multiplying image/model memory usage during group traffic.
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=4)
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
 supabase = create_client(SUPABASE_URL, SUPABASE_SECRET)
+
+
+def send_typing_action(message):
+    """Typing indicators are best-effort and must not block answer processing."""
+    try:
+        bot.send_chat_action(message.chat.id, "typing")
+    except Exception as exc:
+        print("Telegram typing action failed:", type(exc).__name__)
+
+
+def reply_safely(message, response_text):
+    """Send sanitized HTML, then fall back to plain text if Telegram rejects markup."""
+    safe_html = sanitize_telegram_html(response_text)
+    try:
+        return bot.reply_to(message, safe_html, parse_mode="HTML")
+    except Exception as exc:
+        print("Telegram HTML reply failed; using plain text:", type(exc).__name__)
+        try:
+            return bot.reply_to(message, strip_telegram_html(safe_html))
+        except Exception as fallback_exc:
+            print("Telegram plain-text reply failed:", type(fallback_exc).__name__)
+            return None
 
 
 class GeminiTemporarilyUnavailable(Exception):
@@ -66,11 +109,28 @@ def generate_gemini_content(contents):
     last_error = None
     for key_index, api_key in enumerate(candidates, start=1):
         try:
-            client = genai.Client(api_key=api_key)
-            return client.models.generate_content(
-                model="gemini-3.6-flash",
+            client = genai.Client(
+                api_key=api_key,
+                http_options=types.HttpOptions(
+                    timeout=45_000,
+                    retry_options=types.HttpRetryOptions(
+                        attempts=2,
+                        initial_delay=0.3,
+                        max_delay=1.0,
+                        http_status_codes=[408, 500, 502, 503, 504, 529],
+                    ),
+                ),
+            )
+            started = time.perf_counter()
+            response = client.models.generate_content(
+                model=GEMINI_MODEL,
                 contents=contents,
             )
+            print(
+                f"Gemini request completed in {time.perf_counter() - started:.2f}s "
+                f"(slot {key_index}, model {GEMINI_MODEL})."
+            )
+            return response
         except errors.ClientError as exc:
             last_error = exc
             if getattr(exc, "code", None) == 429:
@@ -84,7 +144,7 @@ def generate_gemini_content(contents):
                 continue
             raise
         except errors.ServerError as exc:
-            if getattr(exc, "code", None) in (502, 503, 504):
+            if getattr(exc, "code", None) in (500, 502, 503, 504, 529):
                 # 5xx overload is generally service-side, not key-specific.
                 # Do NOT fan one request out across all nine projects.
                 GEMINI_KEY_POOL.cool_down_service(8)
@@ -101,8 +161,14 @@ def generate_gemini_content(contents):
 
 
 def search_similar_questions(query_text):
-    """Search enabled quantitative books and include source page metadata."""
-    return search_source_questions(supabase, query_text, match_count=5)
+    """Search enabled sources and record retrieval latency without logging user text."""
+    started = time.perf_counter()
+    rows = search_source_questions(supabase, query_text, match_count=5)
+    print(
+        f"Source retrieval completed in {time.perf_counter() - started:.3f}s "
+        f"({len(rows)} matches)."
+    )
+    return rows
 
 
 def ask_gemini(
@@ -158,7 +224,9 @@ def ask_gemini(
                 ),
             ])
         response = generate_gemini_content(contents)
-        return fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+        return sanitize_telegram_html(
+            fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+        )
     except GeminiTemporarilyUnavailable:
         return "عذراً، توجد ضغوط مؤقتة على خادم الذكاء الاصطناعي أو مفاتيح الخدمة. حاول مرة أخرى بعد قليل."
     except errors.ClientError as e:
@@ -196,17 +264,20 @@ def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
 
 @bot.message_handler(commands=['start', 'help'])
 def send_welcome(message):
-    bot.reply_to(
+    if not should_respond_to_message(message, BOT_USERNAME, BOT_ID):
+        return
+    reply_safely(
         message,
         "أهلاً بك! أنا خبير القدرات. أرسل لي سؤالك نصاً أو صورة وسأحله لك فوراً. 🚀",
-        parse_mode='HTML',
     )
 
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
+    if not should_respond_to_message(message, BOT_USERNAME, BOT_ID):
+        return
     try:
-        bot.send_chat_action(message.chat.id, 'typing')
+        send_typing_action(message)
         file_info = bot.get_file(message.photo[-1].file_id)
         image_bytes = bot.download_file(file_info.file_path)
         caption = message.caption or ""
@@ -226,16 +297,18 @@ def handle_photo(message):
             image_bytes=image_bytes,
             image_mime_type="image/jpeg",
         )
-        bot.reply_to(message, response_text, parse_mode='HTML')
+        reply_safely(message, response_text)
     except Exception as e:
         print("Photo Error:", type(e).__name__)
-        bot.reply_to(message, "عذراً، حدث خطأ في معالجة الصورة.")
+        reply_safely(message, "عذراً، حدث خطأ في معالجة الصورة.")
 
 
-@bot.message_handler(func=lambda message: True)
+@bot.message_handler(content_types=['text'])
 def handle_text(message):
+    if not should_respond_to_message(message, BOT_USERNAME, BOT_ID):
+        return
     try:
-        bot.send_chat_action(message.chat.id, 'typing')
+        send_typing_action(message)
         user_text = message.text or ""
         similar = search_similar_questions(user_text)
         source_images = load_source_images(supabase, similar)
@@ -244,19 +317,34 @@ def handle_text(message):
             similar_questions=similar,
             source_images=source_images,
         )
-        bot.reply_to(message, response_text, parse_mode='HTML')
+        reply_safely(message, response_text)
     except Exception as e:
         print("Text Error:", type(e).__name__)
-        bot.reply_to(message, "عذراً، حدث خطأ في معالجة النص.")
+        reply_safely(message, "عذراً، حدث خطأ في معالجة النص.")
 
 
 @app.route(f"/{WEBHOOK_SECRET}", methods=['POST'])
 def webhook():
-    if request.headers.get('content-type') == 'application/json':
-        update = telebot.types.Update.de_json(request.get_data().decode('utf-8'))
-        bot.process_new_updates([update])
-        return '', 200
-    abort(403)
+    supplied_secret = request.headers.get(
+        "X-Telegram-Bot-Api-Secret-Token", ""
+    )
+    if not hmac.compare_digest(supplied_secret, WEBHOOK_SECRET):
+        return "Unauthorized", 401
+    if not request.is_json:
+        return "Expected application/json", 415
+
+    raw_update = request.get_data(as_text=True)
+    try:
+        update = telebot.types.Update.de_json(raw_update)
+    except Exception as exc:
+        print("Invalid Telegram webhook payload:", type(exc).__name__)
+        return "Invalid update", 400
+
+    if update is None:
+        return "Invalid update", 400
+
+    bot.process_new_updates([update])
+    return "", 200
 
 
 @app.route('/health')
@@ -266,6 +354,23 @@ def health():
 
 if __name__ == "__main__":
     if RENDER_URL:
+        me = bot.get_me()
+        BOT_ID = me.id
+        BOT_USERNAME = (me.username or BOT_USERNAME).lstrip("@")
+        if not BOT_USERNAME:
+            raise RuntimeError("Telegram bot username could not be determined")
+
         bot.remove_webhook()
-        bot.set_webhook(url=f"{RENDER_URL}/{WEBHOOK_SECRET}")
+        webhook_ready = bot.set_webhook(
+            url=f"{RENDER_URL}/{WEBHOOK_SECRET}",
+            secret_token=WEBHOOK_SECRET,
+            max_connections=4,
+            allowed_updates=["message"],
+        )
+        if not webhook_ready:
+            raise RuntimeError("Telegram webhook registration failed")
+        print(
+            f"Telegram webhook configured securely for @{BOT_USERNAME} "
+            "with four concurrent connections."
+        )
     serve(app, host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
