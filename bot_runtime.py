@@ -117,13 +117,21 @@ def should_respond_to_message(
     message: Any,
     bot_username: Optional[str],
     bot_id: Optional[int],
+    allowed_group_usernames: tuple[str, ...] = (),
 ) -> bool:
-    """Private chats always work; groups require a mention or a reply to this bot."""
+    """Only allow mentions/replies in explicitly approved public groups."""
     chat = getattr(message, "chat", None)
     chat_type = getattr(chat, "type", None)
-    if chat_type == "private":
-        return True
     if chat_type not in {"group", "supergroup"}:
+        return False
+
+    chat_username = str(getattr(chat, "username", "") or "").lstrip("@").casefold()
+    allowed = {
+        str(username or "").lstrip("@").casefold()
+        for username in allowed_group_usernames
+        if str(username or "").strip()
+    }
+    if not chat_username or chat_username not in allowed:
         return False
 
     content = " ".join(
@@ -135,7 +143,7 @@ def should_respond_to_message(
     )
     if bot_username:
         username = re.escape(bot_username.lstrip("@"))
-        if re.search(rf"(?<![\w])@{username}(?![\w])", content, flags=re.IGNORECASE):
+        if re.search(rf"(?<![\\w])@{username}(?![\\w])", content, flags=re.IGNORECASE):
             return True
 
     reply = getattr(message, "reply_to_message", None)
