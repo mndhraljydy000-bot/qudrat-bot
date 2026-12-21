@@ -311,8 +311,14 @@ def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
 def handle_bot_added_to_group(message):
     """When added to a group, direct its members to the one official group."""
     added_members = getattr(message, "new_chat_members", []) or []
-    if BOT_ID is not None and any(
-        getattr(member, "id", None) == BOT_ID for member in added_members
+    chat_username = str(
+        getattr(getattr(message, "chat", None), "username", "") or ""
+    ).lstrip("@").casefold()
+    approved_groups = {name.casefold() for name in ALLOWED_GROUP_USERNAMES}
+    if (
+        BOT_ID is not None
+        and chat_username not in approved_groups
+        and any(getattr(member, "id", None) == BOT_ID for member in added_members)
     ):
         send_primary_group_notice(message)
 
