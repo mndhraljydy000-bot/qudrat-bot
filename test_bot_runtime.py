@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from bot_runtime import sanitize_telegram_html, should_respond_to_message, strip_telegram_html
+from bot_runtime import (\n    sanitize_telegram_html,\n    should_respond_to_message,\n    strip_telegram_html,\n    verify_webhook_secret,\n)
 
 
 def message(
@@ -19,6 +19,12 @@ def message(
 
 
 class TelegramRuntimeTests(unittest.TestCase):
+    def test_webhook_secret_comparison_is_exact_and_safe(self):
+        self.assertTrue(verify_webhook_secret("safe_token_123", "safe_token_123"))
+        self.assertFalse(verify_webhook_secret("wrong", "safe_token_123"))
+        self.assertFalse(verify_webhook_secret("غير صالح", "safe_token_123"))
+        self.assertFalse(verify_webhook_secret("anything", ""))
+
     def test_private_message_is_always_accepted(self):
         self.assertTrue(should_respond_to_message(message(), "qudrat_bot", 99))
 
