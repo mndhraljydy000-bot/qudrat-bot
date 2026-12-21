@@ -73,6 +73,22 @@ class TelegramRuntimeTests(unittest.TestCase):
             should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
         )
 
+    def test_reply_to_bot_in_other_group_redirects_to_primary(self):
+        replied = SimpleNamespace(
+            from_user=SimpleNamespace(id=99, is_bot=True, username="qudrat_bot")
+        )
+        msg = message("supergroup", "another_group", text="اشرح", reply_to_message=replied)
+        self.assertFalse(should_respond_to_message(msg, "qudrat_bot", 99, ALLOWED))
+        self.assertTrue(
+            should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
+        )
+
+    def test_private_chat_is_not_group_redirect_target(self):
+        msg = message("private", None, text="@qudrat_bot ساعدني")
+        self.assertFalse(
+            should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
+        )
+
     def test_primary_group_is_not_redirected(self):
         msg = message("supergroup", "gadrat_990", text="@qudrat_bot حل")
         self.assertFalse(
