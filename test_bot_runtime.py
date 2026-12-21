@@ -9,15 +9,18 @@ from bot_runtime import (
     is_valid_webhook_secret,
 )
 
+ALLOWED = ("gadrat_990", "m0m0mpoq")
+
 
 def message(
     chat_type="private",
+    username=None,
     text=None,
     caption=None,
     reply_to_message=None,
 ):
     return SimpleNamespace(
-        chat=SimpleNamespace(type=chat_type),
+        chat=SimpleNamespace(type=chat_type, username=username),
         text=text,
         caption=caption,
         reply_to_message=reply_to_message,
@@ -38,76 +41,80 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertFalse(verify_webhook_secret("غير صالح", "safe_token_123"))
         self.assertFalse(verify_webhook_secret("anything", ""))
 
-    def test_private_message_is_always_accepted(self):
-        self.assertTrue(should_respond_to_message(message(), "qudrat_bot", 99))
+    def test_private_chat_is_never_an_answering_location(self):
+        self.assertFalse(should_respond_to_message(message(), "qudrat_bot", 99, ALLOWED))
 
-    def test_group_requires_exact_bot_mention(self):
+    def test_primary_group_requires_exact_bot_mention(self):
         self.assertTrue(
             should_respond_to_message(
-                message("group", text="ممكن تساعدني يا @Qudrat_Bot؟"),
-                "qudrat_bot",
-                99,
+                message("supergroup", "gadrat_990", text="حل @Qudrat_Bot"),
+                "qudrat_bot", 99, ALLOWED,
             )
         )
         self.assertFalse(
             should_respond_to_message(
-                message("group", text="ممكن تساعدني يا @other_bot؟"),
-                "qudrat_bot",
-                99,
+                message("supergroup", "gadrat_990", text="حل @other_bot"),
+                "qudrat_bot", 99, ALLOWED,
             )
         )
 
-    def test_group_photo_caption_mention_is_accepted(self):
+    def test_test_group_is_allowed(self):
         self.assertTrue(
             should_respond_to_message(
-                message("supergroup", caption="حل السؤال @qudrat_bot"),
-                "qudrat_bot",
-                99,
+                message("supergroup", "m0m0mpoq", caption="سؤال @qudrat_bot"),
+                "qudrat_bot", 99, ALLOWED,
             )
         )
 
-    def test_group_reply_to_this_bot_is_accepted(self):
+    def test_other_group_is_denied_even_when_bot_is_mentioned(self):
+        self.assertFalse(
+            should_respond_to_message(
+                message("supergroup", "another_group", text="@qudrat_bot حل"),
+                "qudrat_bot", 99, ALLOWED,
+            )
+        )
+
+    def test_group_without_public_username_is_denied(self):
+        self.assertFalse(
+            should_respond_to_message(
+                message("group", None, text="@qudrat_bot حل"),
+                "qudrat_bot", 99, ALLOWED,
+            )
+        )
+
+    def test_reply_to_this_bot_is_allowed_only_in_approved_group(self):
         replied = SimpleNamespace(
             from_user=SimpleNamespace(id=99, is_bot=True, username="qudrat_bot")
         )
         self.assertTrue(
             should_respond_to_message(
-                message("supergroup", text="اشرح أكثر", reply_to_message=replied),
-                "qudrat_bot",
-                99,
+                message("supergroup", "gadrat_990", text="اشرح أكثر", reply_to_message=replied),
+                "qudrat_bot", 99, ALLOWED,
+            )
+        )
+        self.assertFalse(
+            should_respond_to_message(
+                message("supergroup", "another_group", text="اشرح أكثر", reply_to_message=replied),
+                "qudrat_bot", 99, ALLOWED,
             )
         )
 
-    def test_group_reply_to_other_bot_is_ignored(self):
+    def test_reply_to_other_bot_is_ignored(self):
         replied = SimpleNamespace(
             from_user=SimpleNamespace(id=100, is_bot=True, username="other_bot")
         )
         self.assertFalse(
             should_respond_to_message(
-                message("group", text="اشرح أكثر", reply_to_message=replied),
-                "qudrat_bot",
-                99,
-            )
-        )
-
-    def test_group_without_username_can_still_accept_reply(self):
-        replied = SimpleNamespace(
-            from_user=SimpleNamespace(id=99, is_bot=True, username="qudrat_bot")
-        )
-        self.assertTrue(
-            should_respond_to_message(
-                message("group", reply_to_message=replied),
-                None,
-                99,
+                message("supergroup", "gadrat_990", text="اشرح أكثر", reply_to_message=replied),
+                "qudrat_bot", 99, ALLOWED,
             )
         )
 
     def test_channel_messages_are_ignored(self):
         self.assertFalse(
             should_respond_to_message(
-                message("channel", text="@qudrat_bot"),
-                "qudrat_bot",
-                99,
+                message("channel", "gadrat_990", text="@qudrat_bot"),
+                "qudrat_bot", 99, ALLOWED,
             )
         )
 
