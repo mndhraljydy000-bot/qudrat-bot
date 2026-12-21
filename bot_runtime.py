@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import hmac
 import re
 from html.parser import HTMLParser
 from typing import Any, Optional
@@ -94,6 +95,16 @@ class _PlainText(HTMLParser):
     @property
     def text(self) -> str:
         return "".join(self.parts)
+
+
+def verify_webhook_secret(supplied: Any, expected: Any) -> bool:
+    """Compare Telegram webhook secrets safely, including malformed Unicode input."""
+    expected_text = str(expected or "")
+    if not expected_text:
+        return False
+    supplied_bytes = str(supplied or "").encode("utf-8")
+    expected_bytes = expected_text.encode("utf-8")
+    return hmac.compare_digest(supplied_bytes, expected_bytes)
 
 
 def should_respond_to_message(
