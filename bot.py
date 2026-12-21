@@ -44,7 +44,7 @@ def fix_bidi(text):
 
 def search_similar_questions(query_text):
     """Search enabled quantitative books and include source page metadata."""
-    return search_source_questions(supabase, query_text, match_count=3)
+    return search_source_questions(supabase, query_text, match_count=5)
 
 def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
@@ -60,6 +60,10 @@ def ask_gemini(
         "مثال للكسر:\n<pre>\n  16       ب ج\n ---- =  -------\n  24        30\n</pre>\n"
         "مثال للضرب التبادلي:\n<pre>\n16 × 30 = 24 × ب ج\n</pre>\n"
         "5. تأكد من محاذاة الأرقام والحروف داخل الـ <pre> باستخدام المسافات لتظهر ككسر حقيقي.\n\n"
+        "6. إذا كان المصدر المسترجع لفظياً، فاعتمد على نص القطعة المرتبطة بالسؤال عند فهم المقروء والاستنتاج ومعاني الكلمات والضمائر.\n"
+        "7. لا تستنتج إجابة سؤال فهم المقروء من المعرفة العامة إذا كان نص القطعة المسترجع متاحاً؛ اربط الإجابة بدليل من القطعة.\n"
+        "8. الإجابات المخزنة غير موثقة ما لم يذكر السياق خلاف ذلك؛ تحقق من الإجابة من السؤال والقطعة والخيارات.\n"
+        "9. إذا كان السجل معلّماً بأنه غير مكتمل أو كانت القطعة أو الخيارات أو جزء من السؤال مفقوداً، فاذكر حدود المعلومات ولا تخمّن الجزء الناقص.\n\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (

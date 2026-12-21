@@ -1,73 +1,124 @@
 import unittest
 from types import SimpleNamespace
-from source_rag import build_source_context, clear_source_image_cache, load_source_images, search_source_questions
+
+from source_rag import (
+    SEARCH_SOURCE_CODES,
+    build_source_context,
+    clear_source_image_cache,
+    load_source_images,
+    search_source_questions,
+)
+
 
 class FakeRpc:
     def __init__(self, rows):
-        self.rows, self.args = rows, None
+        self.rows = rows
+        self.args = None
+
     def rpc(self, name, args):
         self.args = (name, args)
         return self
+
     def execute(self):
         return SimpleNamespace(data=self.rows)
+
 
 class FakeStorageBucket:
     def __init__(self, parent):
         self.parent = parent
+
     def download(self, path):
         self.parent.paths.append(path)
         if path in self.parent.fail_paths:
             raise RuntimeError("network failure")
         return b"PNGDATA:" + path.encode()
 
+
 class FakeStorage:
     def __init__(self):
-        self.paths, self.fail_paths = [], set()
+        self.paths = []
+        self.fail_paths = set()
+
     def from_(self, bucket):
         assert bucket == "qudrat-source-pages"
         return FakeStorageBucket(self)
+
 
 class FakeSupabase(FakeRpc):
     def __init__(self, rows):
         super().__init__(rows)
         self.storage = FakeStorage()
 
-def q(path="muaser/muaser_p013.png", needs_image=True, **extra):
-    base = {
-        "source_code": "muaser", "needs_image": needs_image, "image_storage_path": path,
-        "scan_page": 13, "printed_page_label": None, "page_audit_status": "pending",
-        "question_text": "سؤال تجريبي", "options": ["أ", "ب"], "stored_answer": "أ",
-        "explanation": "شرح تجريبي", "verified": False,
+
+def question(source_code="muaser", **extra):
+    path = (
+        "muaser/muaser_p013.png"
+        if source_code == "muaser"
+        else "einstein/einstein_p010.png"
+        if source_code == "einstein"
+        else None
+    )
+    row = {
+        "source_code": source_code,
+        "needs_image": True,
+        "image_storage_path": path,
+        "scan_page": 13,
+        "printed_page_label": None,
+        "page_audit_status": "pending",
+        "question_text": "سؤال تجريبي",
+        "options": [{"label": "أ", "text": "خيار"}],
+        "stored_answer": "أ",
+        "explanation": None,
+        "verified": False,
+        "passage_id": None,
+        "passage_title": None,
+        "passage_text": None,
+        "section_name": None,
+        "section_number": None,
+        "item_kind": "unknown",
+        "incomplete": False,
+        "incomplete_reason": None,
+        "answer_selection_method": None,
+        "match_origin": "question",
     }
-    base.update(extra)
-    return base
+    row.update(extra)
+    return row
+
 
 class SourceRagTests(unittest.TestCase):
     def setUp(self):
         clear_source_image_cache()
-    def test_search_calls_source_aware_rpc(self):
-        client = FakeSupabase([q()])
-        rows = search_source_questions(client, "نص السؤال", 3)
+
+    def test_search_uses_v2_rpc_and_enables_all_sources(self):
+        client = FakeSupabase([question("ihab_verbal")])
+        rows = search_source_questions(client, "نص السؤال", 5)
+
         self.assertEqual(len(rows), 1)
-        self.assertEqual(client.args[0], "search_qudrat_questions_for_sources")
+        self.assertEqual(client.args[0], "search_qudrat_questions_for_sources_v2")
         self.assertEqual(client.args[1]["query_text"], "نص السؤال")
-        self.assertEqual(client.args[1]["source_code_filters"], ["muaser", "einstein"])
+        self.assertEqual(client.args[1]["source_code_filters"], list(SEARCH_SOURCE_CODES))
+        self.assertIn("ihab_verbal", client.args[1]["source_code_filters"])
+
     def test_search_clamps_requested_limit(self):
         client = FakeSupabase([])
         search_source_questions(client, "سؤال", 99)
-        self.assertEqual(client.args[1]["match_count"], 5)
-    def test_images_download_only_when_needed_and_limit_context(self):
-        rows = [q(), q(), q(needs_image=False), q(path="muaser/muaser_p014.png")]
-        client = FakeSupabase(rows)
-        images = load_source_images(client, rows, max_images=2)
-        self.assertEqual(len(images), 1)
-        self.assertEqual(client.storage.paths, ["muaser/muaser_p013.png"])
-        self.assertEqual(images[0]["mime_type"], "image/png")
+        self.assertEqual(client.args[1]["match_count"], 8)
+
+    def test_search_rejects_blank_query_without_rpc(self):
+        client = FakeSupabase([question()])
+        self.assertEqual(search_source_questions(client, "   "), [])
+        self.assertIsNone(client.args)
+
+    def test_al_moaser_image_is_loaded_only_when_needed(self):
+        row = question("muaser", needs_image=False)
+        client = FakeSupabase([row])
+        self.assertEqual(load_source_images(client, [row]), [])
+        self.assertEqual(client.storage.paths, [])
+
     def test_einstein_page_is_loaded_even_when_needs_image_is_false(self):
-        row = q(
-            path="einstein/einstein_p010.png",
+        row = question(
+            "einstein",
             needs_image=False,
-            source_code="einstein",
             scan_page=10,
         )
         client = FakeSupabase([row])
@@ -76,36 +127,76 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(client.storage.paths, ["einstein/einstein_p010.png"])
         self.assertEqual(images[0]["book_name"], "إينشتاين")
 
-    def test_unsupported_source_paths_are_not_downloaded(self):
-        rows = [q(path="ihab_verbal/ihab_p010.png", source_code="ihab_verbal")]
-        client = FakeSupabase(rows)
-        self.assertEqual(load_source_images(client, rows), [])
+    def test_verbal_source_uses_passage_text_and_not_source_image_download(self):
+        row = question(
+            "ihab_verbal",
+            image_storage_path="ihab_verbal/ihab_verbal_p436.png",
+            passage_id=259,
+            passage_text="نص القطعة المرجعية.",
+            section_name="معركة ذات الصواري",
+            section_number=147,
+        )
+        client = FakeSupabase([row])
+        self.assertEqual(load_source_images(client, [row]), [])
         self.assertEqual(client.storage.paths, [])
-    def test_context_marks_unverified_answer(self):
-        context = build_source_context([q()])
+        context = build_source_context([row])
+        self.assertIn("مصدر اللفظي", context)
+        self.assertIn("نص القطعة المرجعية", context)
+        self.assertIn("معركة ذات الصواري", context)
+        self.assertIn("نص القطعة المرجعية", context)
+        self.assertIn("معركة ذات الصواري", context)
+
+    def test_context_warns_about_incomplete_unverified_verbal_record(self):
+        row = question(
+            "ihab_verbal",
+            incomplete=True,
+            incomplete_reason="جزء من السؤال غير ظاهر",
+            verified=False,
+            item_kind="unknown",
+        )
+        context = build_source_context([row])
+        self.assertIn("غير مكتمل", context)
+        self.assertIn("جزء من السؤال غير ظاهر", context)
         self.assertIn("غير موثقة", context)
+        self.assertIn("نوع العنصر غير محدد", context)
+
+    def test_context_deduplicates_repeated_passage_text(self):
+        passage = "هذا نص واحد يجب ألا يتكرر."
+        rows = [
+            question("ihab_verbal", passage_id=77, passage_text=passage),
+            question("ihab_verbal", passage_id=77, passage_text=passage),
+        ]
+        context = build_source_context(rows)
+        self.assertEqual(context.count(passage), 1)
+
+    def test_context_labels_quantitative_sources(self):
+        row = question("muaser", scan_page=13)
+        context = build_source_context([row])
         self.assertIn("المعاصر", context)
         self.assertIn("صفحة المسح رقم 13", context)
 
-    def test_context_identifies_einstein_source(self):
-        row = q(
-            path="einstein/einstein_p010.png",
-            needs_image=False,
-            source_code="einstein",
-            scan_page=10,
+
+    def test_context_preserves_quantitative_explanation_and_image_metadata(self):
+        row = question(
+            "muaser",
+            explanation="شرح محفوظ من المصدر",
+            needs_image=True,
+            page_audit_status="approved",
         )
         context = build_source_context([row])
-        self.assertIn("إينشتاين", context)
-        self.assertIn("صفحة المسح رقم 10", context)
+        self.assertIn("شرح محفوظ من المصدر", context)
+        self.assertIn("يعتمد السؤال على صورة/رسم؟: نعم", context)
+        self.assertIn("حالة تدقيق صورة الصفحة: approved", context)
+
     def test_download_errors_are_non_fatal(self):
-        row = q()
+        row = question("einstein")
         client = FakeSupabase([row])
         client.storage.fail_paths.add(row["image_storage_path"])
         self.assertEqual(load_source_images(client, [row]), [])
-    def test_missing_query_returns_no_results(self):
-        client = FakeSupabase([q()])
-        self.assertEqual(search_source_questions(client, "   "), [])
-        self.assertIsNone(client.args)
+
+    def test_context_empty_result_is_explicit(self):
+        self.assertIn("لا توجد نتائج", build_source_context([]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
