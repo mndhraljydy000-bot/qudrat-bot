@@ -20,7 +20,6 @@ from source_rag import (
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GEMINI_KEY_POOL = GeminiKeyPool.from_environment()
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_SECRET = os.environ.get("SUPABASE_SECRET")
@@ -30,27 +29,37 @@ RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 if not BOT_TOKEN or not SUPABASE_URL:
     raise ValueError("Missing environment variables!")
 
-# Let incoming Telegram updates run concurrently; the key pool below rotates
-# API keys safely across workers and cools down keys that hit quota/overload.
-bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=8)
+# Render's free instance has 512 MB RAM. Four workers allow useful overlap
+# without multiplying image/model memory usage during group traffic.
+bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=4)
 app = Flask(__name__)
 supabase = create_client(SUPABASE_URL, SUPABASE_SECRET)
+
+
+class GeminiTemporarilyUnavailable(Exception):
+    """Raised when the key pool or Gemini service is cooling down."""
 
 
 def fix_bidi(text):
     """إصلاح اتجاه النص العربي داخل كتل <pre>"""
     def process_pre(match):
         content = match.group(1)
-        # إزالة حرف r من سلسلة التعويض لحل مشكلة bad escape \u
-        fixed_content = re.sub(r'([\u0600-\u06FF]+)', '\u200E\\1\u200E', content)
+        # إزالة حرف r من سلسلة التعويض لحل مشكلة bad escape \\u
+        fixed_content = re.sub(r'([\\u0600-\\u06FF]+)', '\\u200E\\\\1\\u200E', content)
         return f"<pre>{fixed_content}</pre>"
     return re.sub(r'<pre>(.*?)</pre>', process_pre, text, flags=re.DOTALL)
 
 
 def generate_gemini_content(contents):
-    """Call Gemini with round-robin keys and retry transient quota/overload errors."""
+    """Use round-robin keys for quota errors; suppress retry storms on 5xx."""
+    candidates = GEMINI_KEY_POOL.candidates()
+    if not candidates:
+        raise GeminiTemporarilyUnavailable(
+            "Gemini keys or service are in cooldown"
+        )
+
     last_error = None
-    for key_index, api_key in enumerate(GEMINI_KEY_POOL.candidates(), start=1):
+    for key_index, api_key in enumerate(candidates, start=1):
         try:
             client = genai.Client(api_key=api_key)
             return client.models.generate_content(
@@ -60,20 +69,30 @@ def generate_gemini_content(contents):
         except errors.ClientError as exc:
             last_error = exc
             if getattr(exc, "code", None) == 429:
+                # A 429 is commonly project/key quota-specific, so skip this
+                # project and try another distinct project's key once.
                 GEMINI_KEY_POOL.cool_down(api_key, 60)
-                print(f"Gemini key slot {key_index}: rate/quota limited (429); rotating key.")
+                print(
+                    f"Gemini key slot {key_index}: 429 rate/quota limit; "
+                    "cooling key and rotating."
+                )
                 continue
             raise
         except errors.ServerError as exc:
-            last_error = exc
             if getattr(exc, "code", None) in (502, 503, 504):
-                GEMINI_KEY_POOL.cool_down(api_key, 3)
-                print(f"Gemini key slot {key_index}: temporary server error ({exc.code}); rotating key.")
-                continue
+                # 5xx overload is generally service-side, not key-specific.
+                # Do NOT fan one request out across all nine projects.
+                GEMINI_KEY_POOL.cool_down_service(8)
+                print(
+                    f"Gemini temporary service overload ({exc.code}); "
+                    "pausing new calls briefly."
+                )
+                raise GeminiTemporarilyUnavailable from exc
             raise
+
     if last_error is not None:
         raise last_error
-    raise RuntimeError("No Gemini API key was available")
+    raise GeminiTemporarilyUnavailable("No Gemini API key is currently ready")
 
 
 def search_similar_questions(query_text):
@@ -134,10 +153,12 @@ def ask_gemini(
             ])
         response = generate_gemini_content(contents)
         return fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+    except GeminiTemporarilyUnavailable:
+        return "عذراً، توجد ضغوط مؤقتة على خادم الذكاء الاصطناعي أو مفاتيح الخدمة. حاول مرة أخرى بعد قليل."
     except errors.ClientError as e:
         if e.code == 429:
-            print("QUOTA EXHAUSTED:", e.code)
-            return "عذراً، لقد استنفدت الحصة اليومية للذكاء الاصطناعي. يرجى المحاولة لاحقاً."
+            print("Gemini quota/rate limit reached across available keys:", e.code)
+            return "عذراً، حصص الطلبات المتاحة مشغولة حالياً. يرجى المحاولة لاحقاً."
         print("Client Error:", e.code)
         return f"عذراً، حدث خطأ في الطلب ({e.code})."
     except errors.ServerError as e:
@@ -146,30 +167,6 @@ def ask_gemini(
     except Exception as e:
         print("Gemini Error:", type(e).__name__)
         return "عذراً، حدث خطأ غير متوقع أثناء الاتصال بالذكاء الاصطناعي."
-
-@bot.message_handler(commands=['start', 'help'])
-def send_welcome(message):
-    bot.reply_to(message, "أهلاً بك! أنا خبير القدرات. أرسل لي سؤالك نصاً أو صورة وسأحله لك فوراً. 🚀", parse_mode='HTML')
-
-
-def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
-    """OCR-only pass to build a searchable query from a student's image."""
-    prompt = (
-        "استخرج نص سؤال القدرات الظاهر في الصورة كما هو، بما في ذلك الخيارات "
-        "والأرقام والرموز الرياضية. لا تحل السؤال ولا تخمّن الأجزاء غير الواضحة. "
-        "ضع [غير واضح] مكان الجزء الذي لا يمكن قراءته. أعد النص فقط.\n"
-        + (f"تعليق الطالب: {caption}\n" if caption else "")
-    )
-    try:
-        response = generate_gemini_content([
-            prompt,
-            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-        ])
-        return (response.text or "").strip() or caption or ""
-    except Exception as exc:
-        print("Question OCR Error:", type(exc).__name__)
-        return caption or ""
-
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
