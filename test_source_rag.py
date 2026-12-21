@@ -7,6 +7,7 @@ from source_rag import (
     clear_source_image_cache,
     load_source_images,
     search_source_questions,
+    section_metadata_from_matches,
 )
 
 
@@ -132,6 +133,90 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(rows, [row])
         self.assertEqual(len(client.calls), 2)
         self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
+
+    def test_photo_search_prefers_the_section_supported_by_body_fragments(self):
+        wrong_next_section = question(
+            "ihab_verbal",
+            id=4886,
+            section_id=363,
+            section_name="الاضطراب والتعليم",
+            section_number=2,
+            source_page_id=621,
+            scan_page=299,
+        )
+        generic_title_old_section = question(
+            "ihab_verbal",
+            id=4379,
+            section_id=323,
+            section_name="البرق و فوائد الشجر",
+            section_number=5,
+            source_page_id=505,
+            scan_page=183,
+        )
+        correct_section = question(
+            "ihab_verbal",
+            id=4885,
+            section_id=362,
+            section_name="فوائد الشجر والمنظمات",
+            section_number=99,
+            source_page_id=619,
+            scan_page=297,
+        )
+
+        class SequentialClient:
+            def __init__(self):
+                self.responses = [
+                    [wrong_next_section],
+                    [generic_title_old_section],
+                    [correct_section],
+                    [correct_section],
+                    [correct_section],
+                ]
+                self.calls = []
+                self.current_rows = []
+
+            def rpc(self, name, args):
+                self.calls.append((name, args))
+                self.current_rows = self.responses.pop(0)
+                return self
+
+            def execute(self):
+                return SimpleNamespace(data=self.current_rows)
+
+        client = SequentialClient()
+        rows = search_source_questions(
+            client,
+            "للأشجار فوائد كثيرة وفوائد الشجر :: تحمي التربة من تعرية الرياح "
+            "وتحميها من الانجراف مع الأمطار عن طريق جذورها",
+            5,
+            expand_query=True,
+        )
+
+        self.assertEqual(len(client.calls), 5)
+        self.assertEqual([row["section_id"] for row in rows], [362])
+        section = section_metadata_from_matches(rows)
+        self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
+        self.assertEqual(section["section_number"], 99)
+
+    def test_section_metadata_prefers_verbal_source_over_other_sources(self):
+        rows = [
+            question("muaser", section_name="مجرد قسم كمي", section_number=4),
+            question(
+                "ihab_verbal",
+                section_name="فوائد الشجر والمنظمات",
+                section_number=99,
+            ),
+        ]
+        section = section_metadata_from_matches(rows)
+        self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
+        self.assertEqual(section["section_number"], 99)
+
+    def test_section_metadata_returns_none_without_database_label(self):
+        self.assertIsNone(
+            section_metadata_from_matches([
+                question("ihab_verbal", section_name=None, section_number=None)
+            ])
+        )
 
     def test_search_clamps_requested_limit(self):
         client = FakeSupabase([])
