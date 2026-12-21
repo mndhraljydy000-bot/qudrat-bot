@@ -1,0 +1,144 @@
+"""Small, dependency-free helpers for safe Telegram bot routing and rendering."""
+from __future__ import annotations
+
+import html
+import hmac
+import re
+from html.parser import HTMLParser
+from typing import Any, Optional
+
+
+_ALLOWED_TAGS = frozenset({
+    "b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "code", "pre"
+})
+
+
+class _SafeTelegramHTML(HTMLParser):
+    """Keep a tiny formatting allowlist, strip attributes, escape all text."""
+
+    def __init__(self, max_utf16_units: int = 3900) -> None:
+        super().__init__(convert_charrefs=True)
+        self.max_utf16_units = max(1, int(max_utf16_units))
+        self.output: list[str] = []
+        self.stack: list[str] = []
+        self.text_units = 0
+        self.truncated = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        if self.truncated or tag not in _ALLOWED_TAGS:
+            return
+        self.output.append(f"<{tag}>")
+        self.stack.append(tag)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        if self.truncated or tag not in _ALLOWED_TAGS:
+            return
+        self.output.extend((f"<{tag}>", f"</{tag}>"))
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.truncated or tag not in self.stack:
+            return
+        while self.stack:
+            current = self.stack.pop()
+            self.output.append(f"</{current}>")
+            if current == tag:
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self.truncated or not data:
+            return
+        remaining = self.max_utf16_units - self.text_units
+        kept: list[str] = []
+        for char in data:
+            units = len(char.encode("utf-16-le")) // 2
+            if units > remaining:
+                self.truncated = True
+                break
+            kept.append(char)
+            self.text_units += units
+            remaining -= units
+        if kept:
+            self.output.append(html.escape("".join(kept), quote=False))
+        if self.truncated:
+            self.output.append("…")
+
+    def finish(self) -> str:
+        while self.stack:
+            self.output.append(f"</{self.stack.pop()}>")
+        return "".join(self.output).strip()
+
+
+def sanitize_telegram_html(value: Any, max_utf16_units: int = 3900) -> str:
+    """Sanitize model output for Telegram HTML and keep it below message limits."""
+    parser = _SafeTelegramHTML(max_utf16_units=max_utf16_units)
+    parser.feed(str(value or ""))
+    parser.close()
+    return parser.finish() or "تعذر إنشاء إجابة نصية واضحة."
+
+
+def strip_telegram_html(value: Any) -> str:
+    """Return readable plain text for a fallback send without parse_mode."""
+    parser = _PlainText()
+    parser.feed(str(value or ""))
+    parser.close()
+    return parser.text.strip() or "تعذر عرض الإجابة بسبب مشكلة في تنسيقها."
+
+
+class _PlainText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+    @property
+    def text(self) -> str:
+        return "".join(self.parts)
+
+
+def verify_webhook_secret(supplied: Any, expected: Any) -> bool:
+    """Compare Telegram webhook secrets safely, including malformed Unicode input."""
+    expected_text = str(expected or "")
+    if not expected_text:
+        return False
+    supplied_bytes = str(supplied or "").encode("utf-8")
+    expected_bytes = expected_text.encode("utf-8")
+    return hmac.compare_digest(supplied_bytes, expected_bytes)
+
+
+def should_respond_to_message(
+    message: Any,
+    bot_username: Optional[str],
+    bot_id: Optional[int],
+) -> bool:
+    """Private chats always work; groups require a mention or a reply to this bot."""
+    chat = getattr(message, "chat", None)
+    chat_type = getattr(chat, "type", None)
+    if chat_type == "private":
+        return True
+    if chat_type not in {"group", "supergroup"}:
+        return False
+
+    content = " ".join(
+        str(part or "")
+        for part in (
+            getattr(message, "text", None),
+            getattr(message, "caption", None),
+        )
+    )
+    if bot_username:
+        username = re.escape(bot_username.lstrip("@"))
+        if re.search(rf"(?<![\w])@{username}(?![\w])", content, flags=re.IGNORECASE):
+            return True
+
+    reply = getattr(message, "reply_to_message", None)
+    sender = getattr(reply, "from_user", None) if reply is not None else None
+    if sender is None or not bool(getattr(sender, "is_bot", False)):
+        return False
+    sender_id = getattr(sender, "id", None)
+    if bot_id is not None:
+        return sender_id == bot_id
+    expected_username = (bot_username or "").lstrip("@").casefold()
+    actual_username = str(getattr(sender, "username", "") or "").lstrip("@").casefold()
+    return bool(expected_username and actual_username == expected_username)
