@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/muaser-source-page-rag]
+    branches: [feat/verbal-rag-support]
 
 jobs:
   python-checks:
