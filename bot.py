@@ -47,8 +47,8 @@ def fix_bidi(text):
     def process_pre(match):
         content = match.group(1)
         fixed_content = re.sub(
-            r'([\\u0600-\\u06FF]+)',
-            lambda item: f"\\u200E{item.group(1)}\\u200E",
+            r'([\u0600-\u06FF]+)',
+            lambda item: f"\u200E{item.group(1)}\u200E",
             content,
         )
         return f"<pre>{fixed_content}</pre>"
