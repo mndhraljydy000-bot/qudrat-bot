@@ -6,6 +6,7 @@ from bot_runtime import (
     should_respond_to_message,
     strip_telegram_html,
     verify_webhook_secret,
+    is_valid_webhook_secret,
 )
 
 
@@ -24,6 +25,13 @@ def message(
 
 
 class TelegramRuntimeTests(unittest.TestCase):
+    def test_webhook_secret_requires_strong_url_safe_value(self):
+        self.assertTrue(is_valid_webhook_secret("a" * 32))
+        self.assertTrue(is_valid_webhook_secret("A_b-9" * 12))
+        self.assertFalse(is_valid_webhook_secret("short"))
+        self.assertFalse(is_valid_webhook_secret("a" * 257))
+        self.assertFalse(is_valid_webhook_secret("a" * 31 + "/"))
+
     def test_webhook_secret_comparison_is_exact_and_safe(self):
         self.assertTrue(verify_webhook_secret("safe_token_123", "safe_token_123"))
         self.assertFalse(verify_webhook_secret("wrong", "safe_token_123"))

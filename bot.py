@@ -16,6 +16,7 @@ from bot_runtime import (
     should_respond_to_message,
     strip_telegram_html,
     verify_webhook_secret,
+    is_valid_webhook_secret,
 )
 
 from source_rag import (
@@ -45,8 +46,8 @@ required_environment = {
 missing_environment = [name for name, value in required_environment.items() if not value]
 if missing_environment:
     raise ValueError("Missing required environment variables: " + ", ".join(missing_environment))
-if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", WEBHOOK_SECRET):
-    raise ValueError("WEBHOOK_SECRET must be 1-256 characters using only letters, numbers, _ or -")
+if not is_valid_webhook_secret(WEBHOOK_SECRET):
+    raise ValueError("WEBHOOK_SECRET must be 32-256 URL-safe characters")
 
 print(f"Gemini key pool loaded: {GEMINI_KEY_POOL.size} unique keys")
 print(f"Gemini model configured: {GEMINI_MODEL}")
