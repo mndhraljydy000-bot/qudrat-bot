@@ -170,14 +170,20 @@ def should_redirect_group_message(
     bot_username: Optional[str],
     bot_id: Optional[int],
     primary_group_username: str,
+    allowed_group_usernames: tuple[str, ...] = (),
 ) -> bool:
-    """Redirect targeted messages from every non-primary group to the main group."""
+    """Redirect targeted messages from groups that are not approved answer groups."""
     chat = getattr(message, "chat", None)
     if getattr(chat, "type", None) not in {"group", "supergroup"}:
         return False
 
     chat_username = str(getattr(chat, "username", "") or "").lstrip("@").casefold()
     primary = str(primary_group_username or "").lstrip("@").casefold()
-    if chat_username and chat_username == primary:
+    allowed = {
+        str(username or "").lstrip("@").casefold()
+        for username in allowed_group_usernames
+        if str(username or "").strip()
+    }
+    if chat_username and (chat_username == primary or chat_username in allowed):
         return False
     return _is_bot_targeted_message(message, bot_username, bot_id)
