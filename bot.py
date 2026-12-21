@@ -409,23 +409,26 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         image_bytes = bot.download_file(file_info.file_path)
         caption = strip_bot_mention(photo_message.caption or "", BOT_USERNAME)
 
-        extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
-        search_text = extracted_text or caption
-        similar = (
-            search_similar_questions(search_text, expand_query=True)
-            if search_text.strip()
-            else []
-        )
-
         instruction = (student_instruction or "").strip()
         if not instruction:
             instruction = (
                 "أجب عن السؤال الظاهر في الصورة بإيجاز، "
                 "وإذا كانت الصورة نص قطعة دون سؤال فاذكر موضوعها ونوعها باختصار."
             )
+        section_lookup = is_section_lookup_request(instruction)
+
+        extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
+        search_text = extracted_text or caption
+        similar = (
+            search_similar_questions(search_text, expand_query=True)
+            if section_lookup and search_text.strip()
+            else search_similar_questions(search_text)
+            if search_text.strip()
+            else []
+        )
 
         # Section lookups are deterministic database lookups, not model guesses.
-        if is_section_lookup_request(instruction):
+        if section_lookup:
             section = section_metadata_from_matches(similar)
             if section:
                 reply_safely(
