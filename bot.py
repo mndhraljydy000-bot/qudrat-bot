@@ -37,7 +37,7 @@ WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 GEMINI_FALLBACK_MODEL = os.environ.get(
-    "GEMINI_FALLBACK_MODEL", "gemini-3.8-flash"
+    "GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"
 ).strip()
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
 BOT_ID = None

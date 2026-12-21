@@ -37,10 +37,21 @@ def generate_with_model_fallback(
         ):
             raise
 
-        response = models.generate_content(
-            model=fallback_model,
-            contents=contents,
+        print(
+            f"Gemini primary model {primary_model} returned server error "
+            f"({getattr(exc, 'code', 'unknown')}); trying fallback {fallback_model}."
         )
+        try:
+            response = models.generate_content(
+                model=fallback_model,
+                contents=contents,
+            )
+        except server_error_type as fallback_exc:
+            print(
+                f"Gemini fallback model {fallback_model} returned server error "
+                f"({getattr(fallback_exc, 'code', 'unknown')})."
+            )
+            raise
         return response, fallback_model
 
 
