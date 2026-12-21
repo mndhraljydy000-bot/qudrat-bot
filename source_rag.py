@@ -229,7 +229,7 @@ def build_source_context(
             )
             if passage_key not in seen_passages:
                 seen_passages.add(passage_key)
-                passage_title = question.get("passage_title") or "عنوان غير مسجل"
+                passage_title = question.get("passage_title") or section_name or "عنوان غير مسجل"
                 lines.extend([
                     f"نص القطعة المرتبطة ({passage_title}):",
                     str(passage_text),
