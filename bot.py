@@ -26,6 +26,7 @@ from source_rag import (
     search_source_questions,
     load_source_images,
     build_source_context,
+    search_source_passages,
 )
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -228,10 +229,31 @@ def generate_gemini_content(contents):
 def search_similar_questions(query_text):
     """Search enabled sources and record retrieval latency without logging user text."""
     started = time.perf_counter()
-    rows = search_source_questions(supabase, query_text, match_count=5)
+    question_rows = search_source_questions(supabase, query_text, match_count=5)
+    passage_rows = search_source_passages(supabase, query_text, match_count=3)
+
+    # Keep question candidates first; also search standalone passages because
+    # many verbal passages are not linked to their page's question records.
+    rows = list(question_rows)
+    seen_passages = {
+        row.get("passage_id")
+        for row in rows
+        if isinstance(row, dict) and row.get("passage_id") is not None
+    }
+    for passage in passage_rows:
+        if not isinstance(passage, dict):
+            continue
+        passage_id = passage.get("passage_id")
+        if passage_id is not None and passage_id in seen_passages:
+            continue
+        rows.append(passage)
+        if passage_id is not None:
+            seen_passages.add(passage_id)
+    rows = rows[:5]
+
     print(
         f"Source retrieval completed in {time.perf_counter() - started:.3f}s "
-        f"({len(rows)} matches)."
+        f"({len(question_rows)} question matches, {len(passage_rows)} passage matches)."
     )
     return rows
 
@@ -247,10 +269,11 @@ def ask_gemini(
         "2. أجب عن طلب الطالب نفسه فقط. لا تضف أمثلة أو أسئلة أخرى أو طرقًا بديلة من عندك.\n"
         "3. كن مختصرًا عادةً: الناتج مع خطوة أو خطوتين عند الحاجة. لا تطِل إلا إذا طلب الطالب شرحًا مفصلًا أو كانت المسألة تتطلب ذلك.\n"
         "4. في الحساب البسيط، اكتب العملية والناتج مباشرة. وفي التناظر اللفظي، وضّح العلاقة باختصار ثم بيّن مطابقة الخيارات دون إسهاب.\n"
-        "5. إذا سأل الطالب عن نوع نص أو قطعة، حدّد القسم والنوع مباشرة، ولا تطلب أسئلة أو خيارات غير لازمة للإجابة عن طلبه.\n"
-        "6. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
-        "7. لا تعتبر نتيجة الاسترجاع مرتبطة بالسؤال لمجرد تشابه رقم أو كلمة. استخدمها فقط إذا طابقت السؤال فعلًا في المعنى والمعطيات، وإلا فتجاهلها تمامًا ولا تذكرها.\n"
-        "8. تحقق من الحل بنفسك. الإجابات المخزنة غير الموثقة ليست دليلًا على الصحة.\n"
+        "5. إذا سأل الطالب عن قسم القطعة ورقمها، فابحث في بيانات المصدر عن اسم القسم ورقمه وأعدهما حرفيًا بهذا الشكل: القسم: [الاسم]، رقم القسم: [الرقم]. لا تستبدلهما بوصف عام مثل (نص بيئي/علمي)، ولا تخمّن رقمًا.\\n"
+        "6. في التناظر اللفظي، حدّد العلاقة الدقيقة بين طرفي السؤال أولًا، ثم اختبر كل خيار بالعلاقة نفسها وبالاتجاه نفسه. اذكر سبب مطابقة الخيار الصحيح وسبب عدم مطابقة بقية الخيارات باختصار. لا تختر علاقة فضفاضة لا تفسّر طرفي القياس بوضوح.\\n"
+        "7. إذا وُجد سجل مطابق في قاعدة البيانات، فقارن نص السؤال والخيارات قبل استخدامه. إذا تطابقا وكان الجواب موثقًا، التزم به. إذا لم يوجد تطابق واضح فلا تنسب للنظام جوابًا محفوظًا ولا تدّع أن السؤال موجود؛ حلّه من المعطيات أو صرّح إن كان يحتمل أكثر من علاقة.\\n"
+        "8. لا تعتبر نتيجة الاسترجاع مرتبطة بالسؤال لمجرد تشابه كلمة أو موضوع. تجاهل النتائج غير المطابقة تمامًا.\\n"
+        "9. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة. لا تستخدم Markdown.\\n"
         "9. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
