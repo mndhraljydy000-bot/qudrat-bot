@@ -97,6 +97,12 @@ class _PlainText(HTMLParser):
         return "".join(self.parts)
 
 
+def is_valid_webhook_secret(value: Any) -> bool:
+    """Telegram webhook secrets should be random, URL-safe, and hard to guess."""
+    token = str(value or "")
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token))
+
+
 def verify_webhook_secret(supplied: Any, expected: Any) -> bool:
     """Compare Telegram webhook secrets safely, including malformed Unicode input."""
     expected_text = str(expected or "")
