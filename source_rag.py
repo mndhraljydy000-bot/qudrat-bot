@@ -25,30 +25,61 @@ SOURCE_NAMES = {
 }
 
 
+def _fallback_search_queries(query_text: str, max_candidates: int = 3) -> List[str]:
+    """Extract short heading-like fragments when full-page OCR is too strict for FTS."""
+    candidates: List[str] = []
+    seen = {query_text.strip().casefold()}
+
+    for fragment in re.split(r"(?m)::|\n+|[.!؟]", query_text):
+        candidate = re.sub(r"\s+", " ", fragment).strip(" \t:؛،-–—")
+        if not candidate or len(candidate) > 180:
+            continue
+        if "تعليق الطالب" in candidate or "طلب الطالب" in candidate:
+            continue
+        words = re.findall(r"[\u0600-\u06FF\w]+", candidate)
+        if not 2 <= len(words) <= 8:
+            continue
+        key = candidate.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(candidate)
+        if len(candidates) >= max_candidates:
+            break
+
+    return candidates
+
+
 def search_source_questions(
     supabase_client: Any,
     query_text: str,
     match_count: int = 5,
 ) -> List[Dict[str, Any]]:
-    """Search enabled sources and match either question text or related passage text."""
+    """Search questions, options, linked passages, and raw extracted source-page passages."""
     if not isinstance(query_text, str) or not query_text.strip():
         return []
 
     safe_count = max(1, min(int(match_count or 5), 8))
-    try:
-        response = supabase_client.rpc(
-            "search_qudrat_questions_for_sources_v2",
-            {
-                "query_text": query_text.strip(),
-                "match_count": safe_count,
-                "source_code_filters": list(SEARCH_SOURCE_CODES),
-            },
-        ).execute()
-        rows = getattr(response, "data", None)
-        return rows if isinstance(rows, list) else []
-    except Exception as exc:
-        logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
-        return []
+    queries = [query_text.strip()]
+    queries.extend(_fallback_search_queries(query_text))
+
+    for candidate in queries:
+        try:
+            response = supabase_client.rpc(
+                "search_qudrat_questions_for_sources_v2",
+                {
+                    "query_text": candidate,
+                    "match_count": safe_count,
+                    "source_code_filters": list(SEARCH_SOURCE_CODES),
+                },
+            ).execute()
+            rows = getattr(response, "data", None)
+            if isinstance(rows, list) and rows:
+                return rows
+        except Exception as exc:
+            logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
+
+    return []
 
 
 def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:

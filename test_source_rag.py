@@ -99,6 +99,40 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(client.args[1]["source_code_filters"], list(SEARCH_SOURCE_CODES))
         self.assertIn("ihab_verbal", client.args[1]["source_code_filters"])
 
+    def test_search_falls_back_to_heading_when_full_ocr_has_no_match(self):
+        row = question(
+            "ihab_verbal",
+            section_name="البرق و فوائد الشجر",
+            section_number=5,
+            passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء.",
+            match_origin="page_passage",
+        )
+
+        class SequentialClient:
+            def __init__(self):
+                self.responses = [[], [row]]
+                self.calls = []
+                self.current_rows = []
+
+            def rpc(self, name, args):
+                self.calls.append((name, args))
+                self.current_rows = self.responses.pop(0)
+                return self
+
+            def execute(self):
+                return SimpleNamespace(data=self.current_rows)
+
+        client = SequentialClient()
+        rows = search_source_questions(
+            client,
+            "فوائد الشجر :: تمد الأشجار الناس بالغذاء والألياف والعقاقير",
+            5,
+        )
+
+        self.assertEqual(rows, [row])
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
+
     def test_search_clamps_requested_limit(self):
         client = FakeSupabase([])
         search_source_questions(client, "سؤال", 99)
@@ -145,6 +179,24 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("معركة ذات الصواري", context)
         self.assertIn("نص القطعة المرجعية", context)
         self.assertIn("معركة ذات الصواري", context)
+
+    def test_raw_page_passage_context_preserves_section_name_and_number(self):
+        row = question(
+            "ihab_verbal",
+            question_text="عدد ما يستفيده الناس من الأشجار كما في النص؟",
+            options=["٣", "٤", "٥", "٦"],
+            section_name="البرق و فوائد الشجر",
+            section_number=5,
+            scan_page=183,
+            passage_id=None,
+            passage_title="البرق و فوائد الشجر",
+            passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء والألياف والعقاقير والأخشاب.",
+            match_origin="page_passage",
+        )
+        context = build_source_context([row])
+        self.assertIn("القسم: البرق و فوائد الشجر (رقم 5)", context)
+        self.assertIn("فوائد الشجر: تمد الأشجار الناس", context)
+        self.assertIn("سبب الاسترجاع: page_passage", context)
 
     def test_context_warns_about_incomplete_unverified_verbal_record(self):
         row = question(
