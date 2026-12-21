@@ -132,7 +132,6 @@ class SourceRagTests(unittest.TestCase):
             "ihab_verbal",
             image_storage_path="ihab_verbal/ihab_verbal_p436.png",
             passage_id=259,
-            passage_title="قطعة ذات الصواري",
             passage_text="نص القطعة المرجعية.",
             section_name="معركة ذات الصواري",
             section_number=147,
@@ -142,7 +141,8 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(client.storage.paths, [])
         context = build_source_context([row])
         self.assertIn("مصدر اللفظي", context)
-        self.assertIn("قطعة ذات الصواري", context)
+        self.assertIn("نص القطعة المرجعية", context)
+        self.assertIn("معركة ذات الصواري", context)
         self.assertIn("نص القطعة المرجعية", context)
         self.assertIn("معركة ذات الصواري", context)
 
