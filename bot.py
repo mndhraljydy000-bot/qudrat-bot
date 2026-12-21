@@ -9,6 +9,8 @@ from supabase import create_client
 from google import genai
 from google.genai import types, errors
 
+from gemini_key_pool import GeminiKeyPool
+
 from source_rag import (
     search_source_questions,
     load_source_images,
@@ -18,33 +20,90 @@ from source_rag import (
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GEMINI_KEY_POOL = GeminiKeyPool.from_environment()
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_SECRET = os.environ.get("SUPABASE_SECRET")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "qudrat_secret")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 
-if not BOT_TOKEN or not GEMINI_API_KEY or not SUPABASE_URL:
+if not BOT_TOKEN or not SUPABASE_URL:
     raise ValueError("Missing environment variables!")
 
-bot = telebot.TeleBot(BOT_TOKEN, threaded=False)
+print(f"Gemini key pool loaded: {GEMINI_KEY_POOL.size} unique keys")
+
+# Render's free instance has 512 MB RAM. Four workers allow useful overlap
+# without multiplying image/model memory usage during group traffic.
+bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=4)
 app = Flask(__name__)
 supabase = create_client(SUPABASE_URL, SUPABASE_SECRET)
+
+
+class GeminiTemporarilyUnavailable(Exception):
+    """Raised when the key pool or Gemini service is cooling down."""
 
 
 def fix_bidi(text):
     """إصلاح اتجاه النص العربي داخل كتل <pre>"""
     def process_pre(match):
         content = match.group(1)
-        # إزالة حرف r من سلسلة التعويض لحل مشكلة bad escape \u
-        fixed_content = re.sub(r'([\u0600-\u06FF]+)', '\u200E\\1\u200E', content)
+        fixed_content = re.sub(
+            r'([\u0600-\u06FF]+)',
+            lambda item: f"\u200E{item.group(1)}\u200E",
+            content,
+        )
         return f"<pre>{fixed_content}</pre>"
     return re.sub(r'<pre>(.*?)</pre>', process_pre, text, flags=re.DOTALL)
+
+
+def generate_gemini_content(contents):
+    """Use round-robin keys for quota errors; suppress retry storms on 5xx."""
+    candidates = GEMINI_KEY_POOL.candidates()
+    if not candidates:
+        raise GeminiTemporarilyUnavailable(
+            "Gemini keys or service are in cooldown"
+        )
+
+    last_error = None
+    for key_index, api_key in enumerate(candidates, start=1):
+        try:
+            client = genai.Client(api_key=api_key)
+            return client.models.generate_content(
+                model="gemini-3.6-flash",
+                contents=contents,
+            )
+        except errors.ClientError as exc:
+            last_error = exc
+            if getattr(exc, "code", None) == 429:
+                # A 429 is commonly project/key quota-specific, so skip this
+                # project and try another distinct project's key once.
+                GEMINI_KEY_POOL.cool_down(api_key, 60)
+                print(
+                    f"Gemini key slot {key_index}: 429 rate/quota limit; "
+                    "cooling key and rotating."
+                )
+                continue
+            raise
+        except errors.ServerError as exc:
+            if getattr(exc, "code", None) in (502, 503, 504):
+                # 5xx overload is generally service-side, not key-specific.
+                # Do NOT fan one request out across all nine projects.
+                GEMINI_KEY_POOL.cool_down_service(8)
+                print(
+                    f"Gemini temporary service overload ({exc.code}); "
+                    "pausing new calls briefly."
+                )
+                raise GeminiTemporarilyUnavailable from exc
+            raise
+
+    if last_error is not None:
+        raise last_error
+    raise GeminiTemporarilyUnavailable("No Gemini API key is currently ready")
 
 
 def search_similar_questions(query_text):
     """Search enabled quantitative books and include source page metadata."""
     return search_source_questions(supabase, query_text, match_count=5)
+
 
 def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
@@ -79,7 +138,6 @@ def ask_gemini(
     )
     prompt += f"\nسؤال الطالب:\n{user_text}\n\nاكتب الحل الآن:"
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
         contents = [prompt]
         if image_bytes:
             contents.extend([
@@ -99,12 +157,14 @@ def ask_gemini(
                     mime_type=source_image.get("mime_type", "image/png"),
                 ),
             ])
-        response = client.models.generate_content(model="gemini-3.6-flash", contents=contents)
+        response = generate_gemini_content(contents)
         return fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+    except GeminiTemporarilyUnavailable:
+        return "عذراً، توجد ضغوط مؤقتة على خادم الذكاء الاصطناعي أو مفاتيح الخدمة. حاول مرة أخرى بعد قليل."
     except errors.ClientError as e:
         if e.code == 429:
-            print("QUOTA EXHAUSTED:", e.code)
-            return "عذراً، لقد استنفدت الحصة اليومية للذكاء الاصطناعي. يرجى المحاولة لاحقاً."
+            print("Gemini quota/rate limit reached across available keys:", e.code)
+            return "عذراً، حصص الطلبات المتاحة مشغولة حالياً. يرجى المحاولة لاحقاً."
         print("Client Error:", e.code)
         return f"عذراً، حدث خطأ في الطلب ({e.code})."
     except errors.ServerError as e:
@@ -113,10 +173,6 @@ def ask_gemini(
     except Exception as e:
         print("Gemini Error:", type(e).__name__)
         return "عذراً، حدث خطأ غير متوقع أثناء الاتصال بالذكاء الاصطناعي."
-
-@bot.message_handler(commands=['start', 'help'])
-def send_welcome(message):
-    bot.reply_to(message, "أهلاً بك! أنا خبير القدرات. أرسل لي سؤالك نصاً أو صورة وسأحله لك فوراً. 🚀", parse_mode='HTML')
 
 
 def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
@@ -128,15 +184,23 @@ def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
         + (f"تعليق الطالب: {caption}\n" if caption else "")
     )
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(
-            model="gemini-3.6-flash",
-            contents=[prompt, types.Part.from_bytes(data=image_bytes, mime_type=mime_type)],
-        )
+        response = generate_gemini_content([
+            prompt,
+            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+        ])
         return (response.text or "").strip() or caption or ""
     except Exception as exc:
         print("Question OCR Error:", type(exc).__name__)
         return caption or ""
+
+
+@bot.message_handler(commands=['start', 'help'])
+def send_welcome(message):
+    bot.reply_to(
+        message,
+        "أهلاً بك! أنا خبير القدرات. أرسل لي سؤالك نصاً أو صورة وسأحله لك فوراً. 🚀",
+        parse_mode='HTML',
+    )
 
 
 @bot.message_handler(content_types=['photo'])
@@ -167,6 +231,7 @@ def handle_photo(message):
         print("Photo Error:", type(e).__name__)
         bot.reply_to(message, "عذراً، حدث خطأ في معالجة الصورة.")
 
+
 @bot.message_handler(func=lambda message: True)
 def handle_text(message):
     try:
@@ -183,6 +248,7 @@ def handle_text(message):
     except Exception as e:
         print("Text Error:", type(e).__name__)
         bot.reply_to(message, "عذراً، حدث خطأ في معالجة النص.")
+
 
 @app.route(f"/{WEBHOOK_SECRET}", methods=['POST'])
 def webhook():
