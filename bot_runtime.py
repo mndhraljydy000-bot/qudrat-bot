@@ -110,6 +110,19 @@ class _SafeTelegramHTML(HTMLParser):
         return "".join(self.output).strip()
 
 
+def strip_bot_mention(value: Any, bot_username: Optional[str]) -> str:
+    """Remove this bot's exact @username mention while preserving the student's request."""
+    text = str(value or "")
+    username = str(bot_username or "").strip().lstrip("@")
+    if not username:
+        return text.strip()
+
+    pattern = rf"(?<![\w@])@{re.escape(username)}(?![\w])"
+    text = re.sub(pattern, " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"[ \t]+", " ", text)
+    return text.strip(" \t\r\n,،:：-–—")
+
+
 def sanitize_telegram_html(value: Any, max_utf16_units: int = 3900) -> str:
     """Sanitize model output for Telegram HTML and keep it below message limits."""
     parser = _SafeTelegramHTML(max_utf16_units=max_utf16_units)
