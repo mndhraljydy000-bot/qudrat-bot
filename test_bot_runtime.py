@@ -4,12 +4,13 @@ from types import SimpleNamespace
 from bot_runtime import (
     sanitize_telegram_html,
     should_respond_to_message,
+    should_redirect_group_message,
     strip_telegram_html,
     verify_webhook_secret,
     is_valid_webhook_secret,
 )
 
-ALLOWED = ("gadrat_990", "m0m0mpoq")
+ALLOWED = ("gadrat_990",)
 
 
 def message(
@@ -58,13 +59,45 @@ class TelegramRuntimeTests(unittest.TestCase):
             )
         )
 
-    def test_test_group_is_allowed(self):
+    def test_test_group_is_not_allowed_to_answer_but_redirects(self):
+        msg = message("supergroup", "m0m0mpoq", caption="سؤال @qudrat_bot")
+        self.assertFalse(should_respond_to_message(msg, "qudrat_bot", 99, ALLOWED))
         self.assertTrue(
-            should_respond_to_message(
-                message("supergroup", "m0m0mpoq", caption="سؤال @qudrat_bot"),
-                "qudrat_bot", 99, ALLOWED,
-            )
+            should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
         )
+
+    def test_mentions_in_any_other_group_redirect_to_primary(self):
+        msg = message("group", "another_group", text="@qudrat_bot ساعدني")
+        self.assertFalse(should_respond_to_message(msg, "qudrat_bot", 99, ALLOWED))
+        self.assertTrue(
+            should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
+        )
+
+    def test_reply_to_bot_in_other_group_redirects_to_primary(self):
+        replied = SimpleNamespace(
+            from_user=SimpleNamespace(id=99, is_bot=True, username="qudrat_bot")
+        )
+        msg = message("supergroup", "another_group", text="اشرح", reply_to_message=replied)
+        self.assertFalse(should_respond_to_message(msg, "qudrat_bot", 99, ALLOWED))
+        self.assertTrue(
+            should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
+        )
+
+    def test_private_chat_is_not_group_redirect_target(self):
+        msg = message("private", None, text="@qudrat_bot ساعدني")
+        self.assertFalse(
+            should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
+        )
+
+    def test_primary_group_is_not_redirected(self):
+        msg = message("supergroup", "gadrat_990", text="@qudrat_bot حل")
+        self.assertFalse(
+            should_redirect_group_message(msg, "qudrat_bot", 99, "gadrat_990")
+        )
+
+    def test_mention_must_not_be_embedded_in_another_word(self):
+        msg = message("supergroup", "gadrat_990", text="abc@qudrat_bot")
+        self.assertFalse(should_respond_to_message(msg, "qudrat_bot", 99, ALLOWED))
 
     def test_other_group_is_denied_even_when_bot_is_mentioned(self):
         self.assertFalse(

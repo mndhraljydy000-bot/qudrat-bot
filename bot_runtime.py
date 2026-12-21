@@ -113,27 +113,12 @@ def verify_webhook_secret(supplied: Any, expected: Any) -> bool:
     return hmac.compare_digest(supplied_bytes, expected_bytes)
 
 
-def should_respond_to_message(
+def _is_bot_targeted_message(
     message: Any,
     bot_username: Optional[str],
     bot_id: Optional[int],
-    allowed_group_usernames: tuple[str, ...] = (),
 ) -> bool:
-    """Only allow mentions/replies in explicitly approved public groups."""
-    chat = getattr(message, "chat", None)
-    chat_type = getattr(chat, "type", None)
-    if chat_type not in {"group", "supergroup"}:
-        return False
-
-    chat_username = str(getattr(chat, "username", "") or "").lstrip("@").casefold()
-    allowed = {
-        str(username or "").lstrip("@").casefold()
-        for username in allowed_group_usernames
-        if str(username or "").strip()
-    }
-    if not chat_username or chat_username not in allowed:
-        return False
-
+    """Match an exact bot mention or a reply to this bot."""
     content = " ".join(
         str(part or "")
         for part in (
@@ -143,7 +128,7 @@ def should_respond_to_message(
     )
     if bot_username:
         username = re.escape(bot_username.lstrip("@"))
-        if re.search(rf"(?<![\\w])@{username}(?![\\w])", content, flags=re.IGNORECASE):
+        if re.search(rf"(?<!\w)@{username}(?!\w)", content, flags=re.IGNORECASE):
             return True
 
     reply = getattr(message, "reply_to_message", None)
@@ -156,3 +141,43 @@ def should_respond_to_message(
     expected_username = (bot_username or "").lstrip("@").casefold()
     actual_username = str(getattr(sender, "username", "") or "").lstrip("@").casefold()
     return bool(expected_username and actual_username == expected_username)
+
+
+def should_respond_to_message(
+    message: Any,
+    bot_username: Optional[str],
+    bot_id: Optional[int],
+    allowed_group_usernames: tuple[str, ...] = (),
+) -> bool:
+    """Only answer targeted messages in explicitly approved public groups."""
+    chat = getattr(message, "chat", None)
+    if getattr(chat, "type", None) not in {"group", "supergroup"}:
+        return False
+
+    chat_username = str(getattr(chat, "username", "") or "").lstrip("@").casefold()
+    allowed = {
+        str(username or "").lstrip("@").casefold()
+        for username in allowed_group_usernames
+        if str(username or "").strip()
+    }
+    if not chat_username or chat_username not in allowed:
+        return False
+    return _is_bot_targeted_message(message, bot_username, bot_id)
+
+
+def should_redirect_group_message(
+    message: Any,
+    bot_username: Optional[str],
+    bot_id: Optional[int],
+    primary_group_username: str,
+) -> bool:
+    """Redirect targeted messages from every non-primary group to the main group."""
+    chat = getattr(message, "chat", None)
+    if getattr(chat, "type", None) not in {"group", "supergroup"}:
+        return False
+
+    chat_username = str(getattr(chat, "username", "") or "").lstrip("@").casefold()
+    primary = str(primary_group_username or "").lstrip("@").casefold()
+    if chat_username and chat_username == primary:
+        return False
+    return _is_bot_targeted_message(message, bot_username, bot_id)

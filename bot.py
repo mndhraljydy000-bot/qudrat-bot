@@ -14,6 +14,7 @@ from gemini_key_pool import GeminiKeyPool
 from bot_runtime import (
     sanitize_telegram_html,
     should_respond_to_message,
+    should_redirect_group_message,
     strip_telegram_html,
     verify_webhook_secret,
     is_valid_webhook_secret,
@@ -36,25 +37,39 @@ RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
 BOT_ID = None
-ALLOWED_GROUP_USERNAMES = frozenset({"gadrat_990", "m0m0mpoq"})
+PRIMARY_GROUP_USERNAME = "gadrat_990"
+ALLOWED_GROUP_USERNAMES = frozenset({PRIMARY_GROUP_USERNAME})
 
 
 def is_private_chat(message):
     return getattr(getattr(message, "chat", None), "type", None) == "private"
 
 
-def send_private_group_notice(message):
-    """Explain that the bot only answers when mentioned in the approved groups."""
+def send_primary_group_notice(message):
+    """Promote the primary group whenever the bot is contacted elsewhere."""
     username = f"@{BOT_USERNAME}" if BOT_USERNAME else "البوت"
     notice = (
-        "هذا البوت مخصص للعمل داخل المجموعات المعتمدة فقط، ولا يستقبل الأسئلة في الخاص.\n\n"
-        "المجموعة الأساسية:\nhttps://t.me/gadrat_990\n\n"
-        "مجموعة الاختبار:\nhttps://t.me/m0m0mpoq\n\n"
-        f"ادخل إحدى المجموعتين ثم اذكر {username} في رسالتك، "
-        "أو اضغط ردًا على إحدى رسائله."
+        "أقدر أساعدك في حل أسئلة القدرات، لكن الإجابة تكون داخل المجموعة الأساسية فقط.\n\n"
+        "ادخل المجموعة من هنا:\n"
+        "https://t.me/gadrat_990\n\n"
+        f"بعد الانضمام، اكتب سؤالك مع منشن {username}، "
+        "أو اضغط ردًا على إحدى رسائله، وسأجيبك هناك."
     )
     reply_safely(message, notice)
 
+
+def send_private_group_notice(message):
+    """Private chats are a promotion/redirect entry point, never an answer channel."""
+    send_primary_group_notice(message)
+
+
+def should_redirect_to_primary_group(message):
+    return should_redirect_group_message(
+        message,
+        BOT_USERNAME,
+        BOT_ID,
+        PRIMARY_GROUP_USERNAME,
+    )
 
 def is_allowed_group_message(message):
     return should_respond_to_message(
@@ -142,9 +157,9 @@ def generate_gemini_content(contents):
                 http_options=types.HttpOptions(
                     timeout=45_000,
                     retry_options=types.HttpRetryOptions(
-                        attempts=2,
-                        initial_delay=0.3,
-                        max_delay=1.0,
+                        attempts=3,
+                        initial_delay=0.8,
+                        max_delay=3.0,
                         http_status_codes=[408, 500, 502, 503, 504, 529],
                     ),
                 ),
@@ -290,12 +305,36 @@ def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
         return caption or ""
 
 
+@bot.message_handler(content_types=["new_chat_members"])
+def handle_bot_added_to_group(message):
+    """When added to a group, direct its members to the one official group."""
+    added_members = getattr(message, "new_chat_members", []) or []
+    if BOT_ID is not None and any(
+        getattr(member, "id", None) == BOT_ID for member in added_members
+    ):
+        send_primary_group_notice(message)
+
+
+@bot.message_handler(content_types=[
+    "audio", "document", "video", "video_note", "voice",
+    "sticker", "animation", "contact", "location", "venue", "poll", "dice",
+])
+def handle_other_content(message):
+    """Redirect unsupported private or non-primary-group content without answering."""
+    if is_private_chat(message):
+        send_private_group_notice(message)
+    elif should_redirect_to_primary_group(message):
+        send_primary_group_notice(message)
+
+
 @bot.message_handler(commands=['start', 'help'])
 def send_welcome(message):
     if is_private_chat(message):
         send_private_group_notice(message)
         return
     if not is_allowed_group_message(message):
+        if should_redirect_to_primary_group(message):
+            send_primary_group_notice(message)
         return
     reply_safely(
         message,
@@ -309,6 +348,8 @@ def handle_photo(message):
         send_private_group_notice(message)
         return
     if not is_allowed_group_message(message):
+        if should_redirect_to_primary_group(message):
+            send_primary_group_notice(message)
         return
     try:
         send_typing_action(message)
@@ -343,6 +384,8 @@ def handle_text(message):
         send_private_group_notice(message)
         return
     if not is_allowed_group_message(message):
+        if should_redirect_to_primary_group(message):
+            send_primary_group_notice(message)
         return
     try:
         send_typing_action(message)
