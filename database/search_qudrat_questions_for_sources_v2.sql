@@ -75,13 +75,28 @@ AS $function$
                     to_tsvector('arabic'::regconfig, COALESCE(p.passage_text, '')),
                     si.tsq
                 )
+                WHEN p.passage_text IS NOT NULL
+                 AND strpos(
+                     regexp_replace(lower(p.passage_text), 'و(ال)', '\\1', 'g'),
+                     lower(btrim(query_text))
+                 ) > 0
+                THEN 1.0::real
                 ELSE 0::real
             END AS passage_rank,
             (q.fts @@ si.tsq) AS question_matched,
             (
-                p.passage_text IS NOT NULL
-                AND to_tsvector('arabic'::regconfig, COALESCE(p.passage_text, ''))
-                    @@ si.tsq
+                (
+                    p.passage_text IS NOT NULL
+                    AND to_tsvector('arabic'::regconfig, COALESCE(p.passage_text, ''))
+                        @@ si.tsq
+                )
+                OR (
+                    p.passage_text IS NOT NULL
+                    AND strpos(
+                        regexp_replace(lower(p.passage_text), 'و(ال)', '\\1', 'g'),
+                        lower(btrim(query_text))
+                    ) > 0
+                )
             ) AS passage_matched
         FROM public.questions AS q
         JOIN public.source_pages AS sp
@@ -99,6 +114,13 @@ AS $function$
                       'arabic'::regconfig,
                       COALESCE(p.passage_text, '')
                   ) @@ si.tsq
+              )
+              OR (
+                  p.passage_text IS NOT NULL
+                  AND strpos(
+                      regexp_replace(lower(p.passage_text), 'و(ال)', '\\1', 'g'),
+                      lower(btrim(query_text))
+                  ) > 0
               )
           )
           -- Preserve the existing exclusion of duplicated Al-Moaser imports.
