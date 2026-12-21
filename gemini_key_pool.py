@@ -18,15 +18,17 @@ class GeminiKeyPool:
                 cleaned.append(value)
         if not cleaned:
             raise ValueError("At least one Gemini API key is required")
+
         self._keys = tuple(cleaned)
         self._next_index = 0
         self._cooldowns = {}
+        self._service_cooldown_until = 0.0
         self._lock = threading.Lock()
 
     @classmethod
     def from_environment(cls):
-        # New keys may be separated by commas or newlines. Keep the legacy
-        # single-key variable as a backwards-compatible fallback/addition.
+        # GEMINI_API_KEYS contains the additional keys; the legacy key is
+        # always appended so the existing Render key remains in the pool.
         raw = os.environ.get("GEMINI_API_KEYS", "")
         keys = raw.replace(",", "\n").splitlines()
         legacy = os.environ.get("GEMINI_API_KEY", "")
@@ -39,22 +41,22 @@ class GeminiKeyPool:
         return len(self._keys)
 
     def candidates(self, now=None):
-        """Return keys in a rotating order, preferring keys outside cooldown."""
+        """Return a rotating list of ready keys, or [] while all are cooling down."""
         current = time.monotonic() if now is None else now
         with self._lock:
+            if self._service_cooldown_until > current:
+                return []
+
             start = self._next_index
             self._next_index = (self._next_index + 1) % len(self._keys)
             ordered = [
                 self._keys[(start + offset) % len(self._keys)]
                 for offset in range(len(self._keys))
             ]
-            ready = [
+            return [
                 key for key in ordered
                 if self._cooldowns.get(key, 0) <= current
             ]
-            # If every key is cooling down, still return the rotation so the
-            # caller can make one final attempt and report a useful error.
-            return ready or ordered
 
     def cool_down(self, key, seconds, now=None):
         current = time.monotonic() if now is None else now
@@ -64,7 +66,21 @@ class GeminiKeyPool:
                 current + max(0.0, float(seconds)),
             )
 
+    def cool_down_service(self, seconds, now=None):
+        """Pause new Gemini calls briefly after service-wide 5xx overload."""
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            self._service_cooldown_until = max(
+                self._service_cooldown_until,
+                current + max(0.0, float(seconds)),
+            )
+
     def cooldown_remaining(self, key, now=None):
         current = time.monotonic() if now is None else now
         with self._lock:
             return max(0.0, self._cooldowns.get(key, 0) - current)
+
+    def service_cooldown_remaining(self, now=None):
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            return max(0.0, self._service_cooldown_until - current)
