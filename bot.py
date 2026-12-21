@@ -36,6 +36,33 @@ RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
 BOT_ID = None
+ALLOWED_GROUP_USERNAMES = frozenset({"gadrat_990", "m0m0mpoq"})
+
+
+def is_private_chat(message):
+    return getattr(getattr(message, "chat", None), "type", None) == "private"
+
+
+def send_private_group_notice(message):
+    """Explain that the bot only answers when mentioned in the approved groups."""
+    username = f"@{BOT_USERNAME}" if BOT_USERNAME else "البوت"
+    notice = (
+        "هذا البوت مخصص للعمل داخل المجموعات المعتمدة فقط، ولا يستقبل الأسئلة في الخاص.\n\n"
+        "المجموعة الأساسية:\nhttps://t.me/gadrat_990\n\n"
+        "مجموعة الاختبار:\nhttps://t.me/m0m0mpoq\n\n"
+        f"ادخل إحدى المجموعتين ثم اذكر {username} في رسالتك، "
+        "أو اضغط ردًا على إحدى رسائله."
+    )
+    reply_safely(message, notice)
+
+
+def is_allowed_group_message(message):
+    return should_respond_to_message(
+        message,
+        BOT_USERNAME,
+        BOT_ID,
+        tuple(ALLOWED_GROUP_USERNAMES),
+    )
 
 required_environment = {
     "TELEGRAM_TOKEN": BOT_TOKEN,
@@ -265,17 +292,23 @@ def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
 
 @bot.message_handler(commands=['start', 'help'])
 def send_welcome(message):
-    if not should_respond_to_message(message, BOT_USERNAME, BOT_ID):
+    if is_private_chat(message):
+        send_private_group_notice(message)
+        return
+    if not is_allowed_group_message(message):
         return
     reply_safely(
         message,
-        "أهلاً بك! أنا خبير القدرات. أرسل لي سؤالك نصاً أو صورة وسأحله لك فوراً. 🚀",
+        "أهلاً بك! أرسل سؤالك مع منشن البوت أو بالرد على إحدى رسائله.",
     )
 
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
-    if not should_respond_to_message(message, BOT_USERNAME, BOT_ID):
+    if is_private_chat(message):
+        send_private_group_notice(message)
+        return
+    if not is_allowed_group_message(message):
         return
     try:
         send_typing_action(message)
@@ -306,7 +339,10 @@ def handle_photo(message):
 
 @bot.message_handler(content_types=['text'])
 def handle_text(message):
-    if not should_respond_to_message(message, BOT_USERNAME, BOT_ID):
+    if is_private_chat(message):
+        send_private_group_notice(message)
+        return
+    if not is_allowed_group_message(message):
         return
     try:
         send_typing_action(message)
