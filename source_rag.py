@@ -14,7 +14,7 @@ IMAGE_SOURCE_CODES = ("muaser", "einstein")
 MAX_SOURCE_IMAGES = 1
 _IMAGE_CACHE_LIMIT = 1
 _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
-_VALID_PATH = re.compile(r"^(?:muaser/muaser_p\\d{3}|einstein/einstein_p\\d{3})\\.png$")
+_VALID_PATH = re.compile(r"^(?:muaser/muaser_p\d{3}|einstein/einstein_p\d{3})\.png$")
 
 SOURCE_NAMES = {
     "muaser": "المعاصر",
@@ -28,7 +28,7 @@ def search_source_questions(
     query_text: str,
     match_count: int = 5,
 ) -> List[Dict[str, Any]]:
-    """Search quantitative and verbal sources, matching both questions and passages."""
+    """Search enabled sources and match either question text or related passage text."""
     if not isinstance(query_text, str) or not query_text.strip():
         return []
 
