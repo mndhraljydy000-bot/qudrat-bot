@@ -175,6 +175,19 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("المعاصر", context)
         self.assertIn("صفحة المسح رقم 13", context)
 
+
+    def test_context_preserves_quantitative_explanation_and_image_metadata(self):
+        row = question(
+            "muaser",
+            explanation="شرح محفوظ من المصدر",
+            needs_image=True,
+            page_audit_status="approved",
+        )
+        context = build_source_context([row])
+        self.assertIn("شرح محفوظ من المصدر", context)
+        self.assertIn("يعتمد السؤال على صورة/رسم؟: نعم", context)
+        self.assertIn("حالة تدقيق صورة الصفحة: approved", context)
+
     def test_download_errors_are_non_fatal(self):
         row = question("einstein")
         client = FakeSupabase([row])
