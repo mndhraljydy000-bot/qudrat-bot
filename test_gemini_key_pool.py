@@ -35,7 +35,7 @@ class GeminiKeyPoolTests(unittest.TestCase):
 
     def test_environment_accepts_comma_and_newline_separated_keys(self):
         with patch.dict(os.environ, {
-            "GEMINI_API_KEYS": "k1,k2\\nk3",
+            "GEMINI_API_KEYS": "k1,k2,\nk3",
             "GEMINI_API_KEY": "k4",
         }, clear=True):
             pool = GeminiKeyPool.from_environment()
