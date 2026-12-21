@@ -433,14 +433,6 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                     f"القسم: {section['section_name']}\n"
                     f"رقم القسم: {section['section_number']}",
                 )
-        if is_section_lookup_request(instruction):
-            section = section_metadata_from_matches(similar)
-            if section:
-                reply_safely(
-                    reply_message,
-                    f"القسم: {section['section_name']}\\n"
-                    f"رقم القسم: {section['section_number']}",
-                )
             else:
                 reply_safely(
                     reply_message,
