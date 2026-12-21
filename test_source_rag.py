@@ -170,6 +170,7 @@ class SourceRagTests(unittest.TestCase):
                     [generic_title_old_section],
                     [correct_section],
                     [correct_section],
+                    [correct_section],
                 ]
                 self.calls = []
                 self.current_rows = []
@@ -191,7 +192,7 @@ class SourceRagTests(unittest.TestCase):
             expand_query=True,
         )
 
-        self.assertEqual(len(client.calls), 4)
+        self.assertEqual(len(client.calls), 5)
         self.assertEqual([row["section_id"] for row in rows], [362])
         section = section_metadata_from_matches(rows)
         self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
