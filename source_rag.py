@@ -25,43 +25,148 @@ SOURCE_NAMES = {
 }
 
 
-def _fallback_search_queries(query_text: str, max_candidates: int = 3) -> List[str]:
-    """Extract short heading-like fragments when full-page OCR is too strict for FTS."""
+def _fallback_search_queries(query_text: str, max_candidates: int = 6) -> List[str]:
+    """Extract short, distinct OCR fragments for robust page-level matching."""
     candidates: List[str] = []
     seen = {query_text.strip().casefold()}
 
-    for fragment in re.split(r"(?m)::|\n+|[.!؟]", query_text):
-        candidate = re.sub(r"\s+", " ", fragment).strip(" \t:؛،-–—")
-        if not candidate or len(candidate) > 180:
+    fragments = re.split(r"(?m)::|\\n+|[.!؟،؛:]", query_text)
+    for fragment in fragments:
+        normalized = re.sub(r"\\s+", " ", fragment).strip(" \\t:؛،-–—")
+        if not normalized or "تعليق الطالب" in normalized or "طلب الطالب" in normalized:
             continue
-        if "تعليق الطالب" in candidate or "طلب الطالب" in candidate:
+
+        words = re.findall(r"[\\u0600-\\u06FF\\w]+", normalized)
+        if len(words) < 2:
             continue
-        words = re.findall(r"[\u0600-\u06FF\w]+", candidate)
-        if not 2 <= len(words) <= 8:
-            continue
-        key = candidate.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        candidates.append(candidate)
-        if len(candidates) >= max_candidates:
-            break
+
+        # Long OCR lines are split into overlapping 6-word phrases, so distinctive
+        # terms in the body (such as "تعرية الرياح" or "الانجراف مع الأمطار")
+        # are not lost behind a generic heading like "فوائد الشجر".
+        if len(words) > 8:
+            phrases = [
+                " ".join(words[index:index + 6])
+                for index in range(0, len(words) - 1, 4)
+            ]
+        else:
+            phrases = [normalized]
+
+        for candidate in phrases:
+            candidate = candidate.strip()
+            if not candidate:
+                continue
+            key = candidate.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(candidate)
+            if len(candidates) >= max_candidates:
+                return candidates
 
     return candidates
+
+
+def _verbal_group_key(row: Dict[str, Any]):
+    if not isinstance(row, dict) or row.get("source_code") != "ihab_verbal":
+        return None
+    section_id = row.get("section_id")
+    if section_id is not None:
+        return ("section", section_id)
+    source_page_id = row.get("source_page_id")
+    if source_page_id is not None:
+        return ("page", source_page_id)
+    return None
+
+
+def _keep_best_verbal_section(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep the strongest section cluster instead of mixing adjacent sections."""
+    group_counts: Dict[Any, int] = {}
+    group_first_seen: Dict[Any, int] = {}
+
+    for index, row in enumerate(rows):
+        key = _verbal_group_key(row)
+        if key is None:
+            continue
+        group_counts[key] = group_counts.get(key, 0) + 1
+        group_first_seen.setdefault(key, index)
+
+    if not group_counts:
+        return rows
+
+    best_key = min(
+        group_counts,
+        key=lambda key: (-group_counts[key], group_first_seen[key]),
+    )
+    return [
+        row for row in rows
+        if row.get("source_code") != "ihab_verbal"
+        or _verbal_group_key(row) == best_key
+    ]
+
+
+def section_metadata_from_matches(
+    similar_questions: Optional[Iterable[Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Return a database-backed verbal section label and number from the best match."""
+    rows = [
+        row for row in (similar_questions or [])
+        if isinstance(row, dict) and row.get("source_code") == "ihab_verbal"
+    ]
+    if not rows:
+        return None
+
+    rows = _keep_best_verbal_section(rows)
+    for row in rows:
+        name = row.get("section_name")
+        number = row.get("section_number")
+        if name and number is not None:
+            return {
+                "section_name": str(name),
+                "section_number": number,
+                "scan_page": row.get("scan_page"),
+            }
+    return None
 
 
 def search_source_questions(
     supabase_client: Any,
     query_text: str,
     match_count: int = 5,
+    expand_query: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Search questions, options, linked passages, and raw extracted source-page passages."""
+    """Search indexed questions and OCR fragments, avoiding mixed verbal sections."""
     if not isinstance(query_text, str) or not query_text.strip():
         return []
 
     safe_count = max(1, min(int(match_count or 5), 8))
     queries = [query_text.strip()]
-    queries.extend(_fallback_search_queries(query_text))
+    if expand_query:
+        queries.extend(_fallback_search_queries(query_text))
+    else:
+        # Preserve the low-cost fast path for ordinary text questions.
+        try:
+            response = supabase_client.rpc(
+                "search_qudrat_questions_for_sources_v2",
+                {
+                    "query_text": queries[0],
+                    "match_count": safe_count,
+                    "source_code_filters": list(SEARCH_SOURCE_CODES),
+                },
+            ).execute()
+            rows = getattr(response, "data", None)
+            return _keep_best_verbal_section(rows) if isinstance(rows, list) else []
+        except Exception as exc:
+            logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
+            return []
+
+    # For image OCR, query all useful fragments and choose the section supported
+    # by the most distinct fragments. This prevents a generic heading from
+    # outweighing specific body text and stops adjacent section numbers leaking in.
+    rows_by_key: Dict[Any, Dict[str, Any]] = {}
+    group_hits: Dict[Any, int] = {}
+    group_first_seen: Dict[Any, int] = {}
+    non_verbal_rows: Dict[Any, Dict[str, Any]] = {}
+    sequence = 0
 
     for candidate in queries:
         try:
@@ -74,12 +179,42 @@ def search_source_questions(
                 },
             ).execute()
             rows = getattr(response, "data", None)
-            if isinstance(rows, list) and rows:
-                return rows
+            if not isinstance(rows, list) or not rows:
+                continue
+
+            groups_for_candidate = set()
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                sequence += 1
+                group_key = _verbal_group_key(row)
+                if group_key is None:
+                    row_key = ("other", row.get("id", sequence))
+                    non_verbal_rows.setdefault(row_key, row)
+                    continue
+
+                groups_for_candidate.add(group_key)
+                row_key = (group_key, row.get("id", sequence))
+                rows_by_key.setdefault(row_key, row)
+
+            for group_key in groups_for_candidate:
+                group_hits[group_key] = group_hits.get(group_key, 0) + 1
+                group_first_seen.setdefault(group_key, sequence)
         except Exception as exc:
             logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
 
-    return []
+    if group_hits:
+        best_group = min(
+            group_hits,
+            key=lambda key: (-group_hits[key], group_first_seen[key]),
+        )
+        verbal_rows = [
+            row for (group_key, _), row in rows_by_key.items()
+            if group_key == best_group
+        ]
+        return verbal_rows[:safe_count]
+
+    return list(non_verbal_rows.values())[:safe_count]
 
 
 def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:
