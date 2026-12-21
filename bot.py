@@ -29,6 +29,8 @@ RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 if not BOT_TOKEN or not SUPABASE_URL:
     raise ValueError("Missing environment variables!")
 
+print(f"Gemini key pool loaded: {GEMINI_KEY_POOL.size} unique keys")
+
 # Render's free instance has 512 MB RAM. Four workers allow useful overlap
 # without multiplying image/model memory usage during group traffic.
 bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=4)
@@ -44,8 +46,11 @@ def fix_bidi(text):
     """إصلاح اتجاه النص العربي داخل كتل <pre>"""
     def process_pre(match):
         content = match.group(1)
-        # إزالة حرف r من سلسلة التعويض لحل مشكلة bad escape \\u
-        fixed_content = re.sub(r'([\\u0600-\\u06FF]+)', '\\u200E\\\\1\\u200E', content)
+        fixed_content = re.sub(
+            r'([\\u0600-\\u06FF]+)',
+            lambda item: f"\\u200E{item.group(1)}\\u200E",
+            content,
+        )
         return f"<pre>{fixed_content}</pre>"
     return re.sub(r'<pre>(.*?)</pre>', process_pre, text, flags=re.DOTALL)
 
@@ -98,6 +103,7 @@ def generate_gemini_content(contents):
 def search_similar_questions(query_text):
     """Search enabled quantitative books and include source page metadata."""
     return search_source_questions(supabase, query_text, match_count=5)
+
 
 def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
@@ -168,6 +174,35 @@ def ask_gemini(
         print("Gemini Error:", type(e).__name__)
         return "عذراً، حدث خطأ غير متوقع أثناء الاتصال بالذكاء الاصطناعي."
 
+
+def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
+    """OCR-only pass to build a searchable query from a student's image."""
+    prompt = (
+        "استخرج نص سؤال القدرات الظاهر في الصورة كما هو، بما في ذلك الخيارات "
+        "والأرقام والرموز الرياضية. لا تحل السؤال ولا تخمّن الأجزاء غير الواضحة. "
+        "ضع [غير واضح] مكان الجزء الذي لا يمكن قراءته. أعد النص فقط.\n"
+        + (f"تعليق الطالب: {caption}\n" if caption else "")
+    )
+    try:
+        response = generate_gemini_content([
+            prompt,
+            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+        ])
+        return (response.text or "").strip() or caption or ""
+    except Exception as exc:
+        print("Question OCR Error:", type(exc).__name__)
+        return caption or ""
+
+
+@bot.message_handler(commands=['start', 'help'])
+def send_welcome(message):
+    bot.reply_to(
+        message,
+        "أهلاً بك! أنا خبير القدرات. أرسل لي سؤالك نصاً أو صورة وسأحله لك فوراً. 🚀",
+        parse_mode='HTML',
+    )
+
+
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
     try:
@@ -196,6 +231,7 @@ def handle_photo(message):
         print("Photo Error:", type(e).__name__)
         bot.reply_to(message, "عذراً، حدث خطأ في معالجة الصورة.")
 
+
 @bot.message_handler(func=lambda message: True)
 def handle_text(message):
     try:
@@ -212,6 +248,7 @@ def handle_text(message):
     except Exception as e:
         print("Text Error:", type(e).__name__)
         bot.reply_to(message, "عذراً، حدث خطأ في معالجة النص.")
+
 
 @app.route(f"/{WEBHOOK_SECRET}", methods=['POST'])
 def webhook():
