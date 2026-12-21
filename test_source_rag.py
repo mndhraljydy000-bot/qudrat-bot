@@ -146,6 +146,24 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("نص القطعة المرجعية", context)
         self.assertIn("معركة ذات الصواري", context)
 
+    def test_raw_page_passage_context_preserves_section_name_and_number(self):
+        row = question(
+            "ihab_verbal",
+            question_text="عدد ما يستفيده الناس من الأشجار كما في النص؟",
+            options=["٣", "٤", "٥", "٦"],
+            section_name="البرق و فوائد الشجر",
+            section_number=5,
+            scan_page=183,
+            passage_id=None,
+            passage_title="البرق و فوائد الشجر",
+            passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء والألياف والعقاقير والأخشاب.",
+            match_origin="page_passage",
+        )
+        context = build_source_context([row])
+        self.assertIn("القسم: البرق و فوائد الشجر (رقم 5)", context)
+        self.assertIn("فوائد الشجر: تمد الأشجار الناس", context)
+        self.assertIn("سبب الاسترجاع: page_passage", context)
+
     def test_context_warns_about_incomplete_unverified_verbal_record(self):
         row = question(
             "ihab_verbal",
