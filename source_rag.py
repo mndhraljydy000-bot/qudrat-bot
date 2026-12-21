@@ -51,6 +51,33 @@ def search_source_questions(
         return []
 
 
+
+def search_source_passages(
+    supabase_client: Any,
+    query_text: str,
+    match_count: int = 3,
+) -> List[Dict[str, Any]]:
+    """Search passage records independently, including passages not linked to questions."""
+    if not isinstance(query_text, str) or not query_text.strip():
+        return []
+
+    safe_count = max(1, min(int(match_count or 3), 5))
+    try:
+        response = supabase_client.rpc(
+            "search_qudrat_passages_for_sources_v1",
+            {
+                "query_text": query_text.strip(),
+                "match_count": safe_count,
+                "source_code_filters": list(SEARCH_SOURCE_CODES),
+            },
+        ).execute()
+        rows = getattr(response, "data", None)
+        return rows if isinstance(rows, list) else []
+    except Exception as exc:
+        logger.warning("Source passage search failed (%s)", type(exc).__name__)
+        return []
+
+
 def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:
     with _IMAGE_CACHE_LOCK:
         cached = _IMAGE_CACHE.get(path)
@@ -176,6 +203,7 @@ def build_source_context(
             "worked_example_question": "سؤال ضمن مثال محلول",
             "answer_only": "إجابة فقط",
             "unknown": "نوع العنصر غير محدد في المصدر",
+            "passage": "نص قطعة مرجعي",
         }.get(item_kind, str(item_kind))
 
         answer = question.get("stored_answer")
@@ -196,7 +224,7 @@ def build_source_context(
             f"القسم: {section_label}.",
             f"التصنيف: {category} / {subcategory}.",
             f"نوع العنصر المسجل: {item_kind_label}.",
-            f"نص السؤال: {question.get('question_text') or 'غير متاح'}.",
+            f"نص السؤال: {question.get('question_text') or 'لا يوجد؛ هذه نتيجة قطعة مستقلة'}.",
             f"الخيارات: {options_text}.",
             (
                 f"الإجابة المسجلة: {answer}."
