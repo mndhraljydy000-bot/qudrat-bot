@@ -1,7 +1,12 @@
 import unittest
 from types import SimpleNamespace
 
-from bot_runtime import (\n    sanitize_telegram_html,\n    should_respond_to_message,\n    strip_telegram_html,\n    verify_webhook_secret,\n)
+from bot_runtime import (
+    sanitize_telegram_html,
+    should_respond_to_message,
+    strip_telegram_html,
+    verify_webhook_secret,
+)
 
 
 def message(
