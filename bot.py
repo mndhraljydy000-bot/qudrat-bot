@@ -9,6 +9,8 @@ from supabase import create_client
 from google import genai
 from google.genai import types, errors
 
+from gemini_key_pool import GeminiKeyPool
+
 from source_rag import (
     search_source_questions,
     load_source_images,
@@ -19,15 +21,18 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GEMINI_KEY_POOL = GeminiKeyPool.from_environment()
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_SECRET = os.environ.get("SUPABASE_SECRET")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "qudrat_secret")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 
-if not BOT_TOKEN or not GEMINI_API_KEY or not SUPABASE_URL:
+if not BOT_TOKEN or not SUPABASE_URL:
     raise ValueError("Missing environment variables!")
 
-bot = telebot.TeleBot(BOT_TOKEN, threaded=False)
+# Let incoming Telegram updates run concurrently; the key pool below rotates
+# API keys safely across workers and cools down keys that hit quota/overload.
+bot = telebot.TeleBot(BOT_TOKEN, threaded=True, num_threads=8)
 app = Flask(__name__)
 supabase = create_client(SUPABASE_URL, SUPABASE_SECRET)
 
@@ -40,6 +45,35 @@ def fix_bidi(text):
         fixed_content = re.sub(r'([\u0600-\u06FF]+)', '\u200E\\1\u200E', content)
         return f"<pre>{fixed_content}</pre>"
     return re.sub(r'<pre>(.*?)</pre>', process_pre, text, flags=re.DOTALL)
+
+
+def generate_gemini_content(contents):
+    """Call Gemini with round-robin keys and retry transient quota/overload errors."""
+    last_error = None
+    for key_index, api_key in enumerate(GEMINI_KEY_POOL.candidates(), start=1):
+        try:
+            client = genai.Client(api_key=api_key)
+            return client.models.generate_content(
+                model="gemini-3.6-flash",
+                contents=contents,
+            )
+        except errors.ClientError as exc:
+            last_error = exc
+            if getattr(exc, "code", None) == 429:
+                GEMINI_KEY_POOL.cool_down(api_key, 60)
+                print(f"Gemini key slot {key_index}: rate/quota limited (429); rotating key.")
+                continue
+            raise
+        except errors.ServerError as exc:
+            last_error = exc
+            if getattr(exc, "code", None) in (502, 503, 504):
+                GEMINI_KEY_POOL.cool_down(api_key, 3)
+                print(f"Gemini key slot {key_index}: temporary server error ({exc.code}); rotating key.")
+                continue
+            raise
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("No Gemini API key was available")
 
 
 def search_similar_questions(query_text):
@@ -79,7 +113,6 @@ def ask_gemini(
     )
     prompt += f"\nسؤال الطالب:\n{user_text}\n\nاكتب الحل الآن:"
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
         contents = [prompt]
         if image_bytes:
             contents.extend([
@@ -99,7 +132,7 @@ def ask_gemini(
                     mime_type=source_image.get("mime_type", "image/png"),
                 ),
             ])
-        response = client.models.generate_content(model="gemini-3.6-flash", contents=contents)
+        response = generate_gemini_content(contents)
         return fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
     except errors.ClientError as e:
         if e.code == 429:
@@ -128,11 +161,10 @@ def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
         + (f"تعليق الطالب: {caption}\n" if caption else "")
     )
     try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(
-            model="gemini-3.6-flash",
-            contents=[prompt, types.Part.from_bytes(data=image_bytes, mime_type=mime_type)],
-        )
+        response = generate_gemini_content([
+            prompt,
+            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+        ])
         return (response.text or "").strip() or caption or ""
     except Exception as exc:
         print("Question OCR Error:", type(exc).__name__)
