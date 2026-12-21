@@ -19,6 +19,7 @@ from bot_runtime import (
     verify_webhook_secret,
     is_valid_webhook_secret,
     generate_with_model_fallback,
+    strip_bot_mention,
 )
 
 from source_rag import (
@@ -240,19 +241,17 @@ def ask_gemini(
     image_bytes=None, image_mime_type="image/jpeg",
 ):
     prompt = (
-        "أنت خبير القدرات السعودي. أجب باللغة العربية الفصحى المبسطة.\n\n"
-        "قواعد التنسيق (مهمة جداً):\n"
-        "1. استخدم لغة HTML البسيطة: <b>للخط العريض</b>.\n"
-        "2. لا تستخدم أبداً رموز الماركداون مثل # أو ** أو $.\n"
-        "3. لعرض الكسور أو المعادلات الرياضية، استخدم وسم <pre> لإنشاء كتلة نصية.\n"
-        "4. يمكنك استخدام الحروف العربية (مثل ب ج، س، ص) داخل الكسور بأمان تام. النظام سيقوم بإصلاح اتجاه النص تلقائياً.\n"
-        "مثال للكسر:\n<pre>\n  16       ب ج\n ---- =  -------\n  24        30\n</pre>\n"
-        "مثال للضرب التبادلي:\n<pre>\n16 × 30 = 24 × ب ج\n</pre>\n"
-        "5. تأكد من محاذاة الأرقام والحروف داخل الـ <pre> باستخدام المسافات لتظهر ككسر حقيقي.\n\n"
-        "6. إذا كان المصدر المسترجع لفظياً، فاعتمد على نص القطعة المرتبطة بالسؤال عند فهم المقروء والاستنتاج ومعاني الكلمات والضمائر.\n"
-        "7. لا تستنتج إجابة سؤال فهم المقروء من المعرفة العامة إذا كان نص القطعة المسترجع متاحاً؛ اربط الإجابة بدليل من القطعة.\n"
-        "8. الإجابات المخزنة غير موثقة ما لم يذكر السياق خلاف ذلك؛ تحقق من الإجابة من السؤال والقطعة والخيارات.\n"
-        "9. إذا كان السجل معلّماً بأنه غير مكتمل أو كانت القطعة أو الخيارات أو جزء من السؤال مفقوداً، فاذكر حدود المعلومات ولا تخمّن الجزء الناقص.\n\n"
+        "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. أجب بالعربية الفصحى المبسطة.\n"
+        "قواعد الإجابة:\n"
+        "1. ابدأ بالإجابة مباشرة، دون ترحيب أو مدح أو إعادة صياغة السؤال.\n"
+        "2. أجب عن طلب الطالب نفسه فقط. لا تضف أمثلة أو أسئلة أخرى أو طرقًا بديلة من عندك.\n"
+        "3. كن مختصرًا عادةً: الناتج مع خطوة أو خطوتين عند الحاجة. لا تطِل إلا إذا طلب الطالب شرحًا مفصلًا أو كانت المسألة تتطلب ذلك.\n"
+        "4. في الحساب البسيط، اكتب العملية والناتج مباشرة. وفي التناظر اللفظي، وضّح العلاقة باختصار ثم بيّن مطابقة الخيارات دون إسهاب.\n"
+        "5. إذا سأل الطالب عن نوع نص أو قطعة، حدّد القسم والنوع مباشرة، ولا تطلب أسئلة أو خيارات غير لازمة للإجابة عن طلبه.\n"
+        "6. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
+        "7. لا تعتبر نتيجة الاسترجاع مرتبطة بالسؤال لمجرد تشابه رقم أو كلمة. استخدمها فقط إذا طابقت السؤال فعلًا في المعنى والمعطيات، وإلا فتجاهلها تمامًا ولا تذكرها.\n"
+        "8. تحقق من الحل بنفسك. الإجابات المخزنة غير الموثقة ليست دليلًا على الصحة.\n"
+        "9. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -310,9 +309,9 @@ def ask_gemini(
 def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
     """OCR-only pass to build a searchable query from a student's image."""
     prompt = (
-        "استخرج نص سؤال القدرات الظاهر في الصورة كما هو، بما في ذلك الخيارات "
-        "والأرقام والرموز الرياضية. لا تحل السؤال ولا تخمّن الأجزاء غير الواضحة. "
-        "ضع [غير واضح] مكان الجزء الذي لا يمكن قراءته. أعد النص فقط.\n"
+        "استخرج كل النص الظاهر في الصورة كما هو، بما في ذلك عناوين القطع والفقرات "
+        "والأسئلة والخيارات والأرقام والرموز. لا تحل ولا تلخّص ولا تخمّن. "
+        "ضع [غير واضح] مكان الجزء الذي لا يمكن قراءته، ثم أعد النص فقط.\n"
         + (f"تعليق الطالب: {caption}\n" if caption else "")
     )
     try:
@@ -354,6 +353,70 @@ def handle_other_content(message):
         send_primary_group_notice(message)
 
 
+def send_bot_intro(message):
+    """A bare mention gets a fixed explanation without spending a Gemini request."""
+    username = f"@{BOT_USERNAME}" if BOT_USERNAME else "البوت"
+    reply_safely(
+        message,
+        "أنا مساعدك في أسئلة القدرات الكمي واللفظي.\n"
+        f"اكتب {username} مع سؤالك، أو أرفق صورة مع المنشن، "
+        "أو ردّ على الرسالة التي فيها السؤال واكتب المنشن. "
+        "سأبدأ بالإجابة مباشرة وباختصار.",
+    )
+
+
+def is_reply_to_this_bot(message):
+    reply = getattr(message, "reply_to_message", None)
+    sender = getattr(reply, "from_user", None) if reply is not None else None
+    if sender is None or not bool(getattr(sender, "is_bot", False)):
+        return False
+    sender_id = getattr(sender, "id", None)
+    if BOT_ID is not None and sender_id is not None:
+        return sender_id == BOT_ID
+    actual_username = str(getattr(sender, "username", "") or "").lstrip("@").casefold()
+    return bool(BOT_USERNAME and actual_username == BOT_USERNAME.casefold())
+
+
+def process_photo_for_answer(reply_message, photo_message, student_instruction):
+    """Answer the user's actual request using the attached or replied-to photo."""
+    try:
+        send_typing_action(reply_message)
+        file_info = bot.get_file(photo_message.photo[-1].file_id)
+        image_bytes = bot.download_file(file_info.file_path)
+        caption = strip_bot_mention(photo_message.caption or "", BOT_USERNAME)
+
+        extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
+        search_text = extracted_text or caption
+        similar = search_similar_questions(search_text) if search_text.strip() else []
+        source_images = load_source_images(supabase, similar)
+
+        instruction = (student_instruction or "").strip()
+        if not instruction:
+            instruction = (
+                "أجب عن السؤال الظاهر في الصورة بإيجاز، "
+                "وإذا كانت الصورة نص قطعة دون سؤال فاذكر موضوعها ونوعها باختصار."
+            )
+
+        student_prompt = (
+            "طلب الطالب:\n" + instruction
+            + "\n\nالنص المستخرج من الصورة للاستدلال والبحث فقط:\n"
+            + (extracted_text or "تعذر استخراج النص؛ اقرأ الصورة مباشرة.")
+            + "\n\nاعتمد على صورة الطالب نفسها عند وجود اختلاف، "
+            "ونفّذ طلبه تحديدًا بدل افتراض أنه يريد حل سؤال إذا كان طلبه مختلفًا."
+        )
+        response_text = ask_gemini(
+            student_prompt,
+            similar_questions=similar,
+            source_images=source_images,
+            image_bytes=image_bytes,
+            image_mime_type="image/jpeg",
+        )
+        reply_safely(reply_message, response_text)
+    except Exception as exc:
+        print("Photo processing Error:", type(exc).__name__)
+        reply_safely(reply_message, "عذراً، حدث خطأ في معالجة الصورة.")
+
+
 @bot.message_handler(commands=['start', 'help'])
 def send_welcome(message):
     if is_private_chat(message):
@@ -363,10 +426,7 @@ def send_welcome(message):
         if should_redirect_to_primary_group(message):
             send_primary_group_notice(message)
         return
-    reply_safely(
-        message,
-        "أهلاً بك! أرسل سؤالك مع منشن البوت أو بالرد على إحدى رسائله.",
-    )
+    send_bot_intro(message)
 
 
 @bot.message_handler(content_types=['photo'])
@@ -378,31 +438,9 @@ def handle_photo(message):
         if should_redirect_to_primary_group(message):
             send_primary_group_notice(message)
         return
-    try:
-        send_typing_action(message)
-        file_info = bot.get_file(message.photo[-1].file_id)
-        image_bytes = bot.download_file(file_info.file_path)
-        caption = message.caption or ""
-        extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
-        search_text = extracted_text or caption
-        similar = search_similar_questions(search_text) if search_text else []
-        source_images = load_source_images(supabase, similar)
-        student_prompt = (
-            "حل سؤال الصورة التي أرسلها الطالب. النص المستخرج للمساعدة في البحث، "
-            "لكن ارجع إلى صورة الطالب نفسها عند أي اختلاف:\n"
-            + (extracted_text or "تعذر استخراج النص بدقة؛ اقرأ الصورة مباشرة.")
-        )
-        response_text = ask_gemini(
-            student_prompt,
-            similar_questions=similar,
-            source_images=source_images,
-            image_bytes=image_bytes,
-            image_mime_type="image/jpeg",
-        )
-        reply_safely(message, response_text)
-    except Exception as e:
-        print("Photo Error:", type(e).__name__)
-        reply_safely(message, "عذراً، حدث خطأ في معالجة الصورة.")
+
+    instruction = strip_bot_mention(message.caption or "", BOT_USERNAME)
+    process_photo_for_answer(message, message, instruction)
 
 
 @bot.message_handler(content_types=['text'])
@@ -414,9 +452,49 @@ def handle_text(message):
         if should_redirect_to_primary_group(message):
             send_primary_group_notice(message)
         return
+
+    user_text = strip_bot_mention(message.text or "", BOT_USERNAME)
+    referenced_message = getattr(message, "reply_to_message", None)
+
+    # A text mention/reply can target an earlier photo or question, not just the
+    # bot's own messages. This lets students mention the bot while replying to
+    # the exact content they want explained.
+    if referenced_message is not None and not is_reply_to_this_bot(message):
+        if getattr(referenced_message, "photo", None):
+            instruction = user_text or (
+                "حل السؤال الظاهر في الصورة بإيجاز، "
+                "وإذا كانت الصورة نص قطعة دون سؤال فاذكر نوعها وموضوعها باختصار."
+            )
+            process_photo_for_answer(message, referenced_message, instruction)
+            return
+
+        referenced_text = (
+            getattr(referenced_message, "caption", None)
+            or getattr(referenced_message, "text", None)
+            or ""
+        )
+        referenced_text = strip_bot_mention(referenced_text, BOT_USERNAME)
+        if referenced_text:
+            if user_text:
+                user_text = (
+                    "طلب الطالب: " + user_text
+                    + "\n\nالرسالة أو السؤال الذي يشير إليه:\n"
+                    + referenced_text
+                )
+            else:
+                user_text = (
+                    "اشرح أو حل محتوى الرسالة التالية بإيجاز:\n"
+                    + referenced_text
+                )
+
+    # A bare @bot mention, including a reply to one of the bot's own notices,
+    # is informational only and must not call Gemini or search the database.
+    if not user_text.strip():
+        send_bot_intro(message)
+        return
+
     try:
         send_typing_action(message)
-        user_text = message.text or ""
         similar = search_similar_questions(user_text)
         source_images = load_source_images(supabase, similar)
         response_text = ask_gemini(
@@ -425,8 +503,8 @@ def handle_text(message):
             source_images=source_images,
         )
         reply_safely(message, response_text)
-    except Exception as e:
-        print("Text Error:", type(e).__name__)
+    except Exception as exc:
+        print("Text Error:", type(exc).__name__)
         reply_safely(message, "عذراً، حدث خطأ في معالجة النص.")
 
 

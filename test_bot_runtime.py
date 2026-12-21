@@ -6,6 +6,7 @@ from bot_runtime import (
     should_respond_to_message,
     should_redirect_group_message,
     strip_telegram_html,
+    strip_bot_mention,
     verify_webhook_secret,
     is_valid_webhook_secret,
     generate_with_model_fallback,
@@ -165,6 +166,24 @@ class TelegramRuntimeTests(unittest.TestCase):
                 message("channel", "gadrat_990", text="@qudrat_bot"),
                 "qudrat_bot", 99, ALLOWED,
             )
+        )
+
+    def test_strip_bot_mention_keeps_the_actual_question(self):
+        self.assertEqual(
+            strip_bot_mention("حل 7 ضرب 7 @QudratHelpr_bot", "QudratHelpr_bot"),
+            "حل 7 ضرب 7",
+        )
+
+    def test_strip_bot_mention_returns_empty_for_a_bare_mention(self):
+        self.assertEqual(
+            strip_bot_mention("@QudratHelpr_bot", "QudratHelpr_bot"),
+            "",
+        )
+
+    def test_strip_bot_mention_does_not_remove_other_or_embedded_mentions(self):
+        self.assertEqual(
+            strip_bot_mention("abc@QudratHelpr_bot @other_bot", "QudratHelpr_bot"),
+            "abc@QudratHelpr_bot @other_bot",
         )
 
     def test_html_sanitizer_keeps_allowed_tags_and_removes_attributes(self):
