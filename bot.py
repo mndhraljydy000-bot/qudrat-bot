@@ -368,7 +368,7 @@ def is_section_lookup_request(text):
     normalized = str(text or "")
     for source, target in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي")):
         normalized = normalized.replace(source, target)
-    normalized = re.sub(r"\\s+", " ", normalized).strip().casefold()
+    normalized = re.sub(r"\s+", " ", normalized).strip().casefold()
     markers = (
         "اي قسم", "في اي قسم", "اسم القسم", "رقم القسم",
         "القسم ورقمه", "وش القسم", "ما القسم", "ايش القسم",
