@@ -30,13 +30,13 @@ def _fallback_search_queries(query_text: str, max_candidates: int = 6) -> List[s
     candidates: List[str] = []
     seen = {query_text.strip().casefold()}
 
-    fragments = re.split(r"(?m)::|\\n+|[.!؟،؛:]", query_text)
+    fragments = re.split(r"(?m)::|\n+|[.!؟،؛:]", query_text)
     for fragment in fragments:
-        normalized = re.sub(r"\\s+", " ", fragment).strip(" \\t:؛،-–—")
+        normalized = re.sub(r"\s+", " ", fragment).strip(" \t:؛،-–—")
         if not normalized or "تعليق الطالب" in normalized or "طلب الطالب" in normalized:
             continue
 
-        words = re.findall(r"[\\u0600-\\u06FF\\w]+", normalized)
+        words = re.findall(r"[\u0600-\u06FF\w]+", normalized)
         if len(words) < 2:
             continue
 
