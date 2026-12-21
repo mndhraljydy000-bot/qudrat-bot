@@ -143,7 +143,8 @@ def search_source_questions(
     if expand_query:
         queries.extend(_fallback_search_queries(query_text))
     else:
-        # Preserve the low-cost fast path for ordinary text questions.
+        # Preserve a low-cost direct search for ordinary text questions. Only
+        # try a few short fragments if the complete question produces no hits.
         try:
             response = supabase_client.rpc(
                 "search_qudrat_questions_for_sources_v2",
@@ -154,10 +155,28 @@ def search_source_questions(
                 },
             ).execute()
             rows = getattr(response, "data", None)
-            return _keep_best_verbal_section(rows) if isinstance(rows, list) else []
+            if isinstance(rows, list) and rows:
+                return _keep_best_verbal_section(rows)
         except Exception as exc:
             logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
-            return []
+            rows = []
+
+        for candidate in _fallback_search_queries(query_text):
+            try:
+                response = supabase_client.rpc(
+                    "search_qudrat_questions_for_sources_v2",
+                    {
+                        "query_text": candidate,
+                        "match_count": safe_count,
+                        "source_code_filters": list(SEARCH_SOURCE_CODES),
+                    },
+                ).execute()
+                rows = getattr(response, "data", None)
+                if isinstance(rows, list) and rows:
+                    return _keep_best_verbal_section(rows)
+            except Exception as exc:
+                logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
+        return []
 
     # For image OCR, query all useful fragments and choose the section supported
     # by the most distinct fragments. This prevents a generic heading from
