@@ -365,11 +365,14 @@ def handle_other_content(message):
 
 def is_section_lookup_request(text):
     """Recognize requests asking for the source section name or number."""
-    normalized = re.sub(r"[\\u064B-\\u065F\\u0670ـ]", "", str(text or ""))
+    normalized = str(text or "")
+    for source, target in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي")):
+        normalized = normalized.replace(source, target)
     normalized = re.sub(r"\\s+", " ", normalized).strip().casefold()
     markers = (
         "اي قسم", "في اي قسم", "اسم القسم", "رقم القسم",
         "القسم ورقمه", "وش القسم", "ما القسم", "ايش القسم",
+        "قسمها", "القسم؟",
     )
     return any(marker in normalized for marker in markers)
 
