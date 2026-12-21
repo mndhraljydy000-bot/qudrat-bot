@@ -18,6 +18,7 @@ from bot_runtime import (
     strip_telegram_html,
     verify_webhook_secret,
     is_valid_webhook_secret,
+    generate_with_model_fallback,
 )
 
 from source_rag import (
@@ -35,6 +36,9 @@ SUPABASE_SECRET = os.environ.get("SUPABASE_SECRET")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
+GEMINI_FALLBACK_MODEL = os.environ.get(
+    "GEMINI_FALLBACK_MODEL", "gemini-3.8-flash"
+).strip()
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
 BOT_ID = None
 PRIMARY_GROUP_USERNAME = "gadrat_990"
@@ -95,6 +99,10 @@ if not is_valid_webhook_secret(WEBHOOK_SECRET):
 
 print(f"Gemini key pool loaded: {GEMINI_KEY_POOL.size} unique keys")
 print(f"Gemini model configured: {GEMINI_MODEL}")
+print(
+    "Gemini fallback model configured: "
+    + (GEMINI_FALLBACK_MODEL or "disabled")
+)
 
 # Render's free instance has 512 MB RAM. Four workers allow useful overlap
 # without multiplying image/model memory usage during group traffic.
@@ -167,14 +175,25 @@ def generate_gemini_content(contents):
                 ),
             )
             started = time.perf_counter()
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=contents,
+            response, used_model = generate_with_model_fallback(
+                client.models,
+                contents,
+                GEMINI_MODEL,
+                GEMINI_FALLBACK_MODEL,
+                errors.ServerError,
             )
-            print(
-                f"Gemini request completed in {time.perf_counter() - started:.2f}s "
-                f"(slot {key_index}, model {GEMINI_MODEL})."
-            )
+            elapsed = time.perf_counter() - started
+            if used_model == GEMINI_MODEL:
+                print(
+                    f"Gemini request completed in {elapsed:.2f}s "
+                    f"(slot {key_index}, model {used_model})."
+                )
+            else:
+                print(
+                    f"Gemini fallback succeeded in {elapsed:.2f}s "
+                    f"(slot {key_index}, primary {GEMINI_MODEL}, "
+                    f"fallback {used_model})."
+                )
             return response
         except errors.ClientError as exc:
             last_error = exc
@@ -194,8 +213,8 @@ def generate_gemini_content(contents):
                 # Do NOT fan one request out across all nine projects.
                 GEMINI_KEY_POOL.cool_down_service(8)
                 print(
-                    f"Gemini temporary service overload ({exc.code}); "
-                    "pausing new calls briefly."
+                    f"Gemini transient server error ({exc.code}) after the "
+                    "fallback attempt; pausing new calls briefly."
                 )
                 raise GeminiTemporarilyUnavailable from exc
             raise

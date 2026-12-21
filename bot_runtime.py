@@ -13,6 +13,37 @@ _ALLOWED_TAGS = frozenset({
 })
 
 
+_TRANSIENT_GEMINI_SERVER_CODES = frozenset({500, 502, 503, 504, 529})
+
+
+def generate_with_model_fallback(
+    models: Any,
+    contents: Any,
+    primary_model: str,
+    fallback_model: str,
+    server_error_type: Any,
+) -> tuple[Any, str]:
+    """Retry a transient primary-model server failure once on a fallback model."""
+    try:
+        return (
+            models.generate_content(model=primary_model, contents=contents),
+            primary_model,
+        )
+    except server_error_type as exc:
+        if (
+            getattr(exc, "code", None) not in _TRANSIENT_GEMINI_SERVER_CODES
+            or not fallback_model
+            or fallback_model == primary_model
+        ):
+            raise
+
+        response = models.generate_content(
+            model=fallback_model,
+            contents=contents,
+        )
+        return response, fallback_model
+
+
 class _SafeTelegramHTML(HTMLParser):
     """Keep a tiny formatting allowlist, strip attributes, escape all text."""
 

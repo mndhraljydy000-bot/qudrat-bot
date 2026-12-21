@@ -8,6 +8,7 @@ from bot_runtime import (
     strip_telegram_html,
     verify_webhook_secret,
     is_valid_webhook_secret,
+    generate_with_model_fallback,
 )
 
 ALLOWED = ("gadrat_990", "m0m0mpoq")
@@ -193,6 +194,92 @@ class TelegramRuntimeTests(unittest.TestCase):
 
     def test_plain_text_fallback_strips_formatting(self):
         self.assertEqual(strip_telegram_html("<b>إجابة</b> &amp; شرح"), "إجابة & شرح")
+
+
+class FakeGeminiServerError(Exception):
+    def __init__(self, code):
+        super().__init__(f"server error {code}")
+        self.code = code
+
+
+class FakeGeminiModels:
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = []
+
+    def generate_content(self, *, model, contents):
+        self.calls.append((model, contents))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class GeminiModelFallbackTests(unittest.TestCase):
+    def test_primary_success_does_not_call_fallback(self):
+        expected = object()
+        models = FakeGeminiModels([expected])
+
+        response, used_model = generate_with_model_fallback(
+            models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
+            FakeGeminiServerError,
+        )
+
+        self.assertIs(response, expected)
+        self.assertEqual(used_model, "gemini-3.6-flash")
+        self.assertEqual([call[0] for call in models.calls], ["gemini-3.6-flash"])
+
+    def test_transient_primary_error_uses_fallback_once(self):
+        expected = object()
+        models = FakeGeminiModels([FakeGeminiServerError(503), expected])
+
+        response, used_model = generate_with_model_fallback(
+            models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
+            FakeGeminiServerError,
+        )
+
+        self.assertIs(response, expected)
+        self.assertEqual(used_model, "gemini-3.8-flash")
+        self.assertEqual(
+            [call[0] for call in models.calls],
+            ["gemini-3.6-flash", "gemini-3.8-flash"],
+        )
+
+    def test_non_transient_primary_error_does_not_use_fallback(self):
+        models = FakeGeminiModels([FakeGeminiServerError(400)])
+
+        with self.assertRaises(FakeGeminiServerError):
+            generate_with_model_fallback(
+                models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
+                FakeGeminiServerError,
+            )
+
+        self.assertEqual([call[0] for call in models.calls], ["gemini-3.6-flash"])
+
+    def test_fallback_error_propagates_to_existing_error_handler(self):
+        models = FakeGeminiModels([
+            FakeGeminiServerError(503),
+            FakeGeminiServerError(502),
+        ])
+
+        with self.assertRaises(FakeGeminiServerError) as raised:
+            generate_with_model_fallback(
+                models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
+                FakeGeminiServerError,
+            )
+
+        self.assertEqual(raised.exception.code, 502)
+        self.assertEqual(len(models.calls), 2)
+
+    def test_same_or_empty_fallback_disables_second_call(self):
+        for fallback in ("", "gemini-3.6-flash"):
+            models = FakeGeminiModels([FakeGeminiServerError(503)])
+            with self.assertRaises(FakeGeminiServerError):
+                generate_with_model_fallback(
+                    models, "prompt", "gemini-3.6-flash", fallback,
+                    FakeGeminiServerError,
+                )
+            self.assertEqual(len(models.calls), 1)
 
 
 if __name__ == "__main__":
