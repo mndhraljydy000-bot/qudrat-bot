@@ -7,6 +7,7 @@ from source_rag import (
     clear_source_image_cache,
     load_source_images,
     search_source_questions,
+    search_source_passages,
 )
 
 
@@ -98,6 +99,21 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(client.args[1]["query_text"], "نص السؤال")
         self.assertEqual(client.args[1]["source_code_filters"], list(SEARCH_SOURCE_CODES))
         self.assertIn("ihab_verbal", client.args[1]["source_code_filters"])
+
+    def test_search_passages_uses_independent_passage_rpc(self):
+        client = FakeSupabase([question(
+            "ihab_verbal",
+            item_kind="passage",
+            passage_id=176,
+            passage_text="للأشجار فوائد كثيرة وتحمي التربة من الانجراف.",
+            section_name="فوائد الشجر والمنظمات",
+            section_number=99,
+        )])
+        rows = search_source_passages(client, "للأشجار فوائد كثيرة وتحمي التربة", 3)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(client.args[0], "search_qudrat_passages_for_sources_v1")
+        self.assertEqual(client.args[1]["match_count"], 3)
+        self.assertEqual(rows[0]["section_number"], 99)
 
     def test_search_clamps_requested_limit(self):
         client = FakeSupabase([])
