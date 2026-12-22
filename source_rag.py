@@ -25,6 +25,97 @@ SOURCE_NAMES = {
 }
 
 
+
+_ARABIC_DIACRITICS = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+_RELATION_HINT = re.compile(
+    r"(?:العلاقة|العلاقه)\s*[:：\-]?\s*(.{1,100}?)(?=(?:\s*(?:/|\||\n|[.؛])|$))",
+    re.IGNORECASE,
+)
+_RELATION_STOP_WORDS = {
+    "في", "من", "عن", "على", "الى", "ان", "ما", "هذا", "هذه", "ذلك",
+    "التي", "الذي", "الذين", "كان", "كانت", "يكون", "مع", "ثم", "بعد",
+    "قبل", "كل", "وقد", "كما", "وهو", "وهي", "هناك", "حيث", "بها", "له",
+    "لها", "هو", "هي", "او", "حتى", "بين", "لذلك", "اذا", "فان", "فهو",
+    "فهي", "يتم", "تم", "النص", "قطعة", "السؤال",
+}
+
+
+def _normalize_arabic_search_text(value: Any) -> str:
+    normalized = _ARABIC_DIACRITICS.sub("", str(value or "")).casefold()
+    for source, target in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي")):
+        normalized = normalized.replace(source, target)
+    normalized = re.sub(r"[^\u0600-\u06FF0-9a-z]+", " ", normalized)
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _informative_tokens(value: Any) -> List[str]:
+    return [
+        token
+        for token in _normalize_arabic_search_text(value).split()
+        if len(token) > 2 and token not in _RELATION_STOP_WORDS
+    ]
+
+
+def _candidate_similarity(candidate: str, row: Dict[str, Any]) -> float:
+    """Measure how much OCR text is actually present in a retrieved source row."""
+    candidate_text = _normalize_arabic_search_text(candidate)
+    if not candidate_text:
+        return 0.0
+
+    row_text = " ".join(
+        str(row.get(key) or "")
+        for key in ("passage_text", "passage_title", "question_text", "options")
+    )
+    row_text = _normalize_arabic_search_text(row_text)
+    if not row_text:
+        return 0.0
+
+    if f" {candidate_text} " in f" {row_text} ":
+        return 1.0
+
+    tokens = set(_informative_tokens(candidate))
+    if len(tokens) < 2:
+        return 0.0
+
+    row_tokens = set(_informative_tokens(row_text))
+    matched = sum(1 for token in tokens if token in row_tokens)
+    return matched / len(tokens)
+
+
+def is_passage_only_text(text: str) -> bool:
+    """Recognize a long reading passage with no visible question or answer choices."""
+    original = str(text or "")
+    normalized = _normalize_arabic_search_text(original)
+    tokens = normalized.split()
+    if len(tokens) < 18:
+        return False
+
+    question_markers = (
+        "انسب عنوان", "يفهم من النص", "ما معني", "ما المقصود",
+        "كم عدد", "اي مما", "اي الاتي", "اختر", "اكمل", "السوال",
+        "ما سبب", "لماذا كان", "لماذا", "ماذا يعني", "كيف يمكن", "اوجد", "احسب",
+    )
+    if "؟" in original or "?" in original:
+        return False
+    if any(marker in normalized for marker in question_markers):
+        return False
+    if re.search(r"(?m)^\s*(?:أ|ا|ب|ج|د)\s*[\)\-:：]", original):
+        return False
+
+    return "قطعة" in normalized or len(tokens) >= 22
+
+
+def _source_relation_hint(question_text: Any, explanation: Any) -> Optional[str]:
+    """Extract a short relation note explicitly recorded in the source."""
+    for value in (question_text, explanation):
+        match = _RELATION_HINT.search(str(value or ""))
+        if match:
+            hint = re.sub(r"\s+", " ", match.group(1)).strip(" :-—؛")
+            if hint:
+                return hint[:100]
+    return None
+
+
 def _fallback_search_queries(query_text: str, max_candidates: int = 6) -> List[str]:
     """Extract short, distinct OCR fragments for robust page-level matching."""
     candidates: List[str] = []
@@ -69,6 +160,16 @@ def _fallback_search_queries(query_text: str, max_candidates: int = 6) -> List[s
 def _verbal_group_key(row: Dict[str, Any]):
     if not isinstance(row, dict) or row.get("source_code") != "ihab_verbal":
         return None
+
+    # Standalone passage search does not have a questions.section_id to return.
+    # Group every verbal result by its recorded section label first, so it can
+    # compete directly with question-linked results without confusing sections
+    # that happen to reuse the same section number.
+    section_name = _normalize_arabic_search_text(row.get("section_name"))
+    section_number = row.get("section_number")
+    if section_name:
+        return ("section-label", section_name, section_number)
+
     section_id = row.get("section_id")
     if section_id is not None:
         return ("section", section_id)
@@ -183,50 +284,103 @@ def search_source_questions(
     # outweighing specific body text and stops adjacent section numbers leaking in.
     rows_by_key: Dict[Any, Dict[str, Any]] = {}
     group_hits: Dict[Any, int] = {}
+    group_scores: Dict[Any, float] = {}
+    group_strong_hits: Dict[Any, int] = {}
     group_first_seen: Dict[Any, int] = {}
     non_verbal_rows: Dict[Any, Dict[str, Any]] = {}
     sequence = 0
 
     for candidate in queries:
-        try:
-            response = supabase_client.rpc(
-                "search_qudrat_questions_for_sources_v2",
-                {
-                    "query_text": candidate,
-                    "match_count": safe_count,
-                    "source_code_filters": list(SEARCH_SOURCE_CODES),
-                },
-            ).execute()
-            rows = getattr(response, "data", None)
-            if not isinstance(rows, list) or not rows:
-                continue
-
-            groups_for_candidate = set()
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                sequence += 1
-                group_key = _verbal_group_key(row)
-                if group_key is None:
-                    row_key = ("other", row.get("id", sequence))
-                    non_verbal_rows.setdefault(row_key, row)
+        # Question retrieval misses the independent passage records. Search both
+        # indexes for every OCR fragment, then rank their combined evidence before
+        # limiting the context. This avoids five weaker question rows crowding out
+        # the exact standalone passage.
+        rpc_searches = (
+            ("search_qudrat_questions_for_sources_v2", list(SEARCH_SOURCE_CODES)),
+            ("search_qudrat_passages_for_sources_v1", ["ihab_verbal"]),
+        )
+        for rpc_name, source_filters in rpc_searches:
+            try:
+                response = supabase_client.rpc(
+                    rpc_name,
+                    {
+                        "query_text": candidate,
+                        "match_count": safe_count,
+                        "source_code_filters": source_filters,
+                    },
+                ).execute()
+                rows = getattr(response, "data", None)
+                if not isinstance(rows, list) or not rows:
                     continue
 
-                groups_for_candidate.add(group_key)
-                row_key = (group_key, row.get("id", sequence))
-                rows_by_key.setdefault(row_key, row)
+                groups_for_candidate: Dict[Any, List[Dict[str, Any]]] = {}
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    sequence += 1
+                    group_key = _verbal_group_key(row)
+                    if group_key is None:
+                        row_key = ("other", row.get("id") or row.get("source_page_id") or sequence)
+                        non_verbal_rows.setdefault(row_key, row)
+                        continue
 
-            for group_key in groups_for_candidate:
-                group_hits[group_key] = group_hits.get(group_key, 0) + 1
-                group_first_seen.setdefault(group_key, sequence)
-        except Exception as exc:
-            logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
+                    groups_for_candidate.setdefault(group_key, []).append(row)
+                    unique_id = row.get("id")
+                    if unique_id is None:
+                        unique_id = row.get("passage_id")
+                    if unique_id is None:
+                        unique_id = row.get("source_page_id")
+                    row_key = (group_key, unique_id if unique_id is not None else sequence)
+                    rows_by_key.setdefault(row_key, row)
+
+                candidate_weight = min(
+                    1.5,
+                    0.75 + len(_informative_tokens(candidate)) / 12.0,
+                )
+                for group_key, group_rows in groups_for_candidate.items():
+                    group_hits[group_key] = group_hits.get(group_key, 0) + 1
+                    group_first_seen.setdefault(group_key, sequence)
+
+                    # A section wins because its saved passage/question text
+                    # overlaps the OCR body, not because a generic heading or
+                    # coincidentally matching section number retrieved several rows.
+                    best_similarity = max(
+                        _candidate_similarity(candidate, row)
+                        for row in group_rows
+                    )
+                    if best_similarity >= 0.45:
+                        group_scores[group_key] = (
+                            group_scores.get(group_key, 0.0)
+                            + best_similarity * candidate_weight
+                        )
+                        group_strong_hits[group_key] = (
+                            group_strong_hits.get(group_key, 0) + 1
+                        )
+            except Exception as exc:
+                logger.warning(
+                    "Source-aware %s search failed (%s)",
+                    "passage" if "passages" in rpc_name else "question",
+                    type(exc).__name__,
+                )
 
     if group_hits:
-        best_group = min(
-            group_hits,
-            key=lambda key: (-group_hits[key], group_first_seen[key]),
-        )
+        if any(score > 0 for score in group_scores.values()):
+            best_group = min(
+                group_hits,
+                key=lambda key: (
+                    -group_scores.get(key, 0.0),
+                    -group_strong_hits.get(key, 0),
+                    -group_hits[key],
+                    group_first_seen[key],
+                ),
+            )
+        else:
+            # Retain the previous deterministic fallback when the RPC rows do not
+            # expose passage/question text usable for local evidence scoring.
+            best_group = min(
+                group_hits,
+                key=lambda key: (-group_hits[key], group_first_seen[key]),
+            )
         verbal_rows = [
             row for (group_key, _), row in rows_by_key.items()
             if group_key == best_group
@@ -361,11 +515,16 @@ def build_source_context(
             "worked_example_question": "سؤال ضمن مثال محلول",
             "answer_only": "إجابة فقط",
             "unknown": "نوع العنصر غير محدد في المصدر",
+            "passage": "قطعة مستقلة لا يرتبط بها سؤال مسجل",
         }.get(item_kind, str(item_kind))
 
         answer = question.get("stored_answer")
         verified = bool(question.get("verified"))
         explanation = question.get("explanation")
+        relation_hint = _source_relation_hint(
+            question.get("question_text"),
+            explanation,
+        )
         audit_status = question.get("page_audit_status") or "unknown"
         needs_image = bool(question.get("needs_image"))
         options = question.get("options")
@@ -381,7 +540,11 @@ def build_source_context(
             f"القسم: {section_label}.",
             f"التصنيف: {category} / {subcategory}.",
             f"نوع العنصر المسجل: {item_kind_label}.",
-            f"نص السؤال: {question.get('question_text') or 'غير متاح'}.",
+            (
+                "نص السؤال: لا يوجد؛ هذه نتيجة قطعة مستقلة."
+                if item_kind == "passage"
+                else f"نص السؤال: {question.get('question_text') or 'غير متاح'}."
+            ),
             f"الخيارات: {options_text}.",
             (
                 f"الإجابة المسجلة: {answer}."
@@ -394,6 +557,11 @@ def build_source_context(
                 else "حالة الإجابة: غير موثقة؛ لا تعتمد عليها كحقيقة، بل تحقق منها."
             ),
             f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}",
+            (
+                f"ملاحظة العلاقة المسجلة في المصدر: {relation_hint}."
+                if relation_hint
+                else "ملاحظة العلاقة المسجلة في المصدر: لا توجد."
+            ),
             f"هل يعتمد السؤال على صورة/رسم؟: {'نعم' if needs_image else 'غير محدد أنه يحتاج صورة'}.",
             f"حالة تدقيق صورة الصفحة: {audit_status}.",
         ]
@@ -426,7 +594,11 @@ def build_source_context(
                 seen_passages.add(passage_key)
                 passage_title = question.get("passage_title") or section_name or "عنوان غير مسجل"
                 lines.extend([
-                    f"نص القطعة المرتبطة ({passage_title}):",
+                    (
+                        f"نص القطعة المستقلة ({passage_title}):"
+                        if item_kind == "passage"
+                        else f"نص القطعة المرتبطة ({passage_title}):"
+                    ),
                     str(passage_text),
                 ])
 
