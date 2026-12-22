@@ -216,7 +216,7 @@ class SourceRagTests(unittest.TestCase):
                 section_id=700 + index,
                 section_name=f"نتيجة غير مطابقة {index}",
                 section_number=4,
-                passage_text="نص مختلف لا يتحدث عن الأشجار أو التربة أو الرياح.",
+                passage_text="تتناول القطعة التاريخ والجغرافيا والرحلات البحرية والمناخ القديم.",
             )
             for index in range(5)
         ]
