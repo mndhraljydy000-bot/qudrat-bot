@@ -247,6 +247,8 @@ class SourceRagTests(unittest.TestCase):
                 self.responses = [
                     [wrong],
                     [wrong],
+                    [wrong],
+                    [correct],
                     [correct],
                     [correct],
                     [wrong],
