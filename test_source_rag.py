@@ -167,11 +167,11 @@ class SourceRagTests(unittest.TestCase):
         class SequentialClient:
             def __init__(self):
                 self.responses = [
-                    [wrong_next_section],
-                    [generic_title_old_section],
-                    [correct_section],
-                    [correct_section],
-                    [correct_section],
+                    [wrong_next_section], [],
+                    [generic_title_old_section], [],
+                    [correct_section], [],
+                    [correct_section], [],
+                    [correct_section], [],
                 ]
                 self.calls = []
                 self.current_rows = []
@@ -193,11 +193,88 @@ class SourceRagTests(unittest.TestCase):
             expand_query=True,
         )
 
-        self.assertEqual(len(client.calls), 5)
+        self.assertEqual(len(client.calls), 10)
+        self.assertEqual(
+            [name for name, _ in client.calls].count("search_qudrat_passages_for_sources_v1"),
+            5,
+        )
         self.assertEqual([row["section_id"] for row in rows], [362])
         section = section_metadata_from_matches(rows)
         self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
         self.assertEqual(section["section_number"], 99)
+
+    def test_standalone_passage_is_not_crowded_out_by_question_hits(self):
+        passage_text = (
+            "للأشجار فوائد كثيرة، فبالإضافة إلى ظلالها الوفيرة وثمارها اليانعة، "
+            "فإنها تحمي التربة من تعرية الرياح كما تحميها من الانجراف مع الأمطار "
+            "عن طريق جذورها، وتمتد فوائدها إلى جوانب كثيرة من حياة الإنسان."
+        )
+        weaker_questions = [
+            question(
+                "ihab_verbal",
+                id=6000 + index,
+                section_id=700 + index,
+                section_name=f"نتيجة غير مطابقة {index}",
+                section_number=4,
+                passage_text="نص مختلف لا يتحدث عن الأشجار أو التربة أو الرياح.",
+            )
+            for index in range(5)
+        ]
+        standalone = question(
+            "ihab_verbal",
+            id=None,
+            question_text=None,
+            options=None,
+            section_id=None,
+            source_page_id=619,
+            passage_id=176,
+            passage_title=None,
+            passage_text=passage_text,
+            section_name="فوائد الشجر والمنظمات",
+            section_number=99,
+            item_kind="passage",
+            match_origin="standalone_passage",
+        )
+
+        class CombinedSearchClient:
+            def __init__(self):
+                self.calls = []
+                self.current_rows = []
+
+            def rpc(self, name, args):
+                self.calls.append((name, args))
+                if name == "search_qudrat_questions_for_sources_v2":
+                    self.current_rows = weaker_questions
+                elif name == "search_qudrat_passages_for_sources_v1":
+                    self.current_rows = [standalone]
+                else:
+                    raise AssertionError(f"Unexpected RPC: {name}")
+                return self
+
+            def execute(self):
+                return SimpleNamespace(data=self.current_rows)
+
+        client = CombinedSearchClient()
+        rows = search_source_questions(
+            client,
+            passage_text,
+            5,
+            expand_query=True,
+        )
+
+        self.assertEqual(len(weaker_questions), 5)
+        self.assertTrue(
+            any(name == "search_qudrat_passages_for_sources_v1" for name, _ in client.calls)
+        )
+        self.assertEqual([row.get("passage_id") for row in rows], [176])
+        section = section_metadata_from_matches(rows)
+        self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
+        self.assertEqual(section["section_number"], 99)
+
+        context = build_source_context(rows)
+        self.assertIn("قطعة مستقلة", context)
+        self.assertIn("نص القطعة المستقلة", context)
+        self.assertIn(passage_text, context)
 
     def test_section_metadata_prefers_verbal_source_over_other_sources(self):
         rows = [
@@ -245,13 +322,13 @@ class SourceRagTests(unittest.TestCase):
         class SequentialClient:
             def __init__(self):
                 self.responses = [
-                    [wrong],
-                    [wrong],
-                    [wrong],
-                    [correct],
-                    [correct],
-                    [correct],
-                    [wrong],
+                    [wrong], [],
+                    [wrong], [],
+                    [wrong], [],
+                    [correct], [],
+                    [correct], [],
+                    [correct], [],
+                    [wrong], [],
                 ]
                 self.calls = []
                 self.current_rows = []
