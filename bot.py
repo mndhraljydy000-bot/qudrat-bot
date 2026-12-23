@@ -30,6 +30,12 @@ from source_rag import (
     is_passage_only_text,
 )
 
+from verbal_knowledge import (
+    build_verbal_analogy_context,
+    format_analogy_section_lookup,
+    search_verbal_analogy_evidence,
+)
+
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 BOT_TOKEN = os.environ.get("TELEGRAM_TOKEN")
@@ -246,6 +252,7 @@ def search_similar_questions(query_text, expand_query=False):
 def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
     image_bytes=None, image_mime_type="image/jpeg",
+    verbal_evidence_context=None,
 ):
     prompt = (
         "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. أجب بالعربية الفصحى المبسطة.\n"
@@ -261,21 +268,24 @@ def ask_gemini(
         "9. إذا سأل الطالب عن اسم قسم القطعة أو رقمه، فانقل اسم القسم ورقمه حرفيًا من بيانات المصدر المسترجعة. لا تستخدم رقم فقرة داخل القطعة ولا رقم قسم مجاور. إذا لم تتوفر بيانات موثوقة، قل إن القسم ورقمه غير متاحين بدل التخمين.\n"
         "10. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
         "11. لا تعتبر نتيجة الاسترجاع مرتبطة بالسؤال لمجرد تشابه رقم أو كلمة. استخدمها فقط إذا طابقت السؤال فعلًا في المعنى والمعطيات، وإلا فتجاهلها تمامًا ولا تذكرها.\n"
-        "12. الإجابات المخزنة غير الموثقة مرشحات للمقارنة وليست حقيقة مؤكدة. إذا طابق السؤال سجلًا مطابقًا، افحص الإجابة المسجلة والخيارات قبل اعتمادها.\n"
+        "12. لا تهمل الإجابات أو الشروح المخزنة لمجرد أن حقل verified غير مفعل. قارن السجلات المتكررة، وملاحظة العلاقة، وترتيب الخيارات، وحالة التدقيق؛ واذكر التعارض إن وجد بدل التخمين.\n"
         "13. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
         "\n\nقواعد التعامل مع المصدر والصور:\n"
         "- نتائج البحث أمثلة مرشحة؛ لا تفترض أن السؤال مطابق تماماً لمجرد تشابه النص.\n"
-        "- الإجابات المسجلة غير الموثقة أمثلة للاستئناس فقط، ولا تنقلها باعتبارها صحيحة.\n"
-        "- الشرح المخزن يساعد في فهم الطريقة، لكنه لا يثبت صحة الإجابة. تحقق رياضياً من الحل.\n"
+        "- استخدم الإجابات والشروح والملاحظات المسجلة كأدلة فعلية، مع مراعاة حالة التوثيق والتدقيق وعدم إخفاء أي تعارض.\n"
+        "- في السجلات المطابقة للسؤال، قارن الإجابة المسجلة بنصوص الخيارات لا بحروفها القديمة؛ فقد يتغير ترتيب الخيارات.\n"
+        "- في السجلات التي تطابق خياراً من سؤال آخر، استفد من معنى الزوج وعلاقته وشرحه فقط، ولا تنقل إجابة السؤال الآخر إلى السؤال الحالي.\n"
         "- عند توفر صورة صفحة المصدر، اقرأ الرسم منها ولا تستنتج تفاصيله من النص وحده.\n"
         "- صورة الطالب هي المرجع الأول؛ صورة المصدر مرجع مساعد منفصل.\n"
         "- لا تذكر رقم صفحة مطبوع إلا إذا كان مسجلاً صراحة؛ رقم المسح قد يختلف عن رقم الكتاب.\n"
         "- ميّز بين ما ورد في المصدر وبين الحل الذي استنتجته أنت.\n"
         "- إذا كانت الصورة أو الأرقام أو الرسوم غير واضحة، اذكر ذلك ولا تخمّن.\n"
     )
+    if verbal_evidence_context:
+        prompt += "\n\nأدلة التناظر المستخرجة من قاعدة البيانات:\n" + verbal_evidence_context
     prompt += f"\nسؤال الطالب:\n{user_text}\n\nاكتب الحل الآن:"
     try:
         contents = [prompt]
@@ -412,7 +422,6 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
 
         instruction = (student_instruction or "").strip()
         has_explicit_instruction = bool(instruction)
-
         extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
         auto_section_lookup = (
             not has_explicit_instruction
@@ -425,21 +434,36 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 "أجب عن السؤال الظاهر في الصورة بإيجاز، "
                 "وإذا كانت الصورة نص قطعة دون سؤال فاذكر موضوعها ونوعها باختصار."
             )
-        section_lookup = (
-            auto_section_lookup or is_section_lookup_request(instruction)
-        )
+        section_lookup = auto_section_lookup or is_section_lookup_request(instruction)
 
         search_text = extracted_text or caption
-        similar = (
-            search_similar_questions(search_text, expand_query=True)
-            if section_lookup and search_text.strip()
-            else search_similar_questions(search_text)
+        analogy_evidence = (
+            search_verbal_analogy_evidence(supabase, search_text)
             if search_text.strip()
-            else []
+            else None
         )
+        if analogy_evidence and analogy_evidence.get("rows"):
+            similar = []
+        else:
+            similar = (
+                search_similar_questions(search_text, expand_query=True)
+                if section_lookup and search_text.strip()
+                else search_similar_questions(search_text)
+                if search_text.strip()
+                else []
+            )
 
-        # Section lookups are deterministic database lookups, not model guesses.
         if section_lookup:
+            analogy_section = format_analogy_section_lookup(analogy_evidence)
+            if analogy_section:
+                reply_safely(reply_message, analogy_section)
+                return
+            if analogy_evidence:
+                reply_safely(
+                    reply_message,
+                    "لم أجد سجلًا يطابق زوج السؤال الأصلي؛ لم أستخدم سجلات الخيارات الأخرى لتخمين القسم.",
+                )
+                return
             section = section_metadata_from_matches(similar)
             if section:
                 reply_safely(
@@ -454,8 +478,12 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 )
             return
 
-        source_images = load_source_images(supabase, similar)
-
+        source_image_rows = (
+            analogy_evidence.get("exact_rows", [])
+            if analogy_evidence
+            else similar
+        )
+        source_images = load_source_images(supabase, source_image_rows)
         student_prompt = (
             "طلب الطالب:\n" + instruction
             + "\n\nالنص المستخرج من الصورة للاستدلال والبحث فقط:\n"
@@ -469,6 +497,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             source_images=source_images,
             image_bytes=image_bytes,
             image_mime_type="image/jpeg",
+            verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
         )
         reply_safely(reply_message, response_text)
     except Exception as exc:
@@ -512,21 +541,62 @@ def handle_text(message):
             send_primary_group_notice(message)
         return
 
-    user_text = strip_bot_mention(message.text or "", BOT_USERNAME)
+    current_instruction = strip_bot_mention(message.text or "", BOT_USERNAME)
     referenced_message = getattr(message, "reply_to_message", None)
+    target_question_text = ""
+    previous_bot_answer = ""
+    user_prompt = current_instruction
 
-    # A text mention/reply can target an earlier photo or question, not just the
-    # bot's own messages. This lets students mention the bot while replying to
-    # the exact content they want explained.
-    if referenced_message is not None and not is_reply_to_this_bot(message):
-        if getattr(referenced_message, "photo", None):
-            instruction = user_text or (
-                "حل السؤال الظاهر في الصورة بإيجاز، "
-                "وإذا كانت الصورة نص قطعة دون سؤال فاذكر نوعها وموضوعها باختصار."
+    if referenced_message is not None and is_reply_to_this_bot(message):
+        previous_bot_answer = (
+            getattr(referenced_message, "text", None)
+            or getattr(referenced_message, "caption", None)
+            or ""
+        )
+        original_message = getattr(referenced_message, "reply_to_message", None)
+        if original_message is not None and getattr(original_message, "photo", None):
+            photo_instruction = (
+                current_instruction
+                + "\n\nإجابة البوت السابقة التي يطلب الطالب مراجعتها:\n"
+                + previous_bot_answer
             )
-            process_photo_for_answer(message, referenced_message, instruction)
+            process_photo_for_answer(
+                message,
+                original_message,
+                photo_instruction or "راجع إجابتك السابقة وأعد حل السؤال من الصورة.",
+            )
             return
-
+        if original_message is not None:
+            target_question_text = (
+                getattr(original_message, "caption", None)
+                or getattr(original_message, "text", None)
+                or ""
+            )
+            target_question_text = strip_bot_mention(
+                target_question_text, BOT_USERNAME
+            )
+        if not current_instruction:
+            current_instruction = "راجع إجابتك السابقة وأعد تقييم السؤال."
+        user_prompt = (
+            "طلب الطالب الحالي:\n" + current_instruction
+            + "\n\nالإجابة السابقة التي يطلب الطالب مراجعتها:\n"
+            + (previous_bot_answer or "نص الإجابة السابقة غير متاح.")
+            + (
+                "\n\nالسؤال الأصلي:\n" + target_question_text
+                if target_question_text
+                else ""
+            )
+            + "\n\nأعد فحص الإجابة من البداية، واستفد من سجلات قاعدة البيانات، "
+            "ووضح موضع الخطأ وصحح الإجابة."
+        )
+    elif referenced_message is not None:
+        if getattr(referenced_message, "photo", None):
+            process_photo_for_answer(
+                message,
+                referenced_message,
+                current_instruction or "حل السؤال الظاهر في الصورة بإيجاز.",
+            )
+            return
         referenced_text = (
             getattr(referenced_message, "caption", None)
             or getattr(referenced_message, "text", None)
@@ -534,32 +604,69 @@ def handle_text(message):
         )
         referenced_text = strip_bot_mention(referenced_text, BOT_USERNAME)
         if referenced_text:
-            if user_text:
-                user_text = (
-                    "طلب الطالب: " + user_text
-                    + "\n\nالرسالة أو السؤال الذي يشير إليه:\n"
+            target_question_text = referenced_text
+            if current_instruction:
+                user_prompt = (
+                    "طلب الطالب:\n" + current_instruction
+                    + "\n\nالسؤال أو الرسالة المشار إليها:\n"
                     + referenced_text
                 )
             else:
-                user_text = (
+                user_prompt = (
                     "اشرح أو حل محتوى الرسالة التالية بإيجاز:\n"
                     + referenced_text
                 )
 
-    # A bare @bot mention, including a reply to one of the bot's own notices,
-    # is informational only and must not call Gemini or search the database.
-    if not user_text.strip():
+    if not user_prompt.strip():
         send_bot_intro(message)
         return
 
     try:
         send_typing_action(message)
-        similar = search_similar_questions(user_text)
-        source_images = load_source_images(supabase, similar)
+        search_text = target_question_text or user_prompt
+        analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
+        if analogy_evidence and analogy_evidence.get("rows"):
+            similar = []
+        else:
+            similar = search_similar_questions(search_text)
+
+        if is_section_lookup_request(current_instruction):
+            analogy_section = format_analogy_section_lookup(analogy_evidence)
+            if analogy_section:
+                reply_safely(message, analogy_section)
+                return
+            if analogy_evidence:
+                reply_safely(
+                    message,
+                    "لم أجد سجلًا يطابق زوج السؤال الأصلي؛ لم أستخدم سجلات الخيارات الأخرى لتخمين القسم.",
+                )
+                return
+            section = section_metadata_from_matches(similar)
+            if section:
+                reply_safely(
+                    message,
+                    f"القسم: {section['section_name']}\n"
+                    f"رقم القسم: {section['section_number']}",
+                )
+            else:
+                reply_safely(
+                    message,
+                    "لم أتمكن من تحديد القسم من سجل مطابق في قاعدة البيانات؛ "
+                    "لن أخمّن رقمًا أو اسمًا.",
+                )
+            return
+
+        source_image_rows = (
+            analogy_evidence.get("exact_rows", [])
+            if analogy_evidence
+            else similar
+        )
+        source_images = load_source_images(supabase, source_image_rows)
         response_text = ask_gemini(
-            user_text,
+            user_prompt,
             similar_questions=similar,
             source_images=source_images,
+            verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
         )
         reply_safely(message, response_text)
     except Exception as exc:
