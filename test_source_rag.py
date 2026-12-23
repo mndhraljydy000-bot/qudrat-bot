@@ -1,3 +1,4 @@
+import threading
 import unittest
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from source_rag import (
     section_metadata_from_matches,
     search_verbal_passage_sections,
     is_passage_only_text,
+    _fallback_search_queries,
 )
 
 
@@ -51,6 +53,47 @@ class FakeSupabase(FakeRpc):
     def __init__(self, rows):
         super().__init__(rows)
         self.storage = FakeStorage()
+
+
+class FakeRpcResponse:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self):
+        return SimpleNamespace(data=self.rows)
+
+
+class ConcurrentSearchClient:
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+        self.lock = threading.Lock()
+
+    def rpc(self, name, args):
+        with self.lock:
+            self.calls.append((name, args))
+        return FakeRpcResponse(
+            self.responses.get((name, args["query_text"]), [])
+        )
+
+
+def expanded_search_responses(query_text, question_rows, passage_rows):
+    candidates = [query_text.strip(), *_fallback_search_queries(query_text)]
+    if not (len(candidates) == len(question_rows) == len(passage_rows)):
+        raise AssertionError(
+            "Every OCR candidate must have both question and passage responses"
+        )
+    responses = {}
+    for candidate, questions, passages in zip(
+        candidates, question_rows, passage_rows
+    ):
+        responses[(
+            "search_qudrat_questions_for_sources_v2", candidate
+        )] = questions
+        responses[(
+            "search_qudrat_passages_for_sources_v1", candidate
+        )] = passages
+    return candidates, responses
 
 
 class FakeTableQuery:
@@ -115,13 +158,10 @@ class FakeTableSupabase(FakeRpc):
 
     def rpc(self, name, args):
         self.args = (name, args)
-        self.current_rows = (
+        rows = (
             self.rows if name == "search_qudrat_questions_for_sources_v2" else []
         )
-        return self
-
-    def execute(self):
-        return SimpleNamespace(data=getattr(self, "current_rows", self.rows))
+        return FakeRpcResponse(rows)
 
 
 def question(source_code="muaser", **extra):
@@ -236,39 +276,33 @@ class SourceRagTests(unittest.TestCase):
             scan_page=297,
         )
 
-        class SequentialClient:
-            def __init__(self):
-                self.responses = [
-                    [wrong_next_section], [],
-                    [generic_title_old_section], [],
-                    [correct_section], [],
-                    [correct_section], [],
-                    [correct_section], [],
-                ]
-                self.calls = []
-                self.current_rows = []
-
-            def rpc(self, name, args):
-                self.calls.append((name, args))
-                self.current_rows = self.responses.pop(0)
-                return self
-
-            def execute(self):
-                return SimpleNamespace(data=self.current_rows)
-
-        client = SequentialClient()
+        search_text = (
+            "للأشجار فوائد كثيرة وفوائد الشجر :: تحمي التربة من تعرية الرياح "
+            "وتحميها من الانجراف مع الأمطار عن طريق جذورها"
+        )
+        candidates, responses = expanded_search_responses(
+            search_text,
+            [
+                [wrong_next_section],
+                [generic_title_old_section],
+                [correct_section],
+                [correct_section],
+                [correct_section],
+            ],
+            [[], [], [], [], []],
+        )
+        client = ConcurrentSearchClient(responses)
         rows = search_source_questions(
             client,
-            "للأشجار فوائد كثيرة وفوائد الشجر :: تحمي التربة من تعرية الرياح "
-            "وتحميها من الانجراف مع الأمطار عن طريق جذورها",
+            search_text,
             5,
             expand_query=True,
         )
 
-        self.assertEqual(len(client.calls), 10)
+        self.assertEqual(len(client.calls), len(candidates) * 2)
         self.assertEqual(
             [name for name, _ in client.calls].count("search_qudrat_passages_for_sources_v1"),
-            5,
+            len(candidates),
         )
         self.assertEqual([row["section_id"] for row in rows], [362])
         section = section_metadata_from_matches(rows)
@@ -308,25 +342,13 @@ class SourceRagTests(unittest.TestCase):
             match_origin="standalone_passage",
         )
 
-        class CombinedSearchClient:
-            def __init__(self):
-                self.calls = []
-                self.current_rows = []
-
-            def rpc(self, name, args):
-                self.calls.append((name, args))
-                if name == "search_qudrat_questions_for_sources_v2":
-                    self.current_rows = weaker_questions
-                elif name == "search_qudrat_passages_for_sources_v1":
-                    self.current_rows = [standalone]
-                else:
-                    raise AssertionError(f"Unexpected RPC: {name}")
-                return self
-
-            def execute(self):
-                return SimpleNamespace(data=self.current_rows)
-
-        client = CombinedSearchClient()
+        candidates = [passage_text, *_fallback_search_queries(passage_text)]
+        _, responses = expanded_search_responses(
+            passage_text,
+            [weaker_questions for _ in candidates],
+            [[standalone] for _ in candidates],
+        )
+        client = ConcurrentSearchClient(responses)
         rows = search_source_questions(
             client,
             passage_text,
@@ -534,36 +556,29 @@ class SourceRagTests(unittest.TestCase):
             passage_text=correct_text,
         )
 
-        class SequentialClient:
-            def __init__(self):
-                self.responses = [
-                    [wrong], [],
-                    [wrong], [],
-                    [wrong], [],
-                    [correct], [],
-                    [correct], [],
-                    [correct], [],
-                    [wrong], [],
-                ]
-                self.calls = []
-                self.current_rows = []
-
-            def rpc(self, name, args):
-                self.calls.append((name, args))
-                self.current_rows = self.responses.pop(0)
-                return self
-
-            def execute(self):
-                return SimpleNamespace(data=self.current_rows)
-
-        client = SequentialClient()
+        query_text = correct_text
+        candidates, responses = expanded_search_responses(
+            query_text,
+            [
+                [wrong],
+                [wrong],
+                [wrong],
+                [correct],
+                [correct],
+                [correct],
+                [wrong],
+            ],
+            [[], [], [], [], [], [], []],
+        )
+        client = ConcurrentSearchClient(responses)
         rows = search_source_questions(
             client,
-            correct_text,
+            query_text,
             5,
             expand_query=True,
         )
 
+        self.assertEqual(len(client.calls), len(candidates) * 2)
         self.assertEqual([row["section_id"] for row in rows], [267])
 
     def test_passage_only_detector_recognizes_plain_reading_text(self):
