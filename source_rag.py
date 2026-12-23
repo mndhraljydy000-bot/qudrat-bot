@@ -978,7 +978,7 @@ def should_retrieve_quantitative_knowledge(
     )
     if any(cue in normalized for cue in cues):
         return True
-    return bool(re.search(r"[0-9٠-٩]+\\s*(?:[+\\-×÷*/=]|الى|من)", str(query_text or "")))
+    return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
 
 
 def search_source_knowledge(
