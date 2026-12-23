@@ -564,6 +564,16 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(rows[0]["subcategory"], "sentence_completion")
         self.assertEqual(rows[0]["verbal_type"], "إكمال الجمل")
 
+    def test_composite_verbal_types_with_or_remain_unmapped(self):
+        from source_rag import _verbal_subcategory_from_type
+
+        self.assertIsNone(_verbal_subcategory_from_type("مفردة شاذة أو معنى"))
+        self.assertIsNone(_verbal_subcategory_from_type("ترادف أو تضاد"))
+        self.assertEqual(
+            _verbal_subcategory_from_type("مفردة شاذة"),
+            "odd_one_out",
+        )
+
     def test_unclassified_verbal_question_keeps_ambiguous_source_type_unmapped(self):
         unclassified = question(
             "ihab_verbal",
