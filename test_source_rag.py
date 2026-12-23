@@ -8,6 +8,8 @@ from source_rag import (
     clear_source_image_cache,
     load_source_images,
     search_source_questions,
+    search_source_knowledge,
+    should_retrieve_quantitative_knowledge,
     section_metadata_from_matches,
     search_verbal_passage_sections,
     is_passage_only_text,
@@ -525,6 +527,382 @@ class SourceRagTests(unittest.TestCase):
         section = section_metadata_from_matches(rows)
         self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
         self.assertEqual(section["section_number"], 99)
+
+    def test_unclassified_verbal_question_recovers_type_from_exact_page_extraction(self):
+        unclassified = question(
+            "ihab_verbal",
+            id=9001,
+            category=None,
+            subcategory=None,
+            source_page_id=901,
+            question_text="سؤال تجريبي",
+            options=[{"label": "أ", "text": "خيار"}],
+        )
+        client = FakeTableSupabase(
+            [unclassified],
+            {
+                "source_pages": [
+                    {
+                        "id": 901,
+                        "raw_extraction": {
+                            "questions": [
+                                {
+                                    "question_text": "سؤال تجريبي",
+                                    "options": [{"label": "أ", "text": "خيار"}],
+                                    "verbal_type": "إكمال الجمل",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "سؤال تجريبي", 5)
+
+        self.assertEqual(rows[0]["category"], "verbal")
+        self.assertEqual(rows[0]["subcategory"], "sentence_completion")
+        self.assertEqual(rows[0]["verbal_type"], "إكمال الجمل")
+
+    def test_unclassified_verbal_question_keeps_ambiguous_source_type_unmapped(self):
+        unclassified = question(
+            "ihab_verbal",
+            id=9002,
+            category=None,
+            subcategory=None,
+            source_page_id=902,
+            question_text="سؤال ملتبس",
+            options=[{"label": "أ", "text": "خيار"}],
+        )
+        client = FakeTableSupabase(
+            [unclassified],
+            {
+                "source_pages": [
+                    {
+                        "id": 902,
+                        "raw_extraction": {
+                            "questions": [
+                                {
+                                    "question_text": "سؤال ملتبس",
+                                    "options": [{"label": "أ", "text": "خيار"}],
+                                    "verbal_type": "إكمال جمل / خطأ سياقي",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "سؤال ملتبس", 5)
+
+        self.assertEqual(rows[0]["category"], "verbal")
+        self.assertIsNone(rows[0]["subcategory"])
+
+    def test_unclassified_reading_comprehension_recovers_type_before_page_passage(self):
+        unclassified = question(
+            "ihab_verbal",
+            id=9003,
+            category=None,
+            subcategory=None,
+            source_page_id=903,
+            question_text="يفهم من النص أن الفكرة الرئيسة هي",
+            options=["الاختيار الأول", "الاختيار الثاني"],
+            passage_text=None,
+            passage_id=None,
+        )
+        passage_text = "هذا نص القطعة الذي تعتمد عليه أسئلة الاستيعاب المقروء."
+        client = FakeTableSupabase(
+            [unclassified],
+            {
+                "source_pages": [
+                    {
+                        "id": 903,
+                        "raw_extraction": {
+                            "questions": [
+                                {
+                                    "question_text": "يفهم من النص أن الفكرة الرئيسة هي",
+                                    "options": ["الاختيار الأول", "الاختيار الثاني"],
+                                    "verbal_type": "استيعاب مقروء",
+                                }
+                            ]
+                        },
+                    }
+                ],
+                "passages": [
+                    {
+                        "id": 9030,
+                        "title": "قطعة تجريبية",
+                        "passage_text": passage_text,
+                        "source_page_id": 903,
+                        "display_order": 1,
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "يفهم من النص أن الفكرة الرئيسة هي", 5)
+
+        self.assertEqual(rows[0]["category"], "verbal")
+        self.assertEqual(rows[0]["subcategory"], "reading_comprehension")
+        self.assertEqual(rows[0]["passage_id"], 9030)
+        self.assertIn(passage_text, rows[0]["passage_text"])
+
+    def test_reading_comprehension_question_gets_same_page_passage_context(self):
+        rc_question = question(
+            "ihab_verbal",
+            id=3606,
+            category="verbal",
+            subcategory="reading_comprehension",
+            source_page_id=328,
+            passage_text=None,
+            passage_id=None,
+        )
+        passage_text = "نص القطعة الذي يجيب عن سؤال فهم المقروء."
+        client = FakeTableSupabase(
+            [rc_question],
+            {
+                "passages": [
+                    {
+                        "id": 2,
+                        "title": None,
+                        "passage_text": passage_text,
+                        "source_page_id": 328,
+                        "display_order": 1,
+                    }
+                ],
+                "source_pages": [],
+            },
+        )
+
+        rows = search_source_questions(client, "يفهم من النص أن عدد الضحايا يرتبط", 5)
+
+        self.assertEqual(rows[0]["passage_id"], 2)
+        self.assertIn(passage_text, rows[0]["passage_text"])
+        self.assertEqual(rows[0]["match_origin"], "same_source_page_passage")
+
+    def test_reading_comprehension_uses_raw_page_extraction_when_passage_row_is_missing(self):
+        rc_question = question(
+            "ihab_verbal",
+            id=3605,
+            category="verbal",
+            subcategory="reading_comprehension",
+            source_page_id=327,
+            passage_text=None,
+            passage_id=None,
+        )
+        passage_text = "نص القطعة المستخرج من بيانات الصفحة الخام."
+        client = FakeTableSupabase(
+            [rc_question],
+            {
+                "passages": [],
+                "source_pages": [
+                    {
+                        "id": 327,
+                        "raw_extraction": {
+                            "passage": {"text": passage_text},
+                        },
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "يفهم من النص أن يكون الإنسان", 5)
+
+        self.assertIn(passage_text, rows[0]["passage_text"])
+        self.assertEqual(rows[0]["match_origin"], "source_page_raw_passage")
+
+    def test_rule_search_returns_relevant_formula_with_audit_provenance(self):
+        client = FakeTableSupabase(
+            [],
+            {
+                "rules": [
+                    {
+                        "id": 231,
+                        "title": "جمع الأعداد الزوجية والفردية",
+                        "content": "المجموع من 2 إلى س = س(س + 2) / 4",
+                        "source_file": "einstein_p006.json",
+                        "source_page_id": 182,
+                    },
+                    {
+                        "id": 232,
+                        "title": "مساحة الدائرة",
+                        "content": "المساحة = ط نق تربيع",
+                        "source_file": "einstein_p054.json",
+                        "source_page_id": 240,
+                    },
+                ],
+                "worked_examples": [],
+                "source_pages": [
+                    {
+                        "id": 182,
+                        "source_code": "einstein",
+                        "scan_page": 6,
+                        "audit_status": "needs_review",
+                        "source_file": "einstein_p006.json",
+                    },
+                    {
+                        "id": 240,
+                        "source_code": "einstein",
+                        "scan_page": 54,
+                        "audit_status": "needs_review",
+                        "source_file": "einstein_p054.json",
+                    },
+                ],
+            },
+        )
+
+        rows = search_source_knowledge(
+            client,
+            "أوجد مجموع الأعداد الزوجية من 2 إلى 42",
+        )
+
+        self.assertTrue(rows)
+        self.assertEqual(rows[0]["record_type"], "rule")
+        self.assertEqual(rows[0]["record_id"], 231)
+        self.assertIn("س(س + 2)", rows[0]["content_text"])
+        self.assertEqual(rows[0]["source_code"], "einstein")
+        self.assertEqual(rows[0]["page_audit_status"], "needs_review")
+
+    def test_worked_example_search_returns_source_linked_solution(self):
+        client = FakeTableSupabase(
+            [],
+            {
+                "rules": [],
+                "worked_examples": [
+                    {
+                        "id": 77,
+                        "title": "مثال على مساحة المثلث",
+                        "problem_text": "أوجد مساحة مثلث قاعدته ١٠ وارتفاعه ٦",
+                        "solution_text": "المساحة = (١٠ × ٦) ÷ ٢ = ٣٠",
+                        "category": "quantitative",
+                        "subcategory": "geometry",
+                        "source_page_id": 977,
+                    }
+                ],
+                "source_pages": [
+                    {
+                        "id": 977,
+                        "source_code": "einstein",
+                        "scan_page": 110,
+                        "audit_status": "needs_review",
+                        "source_file": "einstein_p110.json",
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_knowledge(
+            client,
+            "أوجد مساحة مثلث قاعدته ١٠ وارتفاعه ٦",
+        )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["record_type"], "worked_example")
+        self.assertEqual(rows[0]["record_id"], 77)
+        self.assertIn("المساحة = (١٠ × ٦) ÷ ٢ = ٣٠", rows[0]["content_text"])
+        self.assertEqual(rows[0]["page_audit_status"], "needs_review")
+
+    def test_legacy_muaser_rules_are_mapped_to_the_muaser_source(self):
+        client = FakeTableSupabase(
+            [],
+            {
+                "rules": [
+                    {
+                        "id": 236,
+                        "title": "عدد الأعداد الزوجية",
+                        "content": "عدد الأعداد الزوجية بين حدين",
+                        "source_file": "muaser_p021.json",
+                        "source_page_id": None,
+                    }
+                ],
+                "worked_examples": [],
+                "source_pages": [],
+            },
+        )
+
+        rows = search_source_knowledge(client, "عدد الأعداد الزوجية")
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["source_code"], "muaser")
+        self.assertEqual(rows[0]["page_audit_status"], "legacy_unreviewed")
+
+    def test_knowledge_context_labels_rules_as_unreviewed_reference_material(self):
+        context = build_source_context([
+            {
+                "record_type": "rule",
+                "record_id": 231,
+                "source_code": "einstein",
+                "scan_page": 6,
+                "title": "جمع الأعداد الزوجية",
+                "content_text": "المجموع = س(س + 2) / 4",
+                "page_audit_status": "needs_review",
+            }
+        ])
+
+        self.assertIn("قاعدة أو قانون رياضي", context)
+        self.assertIn("المجموع = س(س + 2) / 4", context)
+        self.assertIn("needs_review", context)
+        self.assertIn("لا تصفه بأنه موثق", context)
+
+    def test_quantitative_knowledge_gate_uses_question_category(self):
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "سؤال اختباري",
+            [{"category": "quantitative", "subcategory": "arithmetic"}],
+        ))
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "كم عدد الشخصيات في النص؟",
+            [{"category": "verbal", "subcategory": "reading_comprehension"}],
+        ))
+
+    def test_quantitative_knowledge_gate_blocks_unclassified_verbal_source(self):
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "احسب عدد الكلمات في الفقرة ١٢",
+            [{"source_code": "ihab_verbal", "category": None, "subcategory": None}],
+        ))
+
+    def test_verbal_source_overrides_conflicting_quantitative_category(self):
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "أوجد مساحة المثلث ١٢",
+            [{
+                "source_code": "ihab_verbal",
+                "category": "quantitative",
+                "subcategory": "arithmetic",
+            }],
+        ))
+
+    def test_quantitative_knowledge_gate_follows_relevance_order_for_mixed_results(self):
+        verbal_first = [
+            {"source_code": "ihab_verbal", "category": "verbal"},
+            {"source_code": "muaser", "category": "quantitative"},
+        ]
+        quantitative_first = [
+            {"source_code": "muaser", "category": "quantitative"},
+            {"source_code": "ihab_verbal", "category": "verbal"},
+        ]
+
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "مساحة المثلث",
+            verbal_first,
+        ))
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "مساحة المثلث",
+            quantitative_first,
+        ))
+
+    def test_quantitative_knowledge_gate_recognizes_math_when_no_question_match_exists(self):
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "أوجد مجموع الأعداد الزوجية من 2 إلى 42",
+            [],
+        ))
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "12 + 8 = ؟",
+            [],
+        ))
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "يفهم من النص أن الإنسان يكون مستقلاً",
+            [],
+        ))
 
     def test_section_metadata_returns_none_without_database_label(self):
         self.assertIsNone(

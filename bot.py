@@ -28,6 +28,8 @@ from source_rag import (
     build_source_context,
     section_metadata_from_matches,
     is_passage_only_text,
+    search_source_knowledge,
+    should_retrieve_quantitative_knowledge,
 )
 
 from verbal_knowledge import (
@@ -275,7 +277,10 @@ def ask_gemini(
         "14. في التناظر، استخرج علاقة واحدة محددة للزوج الأصلي أولاً، ثم افحص كل خيار بالعلاقة نفسها وبالاتجاه نفسه. لا تبدّل العلاقة من (فئة) إلى (مرحلة/تطور) دون دليل.\n"
         "15. إذا أعطى الاسترجاع قراراً مباشراً مبنياً على سجلات لها الزوج الأصلي ومجموعة الخيارات نفسها، فلا تخالفه بتخمين لغوي. إن وجدت تناقضاً موضوعياً محدداً، اذكره بوضوح ولا تختَر خياراً لمجرد أنه الأقرب.\n"
         "16. عند سؤال الطالب (متأكد؟) أو اعتراضه على إجابة سابقة، راجع السؤال الأصلي والخيارات والإجابة السابقة معاً، ثم أعطِ حكماً واضحاً: تأكيد مدعوم أو تصحيح مبرر. لا تشرح خياراً منفرداً وتترك الإجابة الأصلية بلا حسم.\n"
-        "17. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
+        "17. في أسئلة الكمي، استخدم القواعد والقوانين المسترجعة إذا كانت ذات صلة فعلية بنص المسألة، ثم طبّقها على أرقام السؤال خطوة بخطوة. لا تذكر قاعدة لمجرد تشابه كلمة، ولا تنقل نتيجة مثال محلول مختلف إلى سؤال الطالب.\n"
+        "18. بيانات القواعد والأمثلة قد تكون من صفحات بانتظار التدقيق أو غير موثقة؛ تعامل معها كمرجع مساعد، وتحقق بالحساب المستقل، وصرّح بوجود ملاحظة تدقيق عند تأثيرها في النتيجة.\n"
+        "19. إذا لم يوجد قانون أو شرح محفوظ مناسب، حل المسألة من المعطيات ولا تدّعِ أن الحل من المصدر.\n"
+        "20. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -489,11 +494,13 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             reply_safely(reply_message, direct_analogy_answer)
             return
 
-        direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
-        if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
-            reply_safely(message, direct_analogy_answer)
-            return
-
+        knowledge = (
+            search_source_knowledge(supabase, search_text)
+            if not (analogy_evidence and analogy_evidence.get("rows"))
+            and should_retrieve_quantitative_knowledge(search_text, similar)
+            else []
+        )
+        source_context_rows = list(similar) + knowledge
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
             if analogy_evidence
@@ -509,7 +516,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         )
         response_text = ask_gemini(
             student_prompt,
-            similar_questions=similar,
+            similar_questions=source_context_rows,
             source_images=source_images,
             image_bytes=image_bytes,
             image_mime_type="image/jpeg",
@@ -640,13 +647,17 @@ def handle_text(message):
     try:
         send_typing_action(message)
         search_text = target_question_text or user_prompt
+        section_lookup = is_section_lookup_request(current_instruction)
         analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
         if analogy_evidence and analogy_evidence.get("rows"):
             similar = []
         else:
-            similar = search_similar_questions(search_text)
+            similar = search_similar_questions(
+                search_text,
+                expand_query=section_lookup,
+            )
 
-        if is_section_lookup_request(current_instruction):
+        if section_lookup:
             analogy_section = format_analogy_section_lookup(analogy_evidence)
             if analogy_section:
                 reply_safely(message, analogy_section)
@@ -672,6 +683,13 @@ def handle_text(message):
                 )
             return
 
+        knowledge = (
+            search_source_knowledge(supabase, search_text)
+            if not (analogy_evidence and analogy_evidence.get("rows"))
+            and should_retrieve_quantitative_knowledge(search_text, similar)
+            else []
+        )
+        source_context_rows = list(similar) + knowledge
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
             if analogy_evidence
@@ -680,7 +698,7 @@ def handle_text(message):
         source_images = load_source_images(supabase, source_image_rows)
         response_text = ask_gemini(
             user_prompt,
-            similar_questions=similar,
+            similar_questions=source_context_rows,
             source_images=source_images,
             verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
         )
