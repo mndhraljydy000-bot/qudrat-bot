@@ -744,7 +744,7 @@ def _attach_verbal_page_passages(
         and row.get("source_page_id") is not None
         and not row.get("passage_text")
     ]
-    if not targets:
+    if not targets or not callable(getattr(supabase_client, "table", None)):
         return rows
 
     page_ids = list(dict.fromkeys(row["source_page_id"] for row in targets))
@@ -794,14 +794,23 @@ def _attach_verbal_page_passages(
             )
             if passage_text:
                 row["passage_text"] = passage_text
-                row["passage_id"] = passages[0].get("id")
-                row["passage_ids"] = [
+                passage_ids = [
                     item.get("id") for item in passages if item.get("id") is not None
                 ]
-                row["passage_title"] = "؛ ".join(
-                    str(item.get("title")).strip()
-                    for item in passages if item.get("title")
-                ) or row.get("passage_title")
+                row["passage_ids"] = passage_ids
+                # Only expose a singular ID when the page has exactly one passage.
+                # Multi-passage pages are kept as page-level context, not a false FK.
+                if len(passages) == 1:
+                    row["passage_id"] = passage_ids[0] if passage_ids else None
+                else:
+                    row["passage_id"] = None
+                row["passage_title"] = (
+                    str(passages[0].get("title")).strip()
+                    if len(passages) == 1 and passages[0].get("title")
+                    else "نصوص القطع الموجودة في صفحة السؤال نفسها"
+                    if len(passages) > 1
+                    else row.get("passage_title")
+                )
                 row["match_origin"] = row.get("match_origin") or "same_source_page_passage"
         elif raw_by_page.get(page_id):
             row["passage_text"] = raw_by_page[page_id]
@@ -1213,6 +1222,7 @@ def build_source_context(
 
         passage_text = question.get("passage_text")
         passage_id = question.get("passage_id")
+        match_origin = question.get("match_origin")
         if passage_text:
             passage_key = (
                 ("id", passage_id)
@@ -1222,16 +1232,17 @@ def build_source_context(
             if passage_key not in seen_passages:
                 seen_passages.add(passage_key)
                 passage_title = question.get("passage_title") or section_name or "عنوان غير مسجل"
+                if item_kind == "passage":
+                    passage_label = f"نص القطعة المستقلة ({passage_title}):"
+                elif match_origin in ("same_source_page_passage", "source_page_raw_passage"):
+                    passage_label = f"نص القطعة/القطع المستخرج من صفحة السؤال ({passage_title}):"
+                else:
+                    passage_label = f"نص القطعة المرتبطة ({passage_title}):"
                 lines.extend([
-                    (
-                        f"نص القطعة المستقلة ({passage_title}):"
-                        if item_kind == "passage"
-                        else f"نص القطعة المرتبطة ({passage_title}):"
-                    ),
+                    passage_label,
                     str(passage_text),
                 ])
 
-        match_origin = question.get("match_origin")
         if match_origin:
             lines.append(f"سبب الاسترجاع: {match_origin}.")
 
