@@ -122,10 +122,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_real_kan_sara_duplicates_resolve_to_category_option_without_llm_guess(self):
         query = (
-            "كان : صار\\n"
-            "أ) سيارة : طيارة\\n"
-            "ب) طباعة : تأليف\\n"
-            "ج) نحو : كتابة\\n"
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
             "د) حدث : زمان"
         )
         first = row(
@@ -164,7 +164,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("غير موثقة", formatted)
 
     def test_direct_decision_refuses_conflicting_answers_for_same_option_set(self):
-        query = "كان : صار\\nأ) سيارة : طيارة\\nب) طباعة : تأليف"
+        query = "كان : صار\nأ) سيارة : طيارة\nب) طباعة : تأليف"
         first = row(
             1, "كان : صار", ["سيارة : طيارة", "طباعة : تأليف"],
             "سيارة : طيارة", "العلاقة: فئة",
