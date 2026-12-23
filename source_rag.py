@@ -822,7 +822,12 @@ def _attach_verbal_page_passages(
 def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
     """Map only unambiguous source labels to the bot's known verbal types."""
     original = str(value or "").strip()
-    if not original or re.search(r"[/|،؛;]", original):
+    if not original:
+        return None
+
+    # Composite labels can describe more than one question family. Do not
+    # collapse them into the first keyword that happens to appear.
+    if re.search(r"[/|،؛;]", original) or re.search(r"\b(?:أو|او|or)\b", original, flags=re.IGNORECASE):
         return None
 
     normalized = _normalize_arabic_search_text(original).replace(" ", "")
