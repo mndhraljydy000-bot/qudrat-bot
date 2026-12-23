@@ -16,6 +16,8 @@ MAX_SOURCE_IMAGES = 1
 _IMAGE_CACHE_LIMIT = 1
 _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 _IMAGE_CACHE_LOCK = threading.RLock()
+_PASSAGE_CACHE: Optional[List[Dict[str, Any]]] = None
+_PASSAGE_CACHE_LOCK = threading.RLock()
 _VALID_PATH = re.compile(r"^(?:muaser/muaser_p\d{3}|einstein/einstein_p\d{3})\.png$")
 
 SOURCE_NAMES = {
@@ -180,9 +182,11 @@ def _verbal_group_key(row: Dict[str, Any]):
 
 
 def _keep_best_verbal_section(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Keep the strongest section cluster instead of mixing adjacent sections."""
+    """Keep the strongest section cluster, preferring passage-linked evidence."""
     group_counts: Dict[Any, int] = {}
     group_first_seen: Dict[Any, int] = {}
+    group_priorities: Dict[Any, int] = {}
+    group_scores: Dict[Any, float] = {}
 
     for index, row in enumerate(rows):
         key = _verbal_group_key(row)
@@ -190,19 +194,271 @@ def _keep_best_verbal_section(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]
             continue
         group_counts[key] = group_counts.get(key, 0) + 1
         group_first_seen.setdefault(key, index)
+        group_priorities[key] = max(
+            group_priorities.get(key, 0),
+            int(row.get("section_match_priority") or 0),
+        )
+        group_scores[key] = max(
+            group_scores.get(key, 0.0),
+            float(row.get("passage_match_score") or 0.0),
+        )
 
     if not group_counts:
         return rows
 
     best_key = min(
         group_counts,
-        key=lambda key: (-group_counts[key], group_first_seen[key]),
+        key=lambda key: (
+            -group_priorities.get(key, 0),
+            -group_scores.get(key, 0.0),
+            -group_counts[key],
+            group_first_seen[key],
+        ),
     )
     return [
         row for row in rows
         if row.get("source_code") != "ihab_verbal"
         or _verbal_group_key(row) == best_key
     ]
+
+
+def _load_verbal_passage_rows(supabase_client: Any) -> List[Dict[str, Any]]:
+    """Load the small, static verbal passage index once per bot process."""
+    global _PASSAGE_CACHE
+    with _PASSAGE_CACHE_LOCK:
+        if _PASSAGE_CACHE is not None:
+            return _PASSAGE_CACHE
+
+        try:
+            response = (
+                supabase_client.table("passages")
+                .select("id,title,passage_text,source_page_id,source_file")
+                .eq("source_file", "ihab_verbal.pdf")
+                .limit(1000)
+                .execute()
+            )
+            rows = getattr(response, "data", None)
+            _PASSAGE_CACHE = [
+                row for row in rows
+                if isinstance(row, dict) and row.get("passage_text")
+            ] if isinstance(rows, list) else []
+        except Exception as exc:
+            logger.warning(
+                "Verbal passage index read failed (%s)",
+                type(exc).__name__,
+            )
+            _PASSAGE_CACHE = []
+        return _PASSAGE_CACHE
+
+
+def search_verbal_passage_sections(
+    supabase_client: Any,
+    query_text: str,
+    match_count: int = 8,
+) -> List[Dict[str, Any]]:
+    """Match OCR against every verbal passage, including passages linked to questions.
+
+    The RPC question search can fill its whole result limit with several questions
+    from one old page. This direct, cached passage scan restores the passage-level
+    candidates and then uses linked question section IDs when they exist.
+    """
+    if not isinstance(query_text, str) or not query_text.strip():
+        return []
+
+    passages = _load_verbal_passage_rows(supabase_client)
+    if not passages:
+        return []
+
+    candidates = []
+    for passage in passages:
+        score = _candidate_similarity(query_text, passage)
+        if score < 0.45:
+            continue
+        candidates.append((score, passage))
+
+    if not candidates:
+        return []
+
+    candidates.sort(key=lambda item: (-item[0], int(item[1].get("id") or 0)))
+    candidates = candidates[:max(1, min(int(match_count or 8), 20))]
+
+    passage_ids = [row.get("id") for _, row in candidates if row.get("id") is not None]
+    page_ids = sorted({
+        row.get("source_page_id")
+        for _, row in candidates
+        if row.get("source_page_id") is not None
+    })
+
+    links_by_passage: Dict[Any, List[int]] = {}
+    sections_by_id: Dict[int, Dict[str, Any]] = {}
+    pages_by_id: Dict[Any, Dict[str, Any]] = {}
+    headers: List[Dict[str, Any]] = []
+
+    try:
+        if passage_ids:
+            response = (
+                supabase_client.table("questions")
+                .select("passage_id,section_id")
+                .in_("passage_id", passage_ids)
+                .execute()
+            )
+            for link in (getattr(response, "data", None) or []):
+                if not isinstance(link, dict):
+                    continue
+                passage_id = link.get("passage_id")
+                section_id = link.get("section_id")
+                if passage_id is not None and section_id is not None:
+                    links_by_passage.setdefault(passage_id, []).append(int(section_id))
+
+        section_ids = sorted({
+            section_id
+            for linked_ids in links_by_passage.values()
+            for section_id in linked_ids
+        })
+        if section_ids:
+            response = (
+                supabase_client.table("sections")
+                .select("id,name,number")
+                .in_("id", section_ids)
+                .execute()
+            )
+            sections_by_id = {
+                int(row["id"]): row
+                for row in (getattr(response, "data", None) or [])
+                if isinstance(row, dict) and row.get("id") is not None
+            }
+
+        if page_ids:
+            response = (
+                supabase_client.table("source_pages")
+                .select("id,scan_page")
+                .in_("id", page_ids)
+                .execute()
+            )
+            pages_by_id = {
+                row["id"]: row
+                for row in (getattr(response, "data", None) or [])
+                if isinstance(row, dict) and row.get("id") is not None
+            }
+
+        max_scan_page = max(
+            (int(row.get("scan_page") or 0) for row in pages_by_id.values()),
+            default=0,
+        )
+        if max_scan_page:
+            response = (
+                supabase_client.table("source_pages")
+                .select("scan_page,raw_extraction")
+                .eq("source_code", "ihab_verbal")
+                .eq("page_type", "section_header")
+                .lte("scan_page", max_scan_page)
+                .order("scan_page", desc=True)
+                .limit(1000)
+                .execute()
+            )
+            headers = [
+                row for row in (getattr(response, "data", None) or [])
+                if isinstance(row, dict)
+            ]
+    except Exception as exc:
+        logger.warning(
+            "Verbal passage section metadata read failed (%s)",
+            type(exc).__name__,
+        )
+        # Passage text is still useful, but never invent a section label.
+        links_by_passage = {}
+        sections_by_id = {}
+        pages_by_id = {}
+        headers = []
+
+    def _header_section(scan_page: int) -> Optional[Dict[str, Any]]:
+        for header in headers:
+            try:
+                header_page = int(header.get("scan_page") or 0)
+            except (TypeError, ValueError):
+                continue
+            if header_page > scan_page:
+                continue
+            extraction = header.get("raw_extraction") or {}
+            section = extraction.get("section") if isinstance(extraction, dict) else None
+            if not isinstance(section, dict):
+                continue
+            name = section.get("name")
+            number = section.get("number")
+            if name and number is not None:
+                return {"section_name": str(name), "section_number": number}
+        return None
+
+    matched_rows: List[Dict[str, Any]] = []
+    for score, passage in candidates:
+        passage_id = passage.get("id")
+        page_id = passage.get("source_page_id")
+        page = pages_by_id.get(page_id, {})
+        scan_page = page.get("scan_page")
+
+        # A passage linked to question rows has a more reliable section identity
+        # than a duplicate text block whose section is guessed from page proximity.
+        linked_section_ids = links_by_passage.get(passage_id, [])
+        linked_section = None
+        if linked_section_ids:
+            counts: Dict[int, int] = {}
+            for section_id in linked_section_ids:
+                counts[section_id] = counts.get(section_id, 0) + 1
+            best_section_id = min(
+                counts,
+                key=lambda section_id: (-counts[section_id], section_id),
+            )
+            linked_section = sections_by_id.get(best_section_id)
+
+        section_meta = None
+        section_id = None
+        section_priority = 0
+        if (
+            linked_section
+            and linked_section.get("name")
+            and linked_section.get("number") is not None
+        ):
+            section_meta = {
+                "section_name": str(linked_section["name"]),
+                "section_number": linked_section["number"],
+            }
+            section_id = int(linked_section["id"])
+            section_priority = 2
+        elif scan_page is not None:
+            try:
+                section_meta = _header_section(int(scan_page))
+            except (TypeError, ValueError):
+                section_meta = None
+            if section_meta:
+                section_priority = 1
+
+        if not section_meta:
+            continue
+
+        matched_rows.append({
+            "id": passage_id,
+            "source_code": "ihab_verbal",
+            "source_page_id": page_id,
+            "scan_page": scan_page,
+            "section_id": section_id,
+            "section_name": section_meta["section_name"],
+            "section_number": section_meta["section_number"],
+            "passage_id": passage_id,
+            "passage_title": passage.get("title"),
+            "passage_text": passage.get("passage_text"),
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": (
+                "linked_passage_section"
+                if section_priority == 2
+                else "preceding_section_header"
+            ),
+            "section_match_priority": section_priority,
+            "passage_match_score": score,
+        })
+
+    return matched_rows
 
 
 def section_metadata_from_matches(
@@ -287,6 +543,7 @@ def search_source_questions(
     group_scores: Dict[Any, float] = {}
     group_strong_hits: Dict[Any, int] = {}
     group_first_seen: Dict[Any, int] = {}
+    group_priorities: Dict[Any, int] = {}
     non_verbal_rows: Dict[Any, Dict[str, Any]] = {}
     sequence = 0
 
@@ -363,24 +620,41 @@ def search_source_questions(
                     type(exc).__name__,
                 )
 
+    # Restore passage-level candidates that may have been crowded out by
+    # multiple question rows from an older duplicate page.
+    for passage_row in search_verbal_passage_sections(
+        supabase_client,
+        query_text,
+        match_count=max(safe_count, 8),
+    ):
+        group_key = _verbal_group_key(passage_row)
+        if group_key is None:
+            continue
+        sequence += 1
+        row_key = (group_key, ("passage", passage_row.get("passage_id")))
+        rows_by_key.setdefault(row_key, passage_row)
+        group_hits[group_key] = group_hits.get(group_key, 0) + 1
+        group_first_seen.setdefault(group_key, sequence)
+        group_priorities[group_key] = max(
+            group_priorities.get(group_key, 0),
+            int(passage_row.get("section_match_priority") or 0),
+        )
+        group_scores[group_key] = max(
+            group_scores.get(group_key, 0.0),
+            float(passage_row.get("passage_match_score") or 0.0),
+        )
+
     if group_hits:
-        if any(score > 0 for score in group_scores.values()):
-            best_group = min(
-                group_hits,
-                key=lambda key: (
-                    -group_scores.get(key, 0.0),
-                    -group_strong_hits.get(key, 0),
-                    -group_hits[key],
-                    group_first_seen[key],
-                ),
-            )
-        else:
-            # Retain the previous deterministic fallback when the RPC rows do not
-            # expose passage/question text usable for local evidence scoring.
-            best_group = min(
-                group_hits,
-                key=lambda key: (-group_hits[key], group_first_seen[key]),
-            )
+        best_group = min(
+            group_hits,
+            key=lambda key: (
+                -group_priorities.get(key, 0),
+                -group_scores.get(key, 0.0),
+                -group_strong_hits.get(key, 0),
+                -group_hits[key],
+                group_first_seen[key],
+            ),
+        )
         verbal_rows = [
             row for (group_key, _), row in rows_by_key.items()
             if group_key == best_group
@@ -620,6 +894,9 @@ def build_source_context(
 
 
 def clear_source_image_cache() -> None:
-    """Clear the small in-process source-image cache (mainly useful in tests)."""
+    """Clear the small in-process source-image and passage caches (mainly for tests)."""
+    global _PASSAGE_CACHE
     with _IMAGE_CACHE_LOCK:
         _IMAGE_CACHE.clear()
+    with _PASSAGE_CACHE_LOCK:
+        _PASSAGE_CACHE = None
