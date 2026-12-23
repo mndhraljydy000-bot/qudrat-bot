@@ -811,10 +811,10 @@ def _attach_verbal_page_passages(
                     if len(passages) > 1
                     else row.get("passage_title")
                 )
-                row["match_origin"] = row.get("match_origin") or "same_source_page_passage"
+                row["match_origin"] = "same_source_page_passage"
         elif raw_by_page.get(page_id):
             row["passage_text"] = raw_by_page[page_id]
-            row["match_origin"] = row.get("match_origin") or "source_page_raw_passage"
+            row["match_origin"] = "source_page_raw_passage"
 
     return rows
 
