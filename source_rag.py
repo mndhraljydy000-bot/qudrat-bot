@@ -1108,32 +1108,24 @@ def should_retrieve_quantitative_knowledge(
     query_text: str,
     similar_questions: Optional[Iterable[Dict[str, Any]]] = None,
 ) -> bool:
-    """Avoid injecting mathematics rules into verbal questions."""
-    categories = set()
-    subcategories = set()
-    source_codes = set()
+    """Use the strongest retrieved question source to avoid cross-domain leakage."""
+    verbal_subcategories = {
+        "analogy", "reading_comprehension", "sentence_completion",
+        "contextual_error", "odd_one_out", "vocabulary_candidate",
+    }
     for row in similar_questions or []:
         if not isinstance(row, dict):
             continue
-        if row.get("category"):
-            categories.add(str(row["category"]).strip().lower())
-        if row.get("subcategory"):
-            subcategories.add(str(row["subcategory"]).strip().lower())
-        if row.get("source_code"):
-            source_codes.add(str(row["source_code"]).strip().lower())
+        source_code = str(row.get("source_code") or "").strip().lower()
+        category = str(row.get("category") or "").strip().lower()
+        subcategory = str(row.get("subcategory") or "").strip().lower()
 
-    if "ihab_verbal" in source_codes:
-        return False
-    if "quantitative" in categories:
-        return True
-    if (
-        "verbal" in categories
-        or subcategories.intersection({
-        "analogy", "reading_comprehension", "sentence_completion",
-        "contextual_error", "odd_one_out",
-    })
-    ):
-        return False
+        # Search results are already relevance-ranked. The first row with a
+        # known domain is the strongest clue for ambiguous or mixed matches.
+        if source_code == "ihab_verbal" or category == "verbal" or subcategory in verbal_subcategories:
+            return False
+        if source_code in {"einstein", "muaser"} or category == "quantitative":
+            return True
 
     normalized = _normalize_arabic_search_text(query_text)
     cues = (
@@ -1145,7 +1137,7 @@ def should_retrieve_quantitative_knowledge(
     )
     if any(cue in normalized for cue in cues):
         return True
-    return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
+    return bool(re.search(r"[0-9٠-٩]+\\s*(?:[+\\-×÷*/=]|الى|من)", str(query_text or "")))
 
 
 def search_source_knowledge(
