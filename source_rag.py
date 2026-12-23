@@ -1,6 +1,7 @@
 """Private source-aware retrieval helpers for the Qudrat bot."""
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -19,6 +20,8 @@ _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 _IMAGE_CACHE_LOCK = threading.RLock()
 _PASSAGE_CACHE: Optional[List[Dict[str, Any]]] = None
 _PASSAGE_CACHE_LOCK = threading.RLock()
+_KNOWLEDGE_CACHE: Optional[List[Dict[str, Any]]] = None
+_KNOWLEDGE_CACHE_LOCK = threading.RLock()
 # OCR expansion can require many independent RPC calls. A shared bounded pool
 # overlaps their network latency without allowing bursts of users to flood
 # Supabase or multiply a large number of threads on Render's free instance.
@@ -232,7 +235,7 @@ def _keep_best_verbal_section(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]
 
 def _load_verbal_passage_rows(supabase_client: Any) -> List[Dict[str, Any]]:
     """Load the small, static verbal passage index once per bot process."""
-    global _PASSAGE_CACHE
+    global _PASSAGE_CACHE, _KNOWLEDGE_CACHE
     if not callable(getattr(supabase_client, "table", None)):
         return []
     with _PASSAGE_CACHE_LOCK:
@@ -541,7 +544,7 @@ def search_source_questions(
             ).execute()
             rows = getattr(response, "data", None)
             if isinstance(rows, list) and rows:
-                return _keep_best_verbal_section(rows)
+                return _attach_verbal_page_passages(supabase_client, _keep_best_verbal_section(rows))
         except Exception as exc:
             logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
             rows = []
@@ -695,9 +698,303 @@ def search_source_questions(
             row for (group_key, _), row in rows_by_key.items()
             if group_key == best_group
         ]
-        return verbal_rows[:safe_count]
+        return _attach_verbal_page_passages(supabase_client, verbal_rows[:safe_count])
 
     return list(non_verbal_rows.values())[:safe_count]
+
+
+def _extract_page_passage_text(raw_extraction: Any) -> Optional[str]:
+    """Extract passage text from the page-level JSON when no passage row exists."""
+    raw = raw_extraction
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(raw, dict):
+        return None
+
+    texts: List[str] = []
+    passage = raw.get("passage")
+    if isinstance(passage, dict) and isinstance(passage.get("text"), str):
+        texts.append(passage["text"].strip())
+
+    passages = raw.get("passages")
+    if isinstance(passages, list):
+        for item in passages:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                texts.append(item["text"].strip())
+            elif isinstance(item, str):
+                texts.append(item.strip())
+
+    unique = list(dict.fromkeys(text for text in texts if text))
+    return "\n\n".join(unique) if unique else None
+
+
+def _attach_verbal_page_passages(
+    supabase_client: Any,
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Attach the source-page passage to reading-comprehension questions."""
+    targets = [
+        row for row in rows
+        if isinstance(row, dict)
+        and row.get("source_code") == "ihab_verbal"
+        and row.get("subcategory") == "reading_comprehension"
+        and row.get("source_page_id") is not None
+        and not row.get("passage_text")
+    ]
+    if not targets:
+        return rows
+
+    page_ids = list(dict.fromkeys(row["source_page_id"] for row in targets))
+    passages_by_page: Dict[Any, List[Dict[str, Any]]] = {}
+    try:
+        response = (
+            supabase_client.table("passages")
+            .select("id,title,passage_text,source_page_id,display_order")
+            .in_("source_page_id", page_ids)
+            .order("display_order")
+            .execute()
+        )
+        data = getattr(response, "data", None)
+        for passage in data if isinstance(data, list) else []:
+            if isinstance(passage, dict) and passage.get("passage_text"):
+                passages_by_page.setdefault(passage.get("source_page_id"), []).append(passage)
+    except Exception as exc:
+        logger.warning("Verbal same-page passage lookup failed (%s)", type(exc).__name__)
+
+    missing_pages = [page_id for page_id in page_ids if page_id not in passages_by_page]
+    raw_by_page: Dict[Any, str] = {}
+    if missing_pages:
+        try:
+            response = (
+                supabase_client.table("source_pages")
+                .select("id,raw_extraction")
+                .in_("id", missing_pages)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            for page in data if isinstance(data, list) else []:
+                if isinstance(page, dict):
+                    text = _extract_page_passage_text(page.get("raw_extraction"))
+                    if text:
+                        raw_by_page[page.get("id")] = text
+        except Exception as exc:
+            logger.warning("Verbal page-extraction lookup failed (%s)", type(exc).__name__)
+
+    for row in targets:
+        page_id = row.get("source_page_id")
+        passages = passages_by_page.get(page_id, [])
+        if passages:
+            passage_text = "\n\n".join(
+                str(item["passage_text"]).strip()
+                for item in passages
+                if str(item.get("passage_text") or "").strip()
+            )
+            if passage_text:
+                row["passage_text"] = passage_text
+                row["passage_id"] = passages[0].get("id")
+                row["passage_ids"] = [
+                    item.get("id") for item in passages if item.get("id") is not None
+                ]
+                row["passage_title"] = "؛ ".join(
+                    str(item.get("title")).strip()
+                    for item in passages if item.get("title")
+                ) or row.get("passage_title")
+                row["match_origin"] = row.get("match_origin") or "same_source_page_passage"
+        elif raw_by_page.get(page_id):
+            row["passage_text"] = raw_by_page[page_id]
+            row["match_origin"] = row.get("match_origin") or "source_page_raw_passage"
+
+    return rows
+
+
+def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
+    """Load the small rules/examples reference index once per bot process."""
+    global _KNOWLEDGE_CACHE
+    with _KNOWLEDGE_CACHE_LOCK:
+        if _KNOWLEDGE_CACHE is not None:
+            return _KNOWLEDGE_CACHE
+
+        rules: List[Dict[str, Any]] = []
+        examples: List[Dict[str, Any]] = []
+        pages: Dict[Any, Dict[str, Any]] = {}
+        try:
+            response = (
+                supabase_client.table("rules")
+                .select("id,title,content,source_file,source_page_id,display_order")
+                .limit(1000)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            rules = [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        except Exception as exc:
+            logger.warning("Quantitative rule index read failed (%s)", type(exc).__name__)
+
+        try:
+            response = (
+                supabase_client.table("worked_examples")
+                .select("id,title,problem_text,solution_text,category,subcategory,source_page_id,display_order")
+                .limit(1000)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            examples = [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+        except Exception as exc:
+            logger.warning("Worked-example index read failed (%s)", type(exc).__name__)
+
+        try:
+            response = (
+                supabase_client.table("source_pages")
+                .select("id,source_code,scan_page,audit_status,source_file")
+                .limit(2000)
+                .execute()
+            )
+            data = getattr(response, "data", None)
+            pages = {
+                item.get("id"): item
+                for item in (data if isinstance(data, list) else [])
+                if isinstance(item, dict) and item.get("id") is not None
+            }
+        except Exception as exc:
+            logger.warning("Knowledge source metadata read failed (%s)", type(exc).__name__)
+
+        indexed: List[Dict[str, Any]] = []
+        for item in rules:
+            page = pages.get(item.get("source_page_id"), {})
+            source_file = item.get("source_file") or page.get("source_file")
+            source_code = page.get("source_code")
+            if not source_code:
+                filename = str(source_file or "").lower()
+                source_code = (
+                    "einstein" if filename.startswith("einstein")
+                    else "muaser" if filename.startswith(("muaser", "imad"))
+                    else None
+                )
+            if source_code not in SEARCH_SOURCE_CODES:
+                continue
+            title = str(item.get("title") or "").strip()
+            content = str(item.get("content") or "").strip()
+            indexed.append({
+                "record_type": "rule",
+                "record_id": item.get("id"),
+                "question_text": None,
+                "options": None,
+                "stored_answer": None,
+                "explanation": None,
+                "content_text": "\n".join(value for value in (title, content) if value),
+                "title": title,
+                "category": "quantitative",
+                "subcategory": "rule",
+                "item_kind": "rule",
+                "source_code": source_code,
+                "source_file": source_file,
+                "scan_page": page.get("scan_page"),
+                "section_name": None,
+                "section_number": None,
+                "verified": False,
+                "needs_image": False,
+                "page_audit_status": page.get("audit_status") or "legacy_unreviewed",
+                "source_page_id": item.get("source_page_id"),
+                "passage_id": None,
+            })
+
+        for item in examples:
+            page = pages.get(item.get("source_page_id"), {})
+            source_code = page.get("source_code")
+            if source_code not in SEARCH_SOURCE_CODES:
+                continue
+            problem = str(item.get("problem_text") or "").strip()
+            solution = str(item.get("solution_text") or "").strip()
+            title = str(item.get("title") or "").strip()
+            indexed.append({
+                "record_type": "worked_example",
+                "record_id": item.get("id"),
+                "question_text": problem,
+                "options": None,
+                "stored_answer": None,
+                "explanation": solution or None,
+                "content_text": "\n".join(value for value in (title, problem, solution) if value),
+                "title": title,
+                "category": item.get("category"),
+                "subcategory": item.get("subcategory"),
+                "item_kind": "worked_example_question",
+                "source_code": source_code,
+                "source_file": page.get("source_file"),
+                "scan_page": page.get("scan_page"),
+                "section_name": None,
+                "section_number": None,
+                "verified": False,
+                "needs_image": False,
+                "page_audit_status": page.get("audit_status") or "unknown",
+                "source_page_id": item.get("source_page_id"),
+                "passage_id": None,
+            })
+
+        _KNOWLEDGE_CACHE = indexed
+        return _KNOWLEDGE_CACHE
+
+
+def search_source_knowledge(
+    supabase_client: Any,
+    query_text: str,
+    match_count: int = 6,
+) -> List[Dict[str, Any]]:
+    """Find relevant quantitative rules and any source-linked worked examples."""
+    if not isinstance(query_text, str) or not query_text.strip():
+        return []
+
+    index = _load_knowledge_index(supabase_client)
+    if not index:
+        return []
+
+    candidates = [query_text.strip(), *_fallback_search_queries(query_text, max_candidates=5)]
+    ranked: Dict[Any, Dict[str, Any]] = {}
+    for candidate in candidates:
+        query_terms = set(_informative_tokens(candidate))
+        if not query_terms:
+            continue
+        normalized_candidate = _normalize_arabic_search_text(candidate)
+        for item in index:
+            content = str(item.get("content_text") or "")
+            document_terms = set(_informative_tokens(content))
+            overlap = query_terms & document_terms
+            if not overlap:
+                continue
+            precision = len(overlap) / max(1, len(query_terms))
+            coverage = len(overlap) / max(1, len(document_terms))
+            phrase_bonus = (
+                0.25
+                if normalized_candidate
+                and normalized_candidate in _normalize_arabic_search_text(content)
+                else 0.0
+            )
+            score = (0.8 * precision) + (0.2 * coverage) + phrase_bonus
+            key = (item.get("record_type"), item.get("record_id"))
+            current = ranked.get(key)
+            if current is None or score > current["_retrieval_score"]:
+                candidate_item = dict(item)
+                candidate_item["_retrieval_score"] = score
+                candidate_item["_matched_terms"] = sorted(overlap)
+                ranked[key] = candidate_item
+
+    per_type: Dict[str, int] = {"rule": 4, "worked_example": 3}
+    selected: List[Dict[str, Any]] = []
+    for record_type, limit in per_type.items():
+        matches = sorted(
+            (item for item in ranked.values() if item.get("record_type") == record_type),
+            key=lambda item: (-item["_retrieval_score"], int(item.get("record_id") or 0)),
+        )
+        selected.extend(
+            item for item in matches
+            if len(item.get("_matched_terms") or []) >= 1
+        )[:limit])
+    selected.sort(
+        key=lambda item: (-item["_retrieval_score"], item.get("record_type", ""), int(item.get("record_id") or 0))
+    )
+    safe_count = max(1, min(int(match_count or 6), 8))
+    return selected[:safe_count]
 
 
 def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:
@@ -749,7 +1046,28 @@ def load_source_images(
         if not isinstance(question, dict):
             continue
 
+        record_type = question.get("record_type")
         source_code = question.get("source_code")
+        if record_type in ("rule", "worked_example"):
+            book_name = SOURCE_NAMES.get(source_code, "مصدر غير معروف")
+            scan_page = question.get("scan_page")
+            location = f"صفحة المسح رقم {scan_page}" if scan_page is not None else "رقم صفحة المسح غير متاح"
+            record_label = "قاعدة أو قانون رياضي" if record_type == "rule" else "مثال محلول"
+            title = question.get("title") or "عنوان غير مسجل"
+            status = question.get("page_audit_status") or "unknown"
+            lines = [
+                f"مرجع معرفي مسترجع {index}:",
+                f"نوع المرجع: {record_label}.",
+                f"المصدر: {book_name}.",
+                f"الموقع: {location}.",
+                f"العنوان: {title}.",
+                f"المحتوى المرجعي:\n{question.get('content_text') or question.get('explanation') or 'لا يوجد محتوى محفوظ'}.",
+                f"حالة تدقيق الصفحة: {status}.",
+                "هذا المرجع للاستدلال والمقارنة؛ لا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed.",
+            ]
+            blocks.append("\n".join(lines))
+            continue
+
         if source_code not in IMAGE_SOURCE_CODES:
             continue
 
@@ -936,3 +1254,5 @@ def clear_source_image_cache() -> None:
         _IMAGE_CACHE.clear()
     with _PASSAGE_CACHE_LOCK:
         _PASSAGE_CACHE = None
+    with _KNOWLEDGE_CACHE_LOCK:
+        _KNOWLEDGE_CACHE = None
