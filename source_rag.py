@@ -561,7 +561,7 @@ def search_source_questions(
                 ).execute()
                 rows = getattr(response, "data", None)
                 if isinstance(rows, list) and rows:
-                    return _attach_verbal_page_passages(supabase_client, _keep_best_verbal_section(rows))
+                    return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
             except Exception as exc:
                 logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
         return []
