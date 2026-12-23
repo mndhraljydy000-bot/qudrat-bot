@@ -186,7 +186,13 @@ def search_verbal_analogy_evidence(
         row_pairs = _row_pairs(row)
         signatures = {item["signature"] for item in row_pairs}
         reverse_signatures = {item["reverse_signature"] for item in row_pairs}
-        exact_stem = stem["signature"] in signatures
+        # A stem is an exact question match only when it is the question_text
+        # itself. Seeing the student's stem among another record's options is
+        # cross-question evidence, never proof that the record is the same item.
+        question_pair = _parse_pair_line(row.get("question_text") or "")
+        exact_stem = bool(
+            question_pair and question_pair["signature"] == stem["signature"]
+        )
         matched_options, reversed_options = [], []
         for index, option in enumerate(option_pairs):
             if option["signature"] in signatures:
