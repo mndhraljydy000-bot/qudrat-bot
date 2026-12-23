@@ -764,6 +764,45 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(rows[0]["source_code"], "einstein")
         self.assertEqual(rows[0]["page_audit_status"], "needs_review")
 
+    def test_worked_example_search_returns_source_linked_solution(self):
+        client = FakeTableSupabase(
+            [],
+            {
+                "rules": [],
+                "worked_examples": [
+                    {
+                        "id": 77,
+                        "title": "مثال على مساحة المثلث",
+                        "problem_text": "أوجد مساحة مثلث قاعدته ١٠ وارتفاعه ٦",
+                        "solution_text": "المساحة = (١٠ × ٦) ÷ ٢ = ٣٠",
+                        "category": "quantitative",
+                        "subcategory": "geometry",
+                        "source_page_id": 977,
+                    }
+                ],
+                "source_pages": [
+                    {
+                        "id": 977,
+                        "source_code": "einstein",
+                        "scan_page": 110,
+                        "audit_status": "needs_review",
+                        "source_file": "einstein_p110.json",
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_knowledge(
+            client,
+            "أوجد مساحة مثلث قاعدته ١٠ وارتفاعه ٦",
+        )
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["record_type"], "worked_example")
+        self.assertEqual(rows[0]["record_id"], 77)
+        self.assertIn("المساحة = (١٠ × ٦) ÷ ٢ = ٣٠", rows[0]["content_text"])
+        self.assertEqual(rows[0]["page_audit_status"], "needs_review")
+
     def test_legacy_muaser_rules_are_mapped_to_the_muaser_source(self):
         client = FakeTableSupabase(
             [],
