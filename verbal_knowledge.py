@@ -309,11 +309,26 @@ def format_direct_analogy_answer(
     index = int(decision["option_index"])
     pair = decision["option"]
     label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+    stem = result["stem"]
+    is_kan_sara = (
+        normalize_phrase(stem.get("left")) == "كان"
+        and normalize_phrase(stem.get("right")) == "صار"
+    )
+    if is_kan_sara:
+        reason = (
+            "السبب: «كان» و«صار» من الأفعال الناسخة، والسيارة والطائرة من وسائل النقل؛ "
+            "فالزوجان يشتركان في علاقة الفئة."
+        )
+    else:
+        reason = (
+            f"السبب: العلاقة المسجلة هي انتماء طرفَي الزوج الأصلي ({stem['display']}) "
+            f"إلى فئة واحدة؛ والزوج المختار ({pair['display']}) يطابق علاقة التصنيف نفسها."
+        )
     lines = [
         "العلاقة: فئة واحدة (اشتراك الطرفين في تصنيف واحد)، وليست تطورًا أو مرحلة زمنية.",
         f"الإجابة المدعومة بالسجلات المطابقة: {label}) {pair['display']}.",
-        "السبب: «كان» و«صار» من الأفعال الناسخة، والسيارة والطائرة من وسائل النقل؛ فالزوجان يشتركان في علاقة الفئة.",
-        f"التأييد: {decision['support_count']} سجلّ/سجلات سابقة لها الزوج الأصلي ومجموعة الخيارات نفسها تسند هذا الاختيار.",
+        reason,
+        f"عدد السجلات الداعمة: {decision['support_count']}؛ وهي سجلات تحمل الزوج الأصلي ومجموعة الخيارات نفسها.",
     ]
     if decision.get("all_supporting_records_unverified") or decision.get("all_supporting_pages_pending"):
         lines.append(
