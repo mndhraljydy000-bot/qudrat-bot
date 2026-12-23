@@ -599,6 +599,55 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(rows[0]["category"], "verbal")
         self.assertIsNone(rows[0]["subcategory"])
 
+    def test_unclassified_reading_comprehension_recovers_type_before_page_passage(self):
+        unclassified = question(
+            "ihab_verbal",
+            id=9003,
+            category=None,
+            subcategory=None,
+            source_page_id=903,
+            question_text="يفهم من النص أن الفكرة الرئيسة هي",
+            options=["الاختيار الأول", "الاختيار الثاني"],
+            passage_text=None,
+            passage_id=None,
+        )
+        passage_text = "هذا نص القطعة الذي تعتمد عليه أسئلة الاستيعاب المقروء."
+        client = FakeTableSupabase(
+            [unclassified],
+            {
+                "source_pages": [
+                    {
+                        "id": 903,
+                        "raw_extraction": {
+                            "questions": [
+                                {
+                                    "question_text": "يفهم من النص أن الفكرة الرئيسة هي",
+                                    "options": ["الاختيار الأول", "الاختيار الثاني"],
+                                    "verbal_type": "استيعاب مقروء",
+                                }
+                            ]
+                        },
+                    }
+                ],
+                "passages": [
+                    {
+                        "id": 9030,
+                        "title": "قطعة تجريبية",
+                        "passage_text": passage_text,
+                        "source_page_id": 903,
+                        "display_order": 1,
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "يفهم من النص أن الفكرة الرئيسة هي", 5)
+
+        self.assertEqual(rows[0]["category"], "verbal")
+        self.assertEqual(rows[0]["subcategory"], "reading_comprehension")
+        self.assertEqual(rows[0]["passage_id"], 9030)
+        self.assertIn(passage_text, rows[0]["passage_text"])
+
     def test_reading_comprehension_question_gets_same_page_passage_context(self):
         rc_question = question(
             "ihab_verbal",
