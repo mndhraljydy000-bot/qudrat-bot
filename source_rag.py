@@ -544,7 +544,7 @@ def search_source_questions(
             ).execute()
             rows = getattr(response, "data", None)
             if isinstance(rows, list) and rows:
-                return _attach_verbal_page_passages(supabase_client, _keep_best_verbal_section(rows))
+                return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
         except Exception as exc:
             logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
             rows = []
@@ -698,7 +698,7 @@ def search_source_questions(
             row for (group_key, _), row in rows_by_key.items()
             if group_key == best_group
         ]
-        return _attach_verbal_page_passages(supabase_client, verbal_rows[:safe_count])
+        return _attach_verbal_source_metadata(supabase_client, verbal_rows[:safe_count])
 
     return list(non_verbal_rows.values())[:safe_count]
 
@@ -817,6 +817,154 @@ def _attach_verbal_page_passages(
             row["match_origin"] = "source_page_raw_passage"
 
     return rows
+
+
+def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
+    """Map only unambiguous source labels to the bot's known verbal types."""
+    original = str(value or "").strip()
+    if not original or re.search(r"[/|،؛;]", original):
+        return None
+
+    normalized = _normalize_arabic_search_text(original).replace(" ", "")
+    if any(marker in normalized for marker in ("استيعاب", "استعاب", "readingcomprehension")):
+        return "reading_comprehension"
+    if any(marker in normalized for marker in ("تناظر", "ترادف", "مرادفات", "analogy", "ارتباطدلالي")):
+        return "analogy"
+    if any(marker in normalized for marker in ("اكمال", "completion")):
+        return "sentence_completion"
+    if any(marker in normalized for marker in ("خطا", "تصحيح", "errorcorrection")):
+        return "contextual_error"
+    if (
+        any(marker in normalized for marker in ("شاذ", "تصنيف", "استبعاد", "oddoneout"))
+        or normalized in ("اختلاف", "اختلاففرد", "اختلاففردي", "اختلافلفظي")
+    ):
+        return "odd_one_out"
+    if any(marker in normalized for marker in ("معانيالكلمات", "معانيالمفردات", "معانيمفردات")):
+        return "vocabulary_candidate"
+    return None
+
+
+def _normalize_option_signature(options: Any) -> Optional[Tuple[str, ...]]:
+    if not isinstance(options, list):
+        return None
+    normalized = []
+    for option in options:
+        if isinstance(option, dict):
+            value = option.get("text") or option.get("value") or ""
+        else:
+            value = option
+        text = _normalize_arabic_search_text(value)
+        if not text:
+            return None
+        normalized.append(text)
+    return tuple(normalized) if normalized else None
+
+
+def _attach_verbal_question_classification(
+    supabase_client: Any,
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Recover unclassified verbal types from the exact source-page extraction."""
+    targets = [
+        row for row in rows
+        if isinstance(row, dict)
+        and row.get("source_code") == "ihab_verbal"
+        and (not row.get("category") or not row.get("subcategory"))
+        and row.get("source_page_id") is not None
+    ]
+    if not targets:
+        return rows
+
+    # Source identity establishes the broad category even where the original
+    # import did not save category/subcategory on the question row.
+    for row in targets:
+        if not row.get("category"):
+            row["category"] = "verbal"
+
+    if not callable(getattr(supabase_client, "table", None)):
+        return rows
+
+    page_ids = list(dict.fromkeys(row["source_page_id"] for row in targets))
+    try:
+        response = (
+            supabase_client.table("source_pages")
+            .select("id,raw_extraction")
+            .in_("id", page_ids)
+            .execute()
+        )
+        data = getattr(response, "data", None)
+        pages = {
+            item.get("id"): item
+            for item in (data if isinstance(data, list) else [])
+            if isinstance(item, dict) and item.get("id") is not None
+        }
+    except Exception as exc:
+        logger.warning("Verbal classification source lookup failed (%s)", type(exc).__name__)
+        return rows
+
+    for row in targets:
+        page = pages.get(row.get("source_page_id"))
+        if not page:
+            continue
+        raw = page.get("raw_extraction")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+        if not isinstance(raw, dict):
+            continue
+        raw_questions = raw.get("questions")
+        if not isinstance(raw_questions, list):
+            continue
+
+        question_key = _normalize_arabic_search_text(row.get("question_text"))
+        if not question_key:
+            continue
+        text_matches = [
+            item for item in raw_questions
+            if isinstance(item, dict)
+            and _normalize_arabic_search_text(item.get("question_text")) == question_key
+        ]
+        if not text_matches:
+            continue
+
+        db_options = _normalize_option_signature(row.get("options"))
+        if db_options:
+            option_matches = [
+                item for item in text_matches
+                if _normalize_option_signature(item.get("options")) == db_options
+            ]
+            if option_matches:
+                text_matches = option_matches
+
+        mapped = {
+            _verbal_subcategory_from_type(item.get("verbal_type"))
+            for item in text_matches
+        }
+        mapped.discard(None)
+        raw_types = {
+            str(item.get("verbal_type")).strip()
+            for item in text_matches
+            if item.get("verbal_type")
+        }
+
+        # Never choose between conflicting source labels or ambiguous variants.
+        if len(mapped) == 1 and len(raw_types) == 1:
+            subcategory = next(iter(mapped))
+            row["subcategory"] = row.get("subcategory") or subcategory
+            row["verbal_type"] = row.get("verbal_type") or next(iter(raw_types))
+
+    return rows
+
+
+def _attach_verbal_source_metadata(
+    supabase_client: Any,
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Attach exact-page passages and source-derived verbal classification."""
+    with_passages = _attach_verbal_page_passages(supabase_client, rows)
+    return _attach_verbal_question_classification(supabase_client, with_passages)
 
 
 def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
