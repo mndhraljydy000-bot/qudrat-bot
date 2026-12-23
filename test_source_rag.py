@@ -702,6 +702,16 @@ class SourceRagTests(unittest.TestCase):
             [{"source_code": "ihab_verbal", "category": None, "subcategory": None}],
         ))
 
+    def test_verbal_source_overrides_conflicting_quantitative_category(self):
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "أوجد مساحة المثلث ١٢",
+            [{
+                "source_code": "ihab_verbal",
+                "category": "quantitative",
+                "subcategory": "arithmetic",
+            }],
+        ))
+
     def test_quantitative_knowledge_gate_recognizes_math_when_no_question_match_exists(self):
         self.assertTrue(should_retrieve_quantitative_knowledge(
             "أوجد مجموع الأعداد الزوجية من 2 إلى 42",
