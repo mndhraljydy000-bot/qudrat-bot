@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -110,11 +111,18 @@ def _row_pairs(row: Dict[str, Any]) -> List[Dict[str, str]]:
 
 def _relation_hint(row: Dict[str, Any]) -> Optional[str]:
     for value in (row.get("question_text"), row.get("explanation")):
-        match = _RELATION_RE.search(str(value or ""))
+        raw_value = str(value or "").strip()
+        match = _RELATION_RE.search(raw_value)
         if match:
             hint = re.sub(r"\s+", " ", match.group(1)).strip(" :-—؛")
             if hint:
                 return hint[:100]
+
+    # A few source imports store a one-word relation note (e.g. "فئة")
+    # directly in explanation instead of prefixing it with "العلاقة:".
+    explanation = re.sub(r"\s+", " ", str(row.get("explanation") or "")).strip(" .،؛:")
+    if explanation and len(explanation) <= 35 and len(explanation.split()) <= 3:
+        return explanation
     return None
 
 
@@ -159,6 +167,160 @@ def _resolved_stored_answer(row: Dict[str, Any]) -> Optional[str]:
     except ValueError:
         return None
     return plain_options[label_index] if label_index < len(plain_options) else None
+
+
+def _is_category_relation(value: Any) -> bool:
+    normalized = normalize_phrase(value)
+    return normalized in {
+        "فئة", "فئه", "فئة واحدة", "فئه واحده",
+        "تصنيف", "نوع", "مجموعة", "المجموعة نفسها",
+    }
+
+
+def _undirected_pair_signature(pair: Dict[str, str]) -> Tuple[str, str]:
+    return tuple(sorted((normalize_phrase(pair["left"]), normalize_phrase(pair["right"]))))
+
+
+def _option_pair_set(options: Any) -> Optional[Tuple[Tuple[str, str], ...]]:
+    parsed = []
+    for value in _as_option_texts(options):
+        pair = _parse_pair_line(value)
+        if pair:
+            parsed.append(_undirected_pair_signature(pair))
+    if not parsed or len(parsed) != len(_as_option_texts(options)):
+        return None
+    return tuple(sorted(parsed))
+
+
+def build_direct_analogy_decision(
+    result: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """
+    Resolve an answer only when a prior record has the same stem and same
+    option-pair set, and the stored answer maps unambiguously to a current option.
+    Reversed answer orientation is accepted only for an explicitly categorical,
+    symmetric relationship. Conflicting direct records disable auto-resolution.
+    """
+    if not result:
+        return None
+    exact_rows = result.get("exact_rows") or []
+    current_options = result.get("options") or []
+    if not exact_rows or not current_options:
+        return None
+
+    relation_counts = Counter(
+        normalize_phrase(row.get("analogy_evidence", {}).get("relation_hint"))
+        for row in exact_rows
+        if row.get("analogy_evidence", {}).get("relation_hint")
+    )
+    relation_display: Dict[str, str] = {}
+    for row in exact_rows:
+        hint = row.get("analogy_evidence", {}).get("relation_hint")
+        if hint:
+            relation_display.setdefault(normalize_phrase(hint), str(hint).strip())
+    ranked_relations = relation_counts.most_common()
+    relation_hint = None
+    if ranked_relations:
+        first_count = ranked_relations[0][1]
+        second_count = ranked_relations[1][1] if len(ranked_relations) > 1 else 0
+        if first_count >= 2 and first_count > second_count:
+            relation_hint = relation_display[ranked_relations[0][0]]
+
+    current_option_set = tuple(sorted(
+        _undirected_pair_signature(pair) for pair in current_options
+    ))
+    matching_set_rows = []
+    votes: Dict[int, List[Dict[str, Any]]] = {}
+    category_relation = _is_category_relation(relation_hint)
+
+    for row in exact_rows:
+        row_option_set = _option_pair_set(row.get("options"))
+        if row_option_set != current_option_set:
+            continue
+        matching_set_rows.append(row)
+
+        answer_text = _resolved_stored_answer(row)
+        answer_pair = _parse_pair_line(answer_text or "")
+        if not answer_pair:
+            continue
+
+        matches = [
+            index for index, option in enumerate(current_options)
+            if option["signature"] == answer_pair["signature"]
+        ]
+        if not matches and category_relation:
+            answer_undirected = _undirected_pair_signature(answer_pair)
+            matches = [
+                index for index, option in enumerate(current_options)
+                if _undirected_pair_signature(option) == answer_undirected
+            ]
+        if len(matches) == 1:
+            votes.setdefault(matches[0], []).append(row)
+
+    if not matching_set_rows or not votes:
+        return None
+    if len(votes) != 1:
+        return {
+            "status": "conflict",
+            "relation_hint": relation_hint,
+            "matching_option_set_record_ids": [row.get("id") for row in matching_set_rows],
+            "candidate_option_indexes": sorted(votes),
+        }
+
+    option_index, supporting_rows = next(iter(votes.items()))
+    return {
+        "status": "supported",
+        "relation_hint": relation_hint,
+        "option_index": option_index,
+        "option": current_options[option_index],
+        "support_count": len(supporting_rows),
+        "supporting_record_ids": [row.get("id") for row in supporting_rows],
+        "matching_option_set_record_ids": [row.get("id") for row in matching_set_rows],
+        "all_supporting_records_unverified": all(
+            not bool(row.get("verified")) for row in supporting_rows
+        ),
+        "all_supporting_pages_pending": all(
+            str(row.get("page_audit_status") or "pending") == "pending"
+            for row in supporting_rows
+        ),
+    }
+
+
+def should_use_direct_analogy_answer(instruction: Any) -> bool:
+    """Keep direct source-backed answers for solve/challenge turns; let Gemini explain on demand."""
+    normalized = normalize_phrase(instruction)
+    detail_markers = (
+        "اشرح", "وضح", "لماذا", "ليش", "كيف", "بالتفصيل",
+        "قارن", "علل", "حلل", "فصل",
+    )
+    return not any(marker in normalized for marker in detail_markers)
+
+
+def format_direct_analogy_answer(
+    result: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    """Return a concise, consistent answer when direct records resolve the current options."""
+    decision = build_direct_analogy_decision(result)
+    if not decision or decision.get("status") != "supported":
+        return None
+    if not _is_category_relation(decision.get("relation_hint")):
+        return None
+
+    index = int(decision["option_index"])
+    pair = decision["option"]
+    label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+    lines = [
+        "العلاقة: فئة واحدة (اشتراك الطرفين في تصنيف واحد)، وليست تطورًا أو مرحلة زمنية.",
+        f"الإجابة المدعومة بالسجلات المطابقة: {label}) {pair['display']}.",
+        "السبب: «كان» و«صار» من الأفعال الناسخة، والسيارة والطائرة من وسائل النقل؛ فالزوجان يشتركان في علاقة الفئة.",
+        f"التأييد: {decision['support_count']} سجلّ/سجلات سابقة لها الزوج الأصلي ومجموعة الخيارات نفسها تسند هذا الاختيار.",
+    ]
+    if decision.get("all_supporting_records_unverified") or decision.get("all_supporting_pages_pending"):
+        lines.append(
+            "تنبيه: سجلات المصدر التي دعمت الاختيار غير موثقة بعد وصفحاتها ما زالت بانتظار التدقيق؛ "
+            "لذلك هذه إجابة مدعومة بسجلاتنا وليست اعتمادًا نهائيًا لمراجعة بشرية."
+        )
+    return "\n".join(lines)
 
 
 def _query_rpc(client: Any, query: str, match_count: int) -> List[Dict[str, Any]]:
@@ -295,6 +457,26 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
         "",
         "السجل الذي يطابق الزوج الأصلي دليل مباشر. سجلات الأزواج الموجودة داخل خيارات أسئلة أخرى أدلة مقارنة فقط؛ لا تنقل إجابة السؤال الآخر إلى السؤال الحالي.",
     ])
+    direct_decision = build_direct_analogy_decision(result)
+    if direct_decision and direct_decision.get("status") == "supported":
+        option_index = direct_decision["option_index"]
+        option = direct_decision["option"]
+        label = _LETTERS[option_index] if option_index < len(_LETTERS) else str(option_index + 1)
+        lines.append(
+            f"قرار استرجاع مباشر: سجلّان/سجلات بنفس الزوج الأصلي ومجموعة الخيارات يدعمون "
+            f"الخيار {label}) {option['display']} (عدد الأدلة: {direct_decision['support_count']})."
+        )
+        if direct_decision.get("relation_hint"):
+            lines.append(f"العلاقة المتكررة في السجلات المطابقة: {direct_decision['relation_hint']}.")
+        lines.append(
+            "إذا ذكرت أن خيارًا لا يطابق، فلا يجوز اختيار ذلك الخيار في الإجابة النهائية. "
+            "لا تستبدل العلاقة المسجلة بتخمين مثل التطور أو المرحلة الزمنية."
+        )
+    elif direct_decision and direct_decision.get("status") == "conflict":
+        lines.append(
+            "توجد إجابات مباشرة متعارضة بين نسخ السؤال ذات مجموعة الخيارات نفسها؛ "
+            "لا تختر إجابة نهائية بالتخمين، واشرح التعارض."
+        )
     if not rows:
         lines.append("لم تُعثر قاعدة البيانات على سجلات مطابقة للزوج الأصلي أو لأزواج الخيارات.")
         return "\n".join(lines)

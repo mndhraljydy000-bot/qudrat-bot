@@ -2,8 +2,13 @@ import unittest
 from types import SimpleNamespace
 
 from verbal_knowledge import (
-    build_verbal_analogy_context, format_analogy_section_lookup,
-    parse_analogy_pairs, search_verbal_analogy_evidence,
+    build_direct_analogy_decision,
+    build_verbal_analogy_context,
+    format_analogy_section_lookup,
+    format_direct_analogy_answer,
+    parse_analogy_pairs,
+    search_verbal_analogy_evidence,
+    should_use_direct_analogy_answer,
 )
 
 
@@ -114,6 +119,77 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "نص الخيار الذي تشير إليه الإجابة المسجلة: نحو : كتابة",
             build_verbal_analogy_context(result),
         )
+
+    def test_real_kan_sara_duplicates_resolve_to_category_option_without_llm_guess(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        first = row(
+            3993, "كان : صار",
+            ["سيارة : ناقلة", "نحو : كتابة", "نسخ : قراءة", "حدث : زمان"],
+            "سيارة : ناقلة", "العلاقة: فئة", 31, "التنمية والنمو والرضاعة",
+        )
+        second = row(
+            5019, "كان : صار",
+            ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "سيارة : طيارة", None, 110, "الزيت",
+        )
+        third = row(
+            5045, "كان : صار",
+            ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "طيارة : سيارة", "فئة", 112, "الرازي والسفينة",
+        )
+        responses = {
+            query: [first, second, third],
+            "كان صار": [first, second, third],
+            "سيارة طيارة": [first, second, third],
+            "طباعة تأليف": [first, second, third],
+            "نحو كتابة": [first, second, third],
+            "حدث زمان": [first, second, third],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        self.assertEqual(decision["relation_hint"], "فئة")
+        self.assertEqual(decision["support_count"], 2)
+
+        formatted = format_direct_analogy_answer(result)
+        self.assertIn("العلاقة: فئة واحدة", formatted)
+        self.assertIn("أ) سيارة : طيارة", formatted)
+        self.assertIn("غير موثقة", formatted)
+
+    def test_direct_decision_refuses_conflicting_answers_for_same_option_set(self):
+        query = "كان : صار\nأ) سيارة : طيارة\nب) طباعة : تأليف"
+        first = row(
+            1, "كان : صار", ["سيارة : طيارة", "طباعة : تأليف"],
+            "سيارة : طيارة", "العلاقة: فئة",
+        )
+        second = row(
+            2, "كان : صار", ["طباعة : تأليف", "سيارة : طيارة"],
+            "طباعة : تأليف", "فئة",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({
+                query: [first, second],
+                "كان صار": [first, second],
+                "سيارة طيارة": [first, second],
+                "طباعة تأليف": [first, second],
+            }),
+            query,
+        )
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "conflict")
+        self.assertIsNone(format_direct_analogy_answer(result))
+
+    def test_direct_answer_is_used_for_challenges_but_not_detailed_explanations(self):
+        self.assertTrue(should_use_direct_analogy_answer("متأكد؟"))
+        self.assertTrue(should_use_direct_analogy_answer("راجع إجابتك"))
+        self.assertFalse(should_use_direct_analogy_answer("اشرح بالتفصيل لماذا"))
 
 
 if __name__ == "__main__":
