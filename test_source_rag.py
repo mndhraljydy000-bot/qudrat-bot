@@ -9,6 +9,7 @@ from source_rag import (
     load_source_images,
     search_source_questions,
     search_source_knowledge,
+    should_retrieve_quantitative_knowledge,
     section_metadata_from_matches,
     search_verbal_passage_sections,
     is_passage_only_text,
@@ -684,6 +685,30 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("المجموع = س(س + 2) / 4", context)
         self.assertIn("needs_review", context)
         self.assertIn("لا تصفه بأنه موثق", context)
+
+    def test_quantitative_knowledge_gate_uses_question_category(self):
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "سؤال اختباري",
+            [{"category": "quantitative", "subcategory": "arithmetic"}],
+        ))
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "كم عدد الشخصيات في النص؟",
+            [{"category": "verbal", "subcategory": "reading_comprehension"}],
+        ))
+
+    def test_quantitative_knowledge_gate_recognizes_math_when_no_question_match_exists(self):
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "أوجد مجموع الأعداد الزوجية من 2 إلى 42",
+            [],
+        ))
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "12 + 8 = ؟",
+            [],
+        ))
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "يفهم من النص أن الإنسان يكون مستقلاً",
+            [],
+        ))
 
     def test_section_metadata_returns_none_without_database_label(self):
         self.assertIsNone(
