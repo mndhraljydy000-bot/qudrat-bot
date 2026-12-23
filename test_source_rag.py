@@ -696,6 +696,12 @@ class SourceRagTests(unittest.TestCase):
             [{"category": "verbal", "subcategory": "reading_comprehension"}],
         ))
 
+    def test_quantitative_knowledge_gate_blocks_unclassified_verbal_source(self):
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "احسب عدد الكلمات في الفقرة ١٢",
+            [{"source_code": "ihab_verbal", "category": None, "subcategory": None}],
+        ))
+
     def test_quantitative_knowledge_gate_recognizes_math_when_no_question_match_exists(self):
         self.assertTrue(should_retrieve_quantitative_knowledge(
             "أوجد مجموع الأعداد الزوجية من 2 إلى 42",
