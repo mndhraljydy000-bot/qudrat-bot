@@ -10,7 +10,7 @@ _SEARCH_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="verbal-evid
 _SOURCE_CODE = "ihab_verbal"
 _RPC_NAME = "search_qudrat_questions_for_sources_v2"
 _LETTERS = ("أ", "ب", "ج", "د", "هـ", "و")
-_RELATION_RE = re.compile(r"(?:العلاقة|علاقة)\s*[:：]\s*([^\n،؛;]{1,100})", re.IGNORECASE)
+_RELATION_RE = re.compile(r"(?:العلاقة|علاقة)\s*[:：]?\s*([^\n،؛;]{1,100})", re.IGNORECASE)
 _PAIR_SPLIT_RE = re.compile(r"\s*(?::|：|→|->)\s*", re.UNICODE)
 _PREFIX_RE = re.compile(r"^\s*(?:(?:سؤال(?:\s+التناظر)?|السؤال(?:\s+الأصلي)?|التناظر)\s*[:：]\s*)", re.IGNORECASE)
 _OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:[أإآابجدد]|[A-Da-d]|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
@@ -45,7 +45,7 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
         return None
     left = parts[0].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     right = parts[1].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
-    right = re.split(r"\s+(?:العلاقة|والعلاقة|ملاحظة)\s*[:：]", right, maxsplit=1)[0].strip()
+    right = re.split(r"\s+(?:العلاقة|علاقة|والعلاقة|ملاحظة)(?:\s*[:：]|\s+)", right, maxsplit=1)[0].strip()
     left_norm, right_norm = normalize_phrase(left), normalize_phrase(right)
     if not left_norm or not right_norm or len(left_norm) > 70 or len(right_norm) > 70:
         return None
@@ -116,6 +116,49 @@ def _relation_hint(row: Dict[str, Any]) -> Optional[str]:
             if hint:
                 return hint[:100]
     return None
+
+
+def _resolved_stored_answer(row: Dict[str, Any]) -> Optional[str]:
+    """Resolve a stored answer label/text to the actual source option text."""
+    answer = str(row.get("stored_answer") or "").strip()
+    if not answer:
+        return None
+    options = row.get("options")
+    if isinstance(options, str):
+        try:
+            import json
+            decoded = json.loads(options)
+            if isinstance(decoded, list):
+                options = decoded
+        except (ValueError, TypeError):
+            options = None
+    if not isinstance(options, list):
+        return None
+
+    normalized_answer = normalize_phrase(answer)
+    plain_options = []
+    for option in options:
+        if isinstance(option, dict):
+            option_text = str(option.get("text") or option.get("value") or "").strip()
+            option_label = str(option.get("label") or "").strip()
+            if option_text and option_label and normalize_phrase(option_label) == normalized_answer:
+                return option_text
+            if option_text and normalize_phrase(option_text) == normalized_answer:
+                return option_text
+            if option_text:
+                plain_options.append(option_text)
+        elif option is not None:
+            option_text = str(option).strip()
+            if normalize_phrase(option_text) == normalized_answer:
+                return option_text
+            plain_options.append(option_text)
+
+    # Some old imports store just the letter while options are plain strings.
+    try:
+        label_index = _LETTERS.index(answer)
+    except ValueError:
+        return None
+    return plain_options[label_index] if label_index < len(plain_options) else None
 
 
 def _query_rpc(client: Any, query: str, match_count: int) -> List[Dict[str, Any]]:
@@ -274,7 +317,8 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
             f"معرّف السجل: {row.get('id', 'غير متاح')}; القسم: {section}.",
             f"سؤال ذلك السجل: {row.get('question_text') or 'غير متاح'}.",
             f"خيارات ذلك السجل: {' | '.join(_as_option_texts(row.get('options'))) or 'غير متاحة'}.",
-            f"إجابة ذلك السجل فقط: {row.get('stored_answer') or 'غير محفوظة'}.",
+            f"الإجابة المسجلة في ذلك السجل فقط: {row.get('stored_answer') or 'غير محفوظة'}.",
+            f"نص الخيار الذي تشير إليه الإجابة المسجلة: {_resolved_stored_answer(row) or 'لم يمكن ربط الإجابة بخيار نصي'}.",
             f"ملاحظة العلاقة في ذلك السجل: {evidence.get('relation_hint') or 'لا توجد ملاحظة محفوظة'}.",
             f"شرح المصدر: {row.get('explanation') or 'لا يوجد شرح محفوظ'}.",
             f"حالة التوثيق: {'موثقة' if row.get('verified') else 'غير موثقة'}؛ تدقيق الصفحة: {row.get('page_audit_status') or 'غير محدد'}.",
