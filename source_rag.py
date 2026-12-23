@@ -945,6 +945,42 @@ def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
         return _KNOWLEDGE_CACHE
 
 
+def should_retrieve_quantitative_knowledge(
+    query_text: str,
+    similar_questions: Optional[Iterable[Dict[str, Any]]] = None,
+) -> bool:
+    """Avoid injecting mathematics rules into verbal questions."""
+    categories = set()
+    subcategories = set()
+    for row in similar_questions or []:
+        if not isinstance(row, dict):
+            continue
+        if row.get("category"):
+            categories.add(str(row["category"]).strip().lower())
+        if row.get("subcategory"):
+            subcategories.add(str(row["subcategory"]).strip().lower())
+
+    if "quantitative" in categories:
+        return True
+    if "verbal" in categories or subcategories.intersection({
+        "analogy", "reading_comprehension", "sentence_completion",
+        "contextual_error", "odd_one_out",
+    }):
+        return False
+
+    normalized = _normalize_arabic_search_text(query_text)
+    cues = (
+        "احسب", "اوجد", "قارن بين القيمه", "القيمه الاولي", "القيمه الثانيه",
+        "مجموع", "متوسط", "وسيط", "منوال", "احتمال", "مساحه", "محيط",
+        "معادله", "جذر", "زاويه", "نسبه مئويه", "نسبه", "عدد الاعداد",
+        "الاعداد الزوجيه", "الاعداد الفرديه", "ناتج", "باقي القسمه",
+        "سرعه", "مسافه", "زمن", "مضاعف", "قاسم", "كسر",
+    )
+    if any(cue in normalized for cue in cues):
+        return True
+    return bool(re.search(r"[0-9٠-٩]+\\s*(?:[+\\-×÷*/=]|الى|من)", str(query_text or "")))
+
+
 def search_source_knowledge(
     supabase_client: Any,
     query_text: str,
@@ -971,14 +1007,15 @@ def search_source_knowledge(
             overlap = query_terms & document_terms
             if not overlap:
                 continue
+            phrase_match = bool(
+                normalized_candidate
+                and normalized_candidate in _normalize_arabic_search_text(content)
+            )
+            if len(overlap) < 2 and not phrase_match:
+                continue
             precision = len(overlap) / max(1, len(query_terms))
             coverage = len(overlap) / max(1, len(document_terms))
-            phrase_bonus = (
-                0.25
-                if normalized_candidate
-                and normalized_candidate in _normalize_arabic_search_text(content)
-                else 0.0
-            )
+            phrase_bonus = 0.25 if phrase_match else 0.0
             score = (0.8 * precision) + (0.2 * coverage) + phrase_bonus
             key = (item.get("record_type"), item.get("record_id"))
             current = ranked.get(key)
