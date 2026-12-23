@@ -528,6 +528,77 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
         self.assertEqual(section["section_number"], 99)
 
+    def test_unclassified_verbal_question_recovers_type_from_exact_page_extraction(self):
+        unclassified = question(
+            "ihab_verbal",
+            id=9001,
+            category=None,
+            subcategory=None,
+            source_page_id=901,
+            question_text="سؤال تجريبي",
+            options=[{"label": "أ", "text": "خيار"}],
+        )
+        client = FakeTableSupabase(
+            [unclassified],
+            {
+                "source_pages": [
+                    {
+                        "id": 901,
+                        "raw_extraction": {
+                            "questions": [
+                                {
+                                    "question_text": "سؤال تجريبي",
+                                    "options": [{"label": "أ", "text": "خيار"}],
+                                    "verbal_type": "إكمال الجمل",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "سؤال تجريبي", 5)
+
+        self.assertEqual(rows[0]["category"], "verbal")
+        self.assertEqual(rows[0]["subcategory"], "sentence_completion")
+        self.assertEqual(rows[0]["verbal_type"], "إكمال الجمل")
+
+    def test_unclassified_verbal_question_keeps_ambiguous_source_type_unmapped(self):
+        unclassified = question(
+            "ihab_verbal",
+            id=9002,
+            category=None,
+            subcategory=None,
+            source_page_id=902,
+            question_text="سؤال ملتبس",
+            options=[{"label": "أ", "text": "خيار"}],
+        )
+        client = FakeTableSupabase(
+            [unclassified],
+            {
+                "source_pages": [
+                    {
+                        "id": 902,
+                        "raw_extraction": {
+                            "questions": [
+                                {
+                                    "question_text": "سؤال ملتبس",
+                                    "options": [{"label": "أ", "text": "خيار"}],
+                                    "verbal_type": "إكمال جمل / خطأ سياقي",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "سؤال ملتبس", 5)
+
+        self.assertEqual(rows[0]["category"], "verbal")
+        self.assertIsNone(rows[0]["subcategory"])
+
     def test_reading_comprehension_question_gets_same_page_passage_context(self):
         rc_question = question(
             "ihab_verbal",
