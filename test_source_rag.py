@@ -837,7 +837,7 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(rows[0]["source_code"], "muaser")
         self.assertEqual(rows[0]["page_audit_status"], "legacy_unreviewed")
 
-    def test_knowledge_context_labels_rules_as_unreviewed_reference_material(self):
+    def test_knowledge_context_treats_quantitative_rules_as_primary_book_reference(self):
         context = build_source_context([
             {
                 "record_type": "rule",
@@ -853,7 +853,25 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("قاعدة أو قانون رياضي", context)
         self.assertIn("المجموع = س(س + 2) / 4", context)
         self.assertIn("needs_review", context)
+        self.assertIn("مرجعًا تعليميًا أساسيًا", context)
+        self.assertNotIn("لا تصفه بأنه موثق", context)
+
+    def test_non_quantitative_rule_keeps_conservative_audit_context(self):
+        context = build_source_context([
+            {
+                "record_type": "rule",
+                "record_id": 232,
+                "source_code": "ihab_verbal",
+                "scan_page": 6,
+                "title": "قاعدة لغوية تجريبية",
+                "content_text": "محتوى مرجعي",
+                "page_audit_status": "needs_review",
+            }
+        ])
+
+        self.assertIn("راعِ حالة تدقيقه", context)
         self.assertIn("لا تصفه بأنه موثق", context)
+        self.assertNotIn("مرجعًا تعليميًا أساسيًا", context)
 
     def test_quantitative_knowledge_gate_uses_question_category(self):
         self.assertTrue(should_retrieve_quantitative_knowledge(
@@ -1109,6 +1127,26 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("شرح محفوظ من المصدر", context)
         self.assertIn("يعتمد السؤال على صورة/رسم؟: نعم", context)
         self.assertIn("حالة تدقيق صورة الصفحة: approved", context)
+
+    def test_quantitative_letter_answer_maps_to_option_and_is_not_downgraded(self):
+        row = question(
+            "muaser",
+            stored_answer="ب",
+            options=["أ 10", "ب 20", "ج 30", "د 40"],
+            explanation="نص الشرح المحفوظ في الكتاب",
+            verified=False,
+            page_audit_status="pending",
+        )
+        context = build_source_context([row])
+
+        self.assertIn(
+            "الإجابة المسجلة في المصدر: ب (الخيار الموافق للحرف: ب 20).",
+            context,
+        )
+        self.assertIn("مصدر الإجابة: الكتاب الأصلي", context)
+        self.assertIn("ليست حكمًا على صحة محتوى الكتاب", context)
+        self.assertNotIn("غير موثقة", context)
+        self.assertNotIn("لا تعتمد عليها كحقيقة", context)
 
     def test_download_errors_are_non_fatal(self):
         row = question("einstein")

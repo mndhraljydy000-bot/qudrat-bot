@@ -1293,6 +1293,30 @@ def load_source_images(
     return loaded
 
 
+def _option_text_for_letter_answer(answer: Any, options: Any) -> Optional[str]:
+    """Resolve a stored Arabic answer letter using the question's saved option order."""
+    if not isinstance(answer, str) or not isinstance(options, (list, tuple)):
+        return None
+
+    match = re.fullmatch(r"\s*(أ|ا|ب|جـ?|د)\s*[)\-\.،:：]?\s*", answer)
+    if not match:
+        return None
+
+    letter = match.group(1).replace("ـ", "")
+    option_index = {"أ": 0, "ا": 0, "ب": 1, "ج": 2, "د": 3}.get(letter)
+    if option_index is None or option_index >= len(options):
+        return None
+
+    option = options[option_index]
+    if isinstance(option, dict):
+        option = option.get("text") or option.get("label")
+    if option is None:
+        return None
+
+    option_text = str(option).strip()
+    return option_text or None
+
+
 def build_source_context(
     similar_questions: Optional[Iterable[Dict[str, Any]]],
 ) -> str:
@@ -1316,6 +1340,12 @@ def build_source_context(
             record_label = "قاعدة أو قانون رياضي" if record_type == "rule" else "مثال محلول"
             title = question.get("title") or "عنوان غير مسجل"
             status = question.get("page_audit_status") or "unknown"
+            trust_note = (
+                "هذه قاعدة من الكتاب الكمي؛ اعتمدها مرجعًا تعليميًا أساسيًا عند انطباقها على السؤال. "
+                "حالة تدقيق الصفحة تخص معالجة الاستخراج، ولا تعني أن محتوى الكتاب غير موثوق."
+                if source_code in {"einstein", "muaser"}
+                else "هذا مرجع مسترجع من المصدر؛ راعِ حالة تدقيقه ولا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed."
+            )
             lines = [
                 f"مرجع معرفي مسترجع {index}:",
                 f"نوع المرجع: {record_label}.",
@@ -1324,7 +1354,7 @@ def build_source_context(
                 f"العنوان: {title}.",
                 f"المحتوى المرجعي:\n{question.get('content_text') or question.get('explanation') or 'لا يوجد محتوى محفوظ'}.",
                 f"حالة تدقيق الصفحة: {status}.",
-                "هذا المرجع للاستدلال والمقارنة؛ لا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed.",
+                trust_note,
             ]
             blocks.append("\n".join(lines))
             continue
@@ -1372,6 +1402,33 @@ def build_source_context(
         else:
             options_text = str(options)
 
+        quantitative_source = source_code in {"einstein", "muaser"}
+        resolved_option = (
+            _option_text_for_letter_answer(answer, options)
+            if quantitative_source
+            else None
+        )
+        answer_label = str(answer) if answer is not None else None
+        if resolved_option:
+            answer_label = f"{answer_label} (الخيار الموافق للحرف: {resolved_option})"
+        answer_line = (
+            f"الإجابة المسجلة في المصدر: {answer_label}."
+            if answer_label is not None
+            else "الإجابة المسجلة: لا توجد."
+        )
+        answer_status_line = (
+            "مصدر الإجابة: الكتاب الأصلي؛ استخدمها مرجعًا تعليميًا أساسيًا عند تطابق السؤال."
+            if quantitative_source
+            else (
+                "حالة الإجابة: موثقة."
+                if verified
+                else "حالة الإجابة: غير موثقة؛ لا تعتمد عليها كحقيقة، بل تحقق منها."
+            )
+        )
+        page_audit_line = f"حالة تدقيق صورة الصفحة: {audit_status}."
+        if quantitative_source:
+            page_audit_line += " هذه علامة إدارية على مراجعة الاستخراج، وليست حكمًا على صحة محتوى الكتاب."
+
         lines = [
             f"نتيجة مسترجعة {index}:",
             f"المصدر: {book_name}.",
@@ -1385,16 +1442,8 @@ def build_source_context(
                 else f"نص السؤال: {question.get('question_text') or 'غير متاح'}."
             ),
             f"الخيارات: {options_text}.",
-            (
-                f"الإجابة المسجلة: {answer}."
-                if answer is not None
-                else "الإجابة المسجلة: لا توجد."
-            ),
-            (
-                "حالة الإجابة: موثقة."
-                if verified
-                else "حالة الإجابة: غير موثقة؛ لا تعتمد عليها كحقيقة، بل تحقق منها."
-            ),
+            answer_line,
+            answer_status_line,
             f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}",
             (
                 f"ملاحظة العلاقة المسجلة في المصدر: {relation_hint}."
@@ -1402,7 +1451,7 @@ def build_source_context(
                 else "ملاحظة العلاقة المسجلة في المصدر: لا توجد."
             ),
             f"هل يعتمد السؤال على صورة/رسم؟: {'نعم' if needs_image else 'غير محدد أنه يحتاج صورة'}.",
-            f"حالة تدقيق صورة الصفحة: {audit_status}.",
+            page_audit_line,
         ]
 
         if question.get("answer_selection_method"):
