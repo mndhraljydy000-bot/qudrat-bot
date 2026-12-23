@@ -1340,6 +1340,12 @@ def build_source_context(
             record_label = "قاعدة أو قانون رياضي" if record_type == "rule" else "مثال محلول"
             title = question.get("title") or "عنوان غير مسجل"
             status = question.get("page_audit_status") or "unknown"
+            trust_note = (
+                "هذه قاعدة من الكتاب الكمي؛ اعتمدها مرجعًا تعليميًا أساسيًا عند انطباقها على السؤال. "
+                "حالة تدقيق الصفحة تخص معالجة الاستخراج، ولا تعني أن محتوى الكتاب غير موثوق."
+                if source_code in {"einstein", "muaser"}
+                else "هذا مرجع مسترجع من المصدر؛ راعِ حالة تدقيقه ولا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed."
+            )
             lines = [
                 f"مرجع معرفي مسترجع {index}:",
                 f"نوع المرجع: {record_label}.",
@@ -1348,7 +1354,7 @@ def build_source_context(
                 f"العنوان: {title}.",
                 f"المحتوى المرجعي:\n{question.get('content_text') or question.get('explanation') or 'لا يوجد محتوى محفوظ'}.",
                 f"حالة تدقيق الصفحة: {status}.",
-                "هذه قاعدة من الكتاب الكمي؛ اعتمدها مرجعًا تعليميًا أساسيًا عند انطباقها على السؤال. حالة تدقيق الصفحة تخص معالجة الاستخراج، ولا تعني أن محتوى الكتاب غير موثوق.",
+                trust_note,
             ]
             blocks.append("\n".join(lines))
             continue
