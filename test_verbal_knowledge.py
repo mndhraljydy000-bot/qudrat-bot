@@ -192,7 +192,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertFalse(should_use_direct_analogy_answer("اشرح بالتفصيل لماذا"))
 
     def test_generic_category_answer_uses_the_actual_stem_not_kan_sara_text(self):
-        query = "نحاس : معدن\\nأ) ذهب : معدن\\nب) سمك : ماء"
+        query = "نحاس : معدن\nأ) ذهب : معدن\nب) سمك : ماء"
         first = row(
             10, "نحاس : معدن", ["ذهب : معدن", "سمك : ماء"],
             "ذهب : معدن", "فئة",
