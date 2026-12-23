@@ -783,6 +783,25 @@ class SourceRagTests(unittest.TestCase):
             }],
         ))
 
+    def test_quantitative_knowledge_gate_follows_relevance_order_for_mixed_results(self):
+        verbal_first = [
+            {"source_code": "ihab_verbal", "category": "verbal"},
+            {"source_code": "muaser", "category": "quantitative"},
+        ]
+        quantitative_first = [
+            {"source_code": "muaser", "category": "quantitative"},
+            {"source_code": "ihab_verbal", "category": "verbal"},
+        ]
+
+        self.assertFalse(should_retrieve_quantitative_knowledge(
+            "مساحة المثلث",
+            verbal_first,
+        ))
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "مساحة المثلث",
+            quantitative_first,
+        ))
+
     def test_quantitative_knowledge_gate_recognizes_math_when_no_question_match_exists(self):
         self.assertTrue(should_retrieve_quantitative_knowledge(
             "أوجد مجموع الأعداد الزوجية من 2 إلى 42",
