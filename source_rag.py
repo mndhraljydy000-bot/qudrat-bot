@@ -986,10 +986,10 @@ def search_source_knowledge(
             (item for item in ranked.values() if item.get("record_type") == record_type),
             key=lambda item: (-item["_retrieval_score"], int(item.get("record_id") or 0)),
         )
-        selected.extend(
+        selected.extend([
             item for item in matches
             if len(item.get("_matched_terms") or []) >= 1
-        )[:limit])
+        ][:limit])
     selected.sort(
         key=lambda item: (-item["_retrieval_score"], item.get("record_type", ""), int(item.get("record_id") or 0))
     )
@@ -1248,8 +1248,8 @@ def build_source_context(
 
 
 def clear_source_image_cache() -> None:
-    """Clear the small in-process source-image and passage caches (mainly for tests)."""
-    global _PASSAGE_CACHE
+    """Clear the small in-process source-image, passage, and knowledge caches."""
+    global _PASSAGE_CACHE, _KNOWLEDGE_CACHE
     with _IMAGE_CACHE_LOCK:
         _IMAGE_CACHE.clear()
     with _PASSAGE_CACHE_LOCK:
