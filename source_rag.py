@@ -974,11 +974,12 @@ def should_retrieve_quantitative_knowledge(
         if row.get("source_code"):
             source_codes.add(str(row["source_code"]).strip().lower())
 
+    if "ihab_verbal" in source_codes:
+        return False
     if "quantitative" in categories:
         return True
     if (
-        "ihab_verbal" in source_codes
-        or "verbal" in categories
+        "verbal" in categories
         or subcategories.intersection({
         "analogy", "reading_comprehension", "sentence_completion",
         "contextual_error", "odd_one_out",
