@@ -963,8 +963,8 @@ def _attach_verbal_source_metadata(
     rows: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
     """Attach exact-page passages and source-derived verbal classification."""
-    with_passages = _attach_verbal_page_passages(supabase_client, rows)
-    return _attach_verbal_question_classification(supabase_client, with_passages)
+    classified = _attach_verbal_question_classification(supabase_client, rows)
+    return _attach_verbal_page_passages(supabase_client, classified)
 
 
 def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
