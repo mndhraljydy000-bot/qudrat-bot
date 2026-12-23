@@ -963,6 +963,7 @@ def should_retrieve_quantitative_knowledge(
     """Avoid injecting mathematics rules into verbal questions."""
     categories = set()
     subcategories = set()
+    source_codes = set()
     for row in similar_questions or []:
         if not isinstance(row, dict):
             continue
@@ -970,13 +971,19 @@ def should_retrieve_quantitative_knowledge(
             categories.add(str(row["category"]).strip().lower())
         if row.get("subcategory"):
             subcategories.add(str(row["subcategory"]).strip().lower())
+        if row.get("source_code"):
+            source_codes.add(str(row["source_code"]).strip().lower())
 
     if "quantitative" in categories:
         return True
-    if "verbal" in categories or subcategories.intersection({
+    if (
+        "ihab_verbal" in source_codes
+        or "verbal" in categories
+        or subcategories.intersection({
         "analogy", "reading_comprehension", "sentence_completion",
         "contextual_error", "odd_one_out",
-    }):
+    })
+    ):
         return False
 
     normalized = _normalize_arabic_search_text(query_text)
