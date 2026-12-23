@@ -87,6 +87,34 @@ class VerbalKnowledgeTests(unittest.TestCase):
         result = search_verbal_analogy_evidence(FakeRpc(responses), query)
         self.assertIn("ملاحظة العلاقة في ذلك السجل: فئة", build_verbal_analogy_context(result))
 
+    def test_relation_hint_embedded_in_question_text_is_parsed(self):
+        query = "نطفة : علقة العلاقة تصبح\n* نهر : بحر"
+        exact = row(1, "نطفة : علقة العلاقة تصبح", ["نهر : بحر"])
+        responses = {
+            query: [exact],
+            "نطفة علقة": [exact],
+            "نهر بحر": [exact],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        self.assertIn(
+            "ملاحظة العلاقة في ذلك السجل: تصبح",
+            build_verbal_analogy_context(result),
+        )
+
+    def test_stored_answer_label_is_resolved_to_source_option_text(self):
+        query = "كان : صار\n* سيارة : طيارة"
+        exact = row(
+            1, "كان : صار",
+            [{"label": "أ", "text": "سيارة : طيارة"}, {"label": "ب", "text": "نحو : كتابة"}],
+            answer="ب",
+        )
+        responses = {query: [exact], "كان صار": [exact], "سيارة طيارة": [exact]}
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        self.assertIn(
+            "نص الخيار الذي تشير إليه الإجابة المسجلة: نحو : كتابة",
+            build_verbal_analogy_context(result),
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
