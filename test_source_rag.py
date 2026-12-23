@@ -856,6 +856,23 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("مرجعًا تعليميًا أساسيًا", context)
         self.assertNotIn("لا تصفه بأنه موثق", context)
 
+    def test_non_quantitative_rule_keeps_conservative_audit_context(self):
+        context = build_source_context([
+            {
+                "record_type": "rule",
+                "record_id": 232,
+                "source_code": "ihab_verbal",
+                "scan_page": 6,
+                "title": "قاعدة لغوية تجريبية",
+                "content_text": "محتوى مرجعي",
+                "page_audit_status": "needs_review",
+            }
+        ])
+
+        self.assertIn("راعِ حالة تدقيقه", context)
+        self.assertIn("لا تصفه بأنه موثق", context)
+        self.assertNotIn("مرجعًا تعليميًا أساسيًا", context)
+
     def test_quantitative_knowledge_gate_uses_question_category(self):
         self.assertTrue(should_retrieve_quantitative_knowledge(
             "سؤال اختباري",
