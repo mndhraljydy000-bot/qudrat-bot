@@ -29,6 +29,7 @@ from source_rag import (
     section_metadata_from_matches,
     is_passage_only_text,
     search_source_knowledge,
+    should_retrieve_quantitative_knowledge,
 )
 
 from verbal_knowledge import (
@@ -494,9 +495,10 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             return
 
         knowledge = (
-            []
-            if analogy_evidence and analogy_evidence.get("rows")
-            else search_source_knowledge(supabase, search_text)
+            search_source_knowledge(supabase, search_text)
+            if not (analogy_evidence and analogy_evidence.get("rows"))
+            and should_retrieve_quantitative_knowledge(search_text, similar)
+            else []
         )
         source_context_rows = list(similar) + knowledge
         source_image_rows = (
@@ -678,9 +680,10 @@ def handle_text(message):
             return
 
         knowledge = (
-            []
-            if analogy_evidence and analogy_evidence.get("rows")
-            else search_source_knowledge(supabase, search_text)
+            search_source_knowledge(supabase, search_text)
+            if not (analogy_evidence and analogy_evidence.get("rows"))
+            and should_retrieve_quantitative_knowledge(search_text, similar)
+            else []
         )
         source_context_rows = list(similar) + knowledge
         source_image_rows = (
