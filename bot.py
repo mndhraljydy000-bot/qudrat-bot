@@ -33,7 +33,9 @@ from source_rag import (
 from verbal_knowledge import (
     build_verbal_analogy_context,
     format_analogy_section_lookup,
+    format_direct_analogy_answer,
     search_verbal_analogy_evidence,
+    should_use_direct_analogy_answer,
 )
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -269,7 +271,11 @@ def ask_gemini(
         "10. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
         "11. لا تعتبر نتيجة الاسترجاع مرتبطة بالسؤال لمجرد تشابه رقم أو كلمة. استخدمها فقط إذا طابقت السؤال فعلًا في المعنى والمعطيات، وإلا فتجاهلها تمامًا ولا تذكرها.\n"
         "12. لا تهمل الإجابات أو الشروح المخزنة لمجرد أن حقل verified غير مفعل. قارن السجلات المتكررة، وملاحظة العلاقة، وترتيب الخيارات، وحالة التدقيق؛ واذكر التعارض إن وجد بدل التخمين.\n"
-        "13. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
+        "13. ممنوع اختيار خيار وصفتَه في نفس الإجابة بأنه (لا يطابق). لا تقل إن كل الخيارات لا تطابق ثم تختَر الأقرب؛ إذا لم يطابق أي خيار، صرّح أن الخيارات لا تحتوي إجابة مطابقة.\n"
+        "14. في التناظر، استخرج علاقة واحدة محددة للزوج الأصلي أولاً، ثم افحص كل خيار بالعلاقة نفسها وبالاتجاه نفسه. لا تبدّل العلاقة من (فئة) إلى (مرحلة/تطور) دون دليل.\n"
+        "15. إذا أعطى الاسترجاع قراراً مباشراً مبنياً على سجلات لها الزوج الأصلي ومجموعة الخيارات نفسها، فلا تخالفه بتخمين لغوي. إن وجدت تناقضاً موضوعياً محدداً، اذكره بوضوح ولا تختَر خياراً لمجرد أنه الأقرب.\n"
+        "16. عند سؤال الطالب (متأكد؟) أو اعتراضه على إجابة سابقة، راجع السؤال الأصلي والخيارات والإجابة السابقة معاً، ثم أعطِ حكماً واضحاً: تأكيد مدعوم أو تصحيح مبرر. لا تشرح خياراً منفرداً وتترك الإجابة الأصلية بلا حسم.\n"
+        "17. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -476,6 +482,16 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                     reply_message,
                     "لم أتمكن من تحديد اسم القسم ورقمه من بيانات المصدر المطابقة للصورة.",
                 )
+            return
+
+        direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
+        if direct_analogy_answer and should_use_direct_analogy_answer(instruction):
+            reply_safely(reply_message, direct_analogy_answer)
+            return
+
+        direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
+        if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
+            reply_safely(message, direct_analogy_answer)
             return
 
         source_image_rows = (
