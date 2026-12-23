@@ -829,6 +829,7 @@ def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
         rules: List[Dict[str, Any]] = []
         examples: List[Dict[str, Any]] = []
         pages: Dict[Any, Dict[str, Any]] = {}
+        cacheable = True
         try:
             response = (
                 supabase_client.table("rules")
@@ -839,6 +840,7 @@ def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
             data = getattr(response, "data", None)
             rules = [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
         except Exception as exc:
+            cacheable = False
             logger.warning("Quantitative rule index read failed (%s)", type(exc).__name__)
 
         try:
@@ -851,23 +853,31 @@ def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
             data = getattr(response, "data", None)
             examples = [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
         except Exception as exc:
+            cacheable = False
             logger.warning("Worked-example index read failed (%s)", type(exc).__name__)
 
-        try:
-            response = (
-                supabase_client.table("source_pages")
-                .select("id,source_code,scan_page,audit_status,source_file")
-                .limit(2000)
-                .execute()
-            )
-            data = getattr(response, "data", None)
-            pages = {
-                item.get("id"): item
-                for item in (data if isinstance(data, list) else [])
-                if isinstance(item, dict) and item.get("id") is not None
-            }
-        except Exception as exc:
-            logger.warning("Knowledge source metadata read failed (%s)", type(exc).__name__)
+        referenced_page_ids = list(dict.fromkeys(
+            item.get("source_page_id")
+            for item in (rules + examples)
+            if isinstance(item, dict) and item.get("source_page_id") is not None
+        ))
+        if referenced_page_ids:
+            try:
+                response = (
+                    supabase_client.table("source_pages")
+                    .select("id,source_code,scan_page,audit_status,source_file")
+                    .in_("id", referenced_page_ids)
+                    .execute()
+                )
+                data = getattr(response, "data", None)
+                pages = {
+                    item.get("id"): item
+                    for item in (data if isinstance(data, list) else [])
+                    if isinstance(item, dict) and item.get("id") is not None
+                }
+            except Exception as exc:
+                cacheable = False
+                logger.warning("Knowledge source metadata read failed (%s)", type(exc).__name__)
 
         indexed: List[Dict[str, Any]] = []
         for item in rules:
@@ -941,8 +951,9 @@ def _load_knowledge_index(supabase_client: Any) -> List[Dict[str, Any]]:
                 "passage_id": None,
             })
 
-        _KNOWLEDGE_CACHE = indexed
-        return _KNOWLEDGE_CACHE
+        if cacheable:
+            _KNOWLEDGE_CACHE = indexed
+        return indexed
 
 
 def should_retrieve_quantitative_knowledge(
