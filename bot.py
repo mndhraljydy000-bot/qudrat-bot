@@ -647,13 +647,17 @@ def handle_text(message):
     try:
         send_typing_action(message)
         search_text = target_question_text or user_prompt
+        section_lookup = is_section_lookup_request(current_instruction)
         analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
         if analogy_evidence and analogy_evidence.get("rows"):
             similar = []
         else:
-            similar = search_similar_questions(search_text)
+            similar = search_similar_questions(
+                search_text,
+                expand_query=section_lookup,
+            )
 
-        if is_section_lookup_request(current_instruction):
+        if section_lookup:
             analogy_section = format_analogy_section_lookup(analogy_evidence)
             if analogy_section:
                 reply_safely(message, analogy_section)
