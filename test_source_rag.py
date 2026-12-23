@@ -8,6 +8,7 @@ from source_rag import (
     load_source_images,
     search_source_questions,
     section_metadata_from_matches,
+    search_verbal_passage_sections,
     is_passage_only_text,
 )
 
@@ -50,6 +51,77 @@ class FakeSupabase(FakeRpc):
     def __init__(self, rows):
         super().__init__(rows)
         self.storage = FakeStorage()
+
+
+class FakeTableQuery:
+    def __init__(self, parent, table_name):
+        self.parent = parent
+        self.table_name = table_name
+        self.filters = []
+        self.limit_value = None
+        self.ordering = None
+
+    def select(self, columns):
+        return self
+
+    def eq(self, column, value):
+        self.filters.append(("eq", column, value))
+        return self
+
+    def in_(self, column, values):
+        self.filters.append(("in", column, list(values)))
+        return self
+
+    def lte(self, column, value):
+        self.filters.append(("lte", column, value))
+        return self
+
+    def order(self, column, desc=False):
+        self.ordering = (column, desc)
+        return self
+
+    def limit(self, value):
+        self.limit_value = value
+        return self
+
+    def execute(self):
+        rows = list(self.parent.tables.get(self.table_name, []))
+        for operation, column, value in self.filters:
+            if operation == "eq":
+                rows = [row for row in rows if row.get(column) == value]
+            elif operation == "in":
+                rows = [row for row in rows if row.get(column) in value]
+            elif operation == "lte":
+                rows = [
+                    row for row in rows
+                    if row.get(column) is not None and row.get(column) <= value
+                ]
+        if self.ordering:
+            column, desc = self.ordering
+            rows.sort(key=lambda row: row.get(column) or 0, reverse=desc)
+        if self.limit_value is not None:
+            rows = rows[:self.limit_value]
+        return SimpleNamespace(data=rows)
+
+
+class FakeTableSupabase(FakeRpc):
+    def __init__(self, rpc_rows, tables):
+        super().__init__(rpc_rows)
+        self.tables = tables
+        self.storage = FakeStorage()
+
+    def table(self, table_name):
+        return FakeTableQuery(self, table_name)
+
+    def rpc(self, name, args):
+        self.args = (name, args)
+        self.current_rows = (
+            self.rows if name == "search_qudrat_questions_for_sources_v2" else []
+        )
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=getattr(self, "current_rows", self.rows))
 
 
 def question(source_code="muaser", **extra):
@@ -275,6 +347,149 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("قطعة مستقلة", context)
         self.assertIn("نص القطعة المستقلة", context)
         self.assertIn(passage_text, context)
+
+    def test_linked_passage_section_beats_duplicate_unlinked_page_hits(self):
+        passage_text = (
+            "كثيراً ما يخطئ الناس في التفريق بين التواضع وصغر النفس، وبين الكبر "
+            "وعلو الهمة، فيحسبون المتذلل المتملق الدنيء متواضعاً، ويسمون الرجل "
+            "إذا رفع بنفسه عن الدنايا، وعرف حقيقة منزلته من المجتمع الإنساني "
+            "متكبراً وما التواضع إلا الأدب، ولا الكبر إلا سوء الأدب؛ فالرجل الذي "
+            "يلقاك متبسماً متهللاً، ويقبل عليك بوجهه، ويصغي إليك إذا حدثته، "
+            "ويزورك مهنئاً ومعزياً ليس صغير النفس كما يظنون، بل هو عظيمها؛ "
+            "لأنه وجد التواضع أليق بعظمة نفسه؛ فتواضع، والأدب أرفع لشأنه؛ فتأدب."
+        )
+        linked_passage_text = passage_text.replace("يخطئ الناس", "يخطئُ الناس")
+        wrong_old_question = question(
+            "ihab_verbal",
+            id=4938,
+            section_id=367,
+            section_name="المافيا واللغة العربية",
+            section_number=1,
+            passage_text=passage_text,
+        )
+        tables = {
+            "passages": [
+                {
+                    "id": 185,
+                    "title": None,
+                    "passage_text": passage_text,
+                    "source_page_id": 633,
+                    "source_file": "ihab_verbal.pdf",
+                },
+                {
+                    "id": 192,
+                    "title": None,
+                    "passage_text": passage_text,
+                    "source_page_id": 643,
+                    "source_file": "ihab_verbal.pdf",
+                },
+                {
+                    "id": 341,
+                    "title": None,
+                    "passage_text": linked_passage_text,
+                    "source_page_id": 878,
+                    "source_file": "ihab_verbal.pdf",
+                },
+            ],
+            "questions": [
+                {"passage_id": 341, "section_id": 456},
+                {"passage_id": 341, "section_id": 456},
+                {"passage_id": 341, "section_id": 456},
+                {"passage_id": 341, "section_id": 456},
+                {"passage_id": 341, "section_id": 456},
+            ],
+            "sections": [
+                {
+                    "id": 456,
+                    "name": "التواضع وصغر النفس",
+                    "number": 193,
+                }
+            ],
+            "source_pages": [
+                {"id": 633, "scan_page": 311},
+                {"id": 643, "scan_page": 321},
+                {"id": 878, "scan_page": 556},
+                {
+                    "scan_page": 310,
+                    "source_code": "ihab_verbal",
+                    "page_type": "section_header",
+                    "raw_extraction": {
+                        "section": {"name": "المافيا واللغة العربية", "number": 1}
+                    },
+                },
+                {
+                    "scan_page": 319,
+                    "source_code": "ihab_verbal",
+                    "page_type": "section_header",
+                    "raw_extraction": {
+                        "section": {"name": "التواضع والتكبر والعقل", "number": 1}
+                    },
+                },
+                {
+                    "scan_page": 555,
+                    "source_code": "ihab_verbal",
+                    "page_type": "section_header",
+                    "raw_extraction": {
+                        "section": {"name": "التواضع وصغر النفس", "number": 193}
+                    },
+                },
+            ],
+        }
+        client = FakeTableSupabase([wrong_old_question], tables)
+
+        rows = search_source_questions(
+            client,
+            passage_text,
+            5,
+            expand_query=True,
+        )
+
+        section = section_metadata_from_matches(rows)
+        self.assertIsNotNone(section)
+        self.assertEqual(section["section_name"], "التواضع وصغر النفس")
+        self.assertEqual(section["section_number"], 193)
+        self.assertEqual(
+            {row.get("passage_id") for row in rows if row.get("section_match_priority") == 2},
+            {341},
+        )
+
+    def test_saffron_passage_uses_the_section_header_number_stored_in_source(self):
+        saffron_text = (
+            "الزعفران يستخدم في الطب التقليدي كمنشط وطارد ومانع للأرياح. "
+            "وفي اليابان يوضع الزعفران في كبسولات وتستخدم في المساعدة على النوم "
+            "في حالات الأرق. وفي الأبحاث العلمية الحديثة يستعمل الزعفران للحماية "
+            "من السرطان وفي حالات فقدان الذاكرة وفي أمراض القلب."
+        )
+        tables = {
+            "passages": [
+                {
+                    "id": 3,
+                    "title": None,
+                    "passage_text": saffron_text,
+                    "source_page_id": 330,
+                    "source_file": "ihab_verbal.pdf",
+                }
+            ],
+            "questions": [],
+            "sections": [],
+            "source_pages": [
+                {"id": 330, "scan_page": 8},
+                {
+                    "scan_page": 7,
+                    "source_code": "ihab_verbal",
+                    "page_type": "section_header",
+                    "raw_extraction": {
+                        "section": {"name": "الاحتكاك والنجاح", "number": 4}
+                    },
+                },
+            ],
+        }
+        client = FakeTableSupabase([], tables)
+        rows = search_verbal_passage_sections(client, saffron_text)
+        section = section_metadata_from_matches(rows)
+
+        self.assertEqual(section["section_name"], "الاحتكاك والنجاح")
+        self.assertEqual(section["section_number"], 4)
 
     def test_section_metadata_prefers_verbal_source_over_other_sources(self):
         rows = [
