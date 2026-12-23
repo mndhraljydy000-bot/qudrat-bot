@@ -8,6 +8,7 @@ from source_rag import (
     clear_source_image_cache,
     load_source_images,
     search_source_questions,
+    search_source_knowledge,
     section_metadata_from_matches,
     search_verbal_passage_sections,
     is_passage_only_text,
@@ -525,6 +526,164 @@ class SourceRagTests(unittest.TestCase):
         section = section_metadata_from_matches(rows)
         self.assertEqual(section["section_name"], "فوائد الشجر والمنظمات")
         self.assertEqual(section["section_number"], 99)
+
+    def test_reading_comprehension_question_gets_same_page_passage_context(self):
+        rc_question = question(
+            "ihab_verbal",
+            id=3606,
+            category="verbal",
+            subcategory="reading_comprehension",
+            source_page_id=328,
+            passage_text=None,
+            passage_id=None,
+        )
+        passage_text = "نص القطعة الذي يجيب عن سؤال فهم المقروء."
+        client = FakeTableSupabase(
+            [rc_question],
+            {
+                "passages": [
+                    {
+                        "id": 2,
+                        "title": None,
+                        "passage_text": passage_text,
+                        "source_page_id": 328,
+                        "display_order": 1,
+                    }
+                ],
+                "source_pages": [],
+            },
+        )
+
+        rows = search_source_questions(client, "يفهم من النص أن عدد الضحايا يرتبط", 5)
+
+        self.assertEqual(rows[0]["passage_id"], 2)
+        self.assertIn(passage_text, rows[0]["passage_text"])
+        self.assertEqual(rows[0]["match_origin"], "same_source_page_passage")
+
+    def test_reading_comprehension_uses_raw_page_extraction_when_passage_row_is_missing(self):
+        rc_question = question(
+            "ihab_verbal",
+            id=3605,
+            category="verbal",
+            subcategory="reading_comprehension",
+            source_page_id=327,
+            passage_text=None,
+            passage_id=None,
+        )
+        passage_text = "نص القطعة المستخرج من بيانات الصفحة الخام."
+        client = FakeTableSupabase(
+            [rc_question],
+            {
+                "passages": [],
+                "source_pages": [
+                    {
+                        "id": 327,
+                        "raw_extraction": {
+                            "passage": {"text": passage_text},
+                        },
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "يفهم من النص أن يكون الإنسان", 5)
+
+        self.assertIn(passage_text, rows[0]["passage_text"])
+        self.assertEqual(rows[0]["match_origin"], "source_page_raw_passage")
+
+    def test_rule_search_returns_relevant_formula_with_audit_provenance(self):
+        client = FakeTableSupabase(
+            [],
+            {
+                "rules": [
+                    {
+                        "id": 231,
+                        "title": "جمع الأعداد الزوجية والفردية",
+                        "content": "المجموع من 2 إلى س = س(س + 2) / 4",
+                        "source_file": "einstein_p006.json",
+                        "source_page_id": 182,
+                    },
+                    {
+                        "id": 232,
+                        "title": "مساحة الدائرة",
+                        "content": "المساحة = ط نق تربيع",
+                        "source_file": "einstein_p054.json",
+                        "source_page_id": 240,
+                    },
+                ],
+                "worked_examples": [],
+                "source_pages": [
+                    {
+                        "id": 182,
+                        "source_code": "einstein",
+                        "scan_page": 6,
+                        "audit_status": "needs_review",
+                        "source_file": "einstein_p006.json",
+                    },
+                    {
+                        "id": 240,
+                        "source_code": "einstein",
+                        "scan_page": 54,
+                        "audit_status": "needs_review",
+                        "source_file": "einstein_p054.json",
+                    },
+                ],
+            },
+        )
+
+        rows = search_source_knowledge(
+            client,
+            "أوجد مجموع الأعداد الزوجية من 2 إلى 42",
+        )
+
+        self.assertTrue(rows)
+        self.assertEqual(rows[0]["record_type"], "rule")
+        self.assertEqual(rows[0]["record_id"], 231)
+        self.assertIn("س(س + 2)", rows[0]["content_text"])
+        self.assertEqual(rows[0]["source_code"], "einstein")
+        self.assertEqual(rows[0]["page_audit_status"], "needs_review")
+
+    def test_legacy_muaser_rules_are_mapped_to_the_muaser_source(self):
+        client = FakeTableSupabase(
+            [],
+            {
+                "rules": [
+                    {
+                        "id": 236,
+                        "title": "عدد الأعداد الزوجية",
+                        "content": "عدد الأعداد الزوجية بين حدين",
+                        "source_file": "muaser_p021.json",
+                        "source_page_id": None,
+                    }
+                ],
+                "worked_examples": [],
+                "source_pages": [],
+            },
+        )
+
+        rows = search_source_knowledge(client, "عدد الأعداد الزوجية")
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["source_code"], "muaser")
+        self.assertEqual(rows[0]["page_audit_status"], "legacy_unreviewed")
+
+    def test_knowledge_context_labels_rules_as_unreviewed_reference_material(self):
+        context = build_source_context([
+            {
+                "record_type": "rule",
+                "record_id": 231,
+                "source_code": "einstein",
+                "scan_page": 6,
+                "title": "جمع الأعداد الزوجية",
+                "content_text": "المجموع = س(س + 2) / 4",
+                "page_audit_status": "needs_review",
+            }
+        ])
+
+        self.assertIn("قاعدة أو قانون رياضي", context)
+        self.assertIn("المجموع = س(س + 2) / 4", context)
+        self.assertIn("needs_review", context)
+        self.assertIn("لا تصفه بأنه موثق", context)
 
     def test_section_metadata_returns_none_without_database_label(self):
         self.assertIsNone(
