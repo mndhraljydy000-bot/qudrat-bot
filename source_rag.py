@@ -561,7 +561,7 @@ def search_source_questions(
                 ).execute()
                 rows = getattr(response, "data", None)
                 if isinstance(rows, list) and rows:
-                    return _keep_best_verbal_section(rows)
+                    return _attach_verbal_page_passages(supabase_client, _keep_best_verbal_section(rows))
             except Exception as exc:
                 logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
         return []
@@ -1046,27 +1046,7 @@ def load_source_images(
         if not isinstance(question, dict):
             continue
 
-        record_type = question.get("record_type")
         source_code = question.get("source_code")
-        if record_type in ("rule", "worked_example"):
-            book_name = SOURCE_NAMES.get(source_code, "مصدر غير معروف")
-            scan_page = question.get("scan_page")
-            location = f"صفحة المسح رقم {scan_page}" if scan_page is not None else "رقم صفحة المسح غير متاح"
-            record_label = "قاعدة أو قانون رياضي" if record_type == "rule" else "مثال محلول"
-            title = question.get("title") or "عنوان غير مسجل"
-            status = question.get("page_audit_status") or "unknown"
-            lines = [
-                f"مرجع معرفي مسترجع {index}:",
-                f"نوع المرجع: {record_label}.",
-                f"المصدر: {book_name}.",
-                f"الموقع: {location}.",
-                f"العنوان: {title}.",
-                f"المحتوى المرجعي:\n{question.get('content_text') or question.get('explanation') or 'لا يوجد محتوى محفوظ'}.",
-                f"حالة تدقيق الصفحة: {status}.",
-                "هذا المرجع للاستدلال والمقارنة؛ لا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed.",
-            ]
-            blocks.append("\n".join(lines))
-            continue
 
         if source_code not in IMAGE_SOURCE_CODES:
             continue
@@ -1117,7 +1097,28 @@ def build_source_context(
         if not isinstance(question, dict):
             continue
 
+        record_type = question.get("record_type")
         source_code = question.get("source_code")
+        if record_type in ("rule", "worked_example"):
+            book_name = SOURCE_NAMES.get(source_code, "مصدر غير معروف")
+            scan_page = question.get("scan_page")
+            location = f"صفحة المسح رقم {scan_page}" if scan_page is not None else "رقم صفحة المسح غير متاح"
+            record_label = "قاعدة أو قانون رياضي" if record_type == "rule" else "مثال محلول"
+            title = question.get("title") or "عنوان غير مسجل"
+            status = question.get("page_audit_status") or "unknown"
+            lines = [
+                f"مرجع معرفي مسترجع {index}:",
+                f"نوع المرجع: {record_label}.",
+                f"المصدر: {book_name}.",
+                f"الموقع: {location}.",
+                f"العنوان: {title}.",
+                f"المحتوى المرجعي:\n{question.get('content_text') or question.get('explanation') or 'لا يوجد محتوى محفوظ'}.",
+                f"حالة تدقيق الصفحة: {status}.",
+                "هذا المرجع للاستدلال والمقارنة؛ لا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed.",
+            ]
+            blocks.append("\n".join(lines))
+            continue
+
         book_name = SOURCE_NAMES.get(source_code, "مصدر غير معروف")
         scan_page = question.get("scan_page")
         location = (
