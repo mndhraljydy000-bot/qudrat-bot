@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -18,6 +19,13 @@ _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 _IMAGE_CACHE_LOCK = threading.RLock()
 _PASSAGE_CACHE: Optional[List[Dict[str, Any]]] = None
 _PASSAGE_CACHE_LOCK = threading.RLock()
+# OCR expansion can require many independent RPC calls. A shared bounded pool
+# overlaps their network latency without allowing bursts of users to flood
+# Supabase or multiply a large number of threads on Render's free instance.
+_SEARCH_RPC_EXECUTOR = ThreadPoolExecutor(
+    max_workers=4,
+    thread_name_prefix="source-rag",
+)
 _VALID_PATH = re.compile(r"^(?:muaser/muaser_p\d{3}|einstein/einstein_p\d{3})\.png$")
 
 SOURCE_NAMES = {
@@ -487,6 +495,24 @@ def section_metadata_from_matches(
     return None
 
 
+def _execute_source_search_rpc(
+    supabase_client: Any,
+    candidate: str,
+    rpc_name: str,
+    source_filters: List[str],
+    match_count: int,
+) -> Any:
+    """Execute one source search RPC; safe to schedule in the bounded pool."""
+    return supabase_client.rpc(
+        rpc_name,
+        {
+            "query_text": candidate,
+            "match_count": match_count,
+            "source_code_filters": source_filters,
+        },
+    ).execute()
+
+
 def search_source_questions(
     supabase_client: Any,
     query_text: str,
@@ -549,78 +575,86 @@ def search_source_questions(
     non_verbal_rows: Dict[Any, Dict[str, Any]] = {}
     sequence = 0
 
-    for candidate in queries:
-        # Question retrieval misses the independent passage records. Search both
-        # indexes for every OCR fragment, then rank their combined evidence before
-        # limiting the context. This avoids five weaker question rows crowding out
-        # the exact standalone passage.
-        rpc_searches = (
-            ("search_qudrat_questions_for_sources_v2", list(SEARCH_SOURCE_CODES)),
-            ("search_qudrat_passages_for_sources_v1", ["ihab_verbal"]),
+    # Submit every candidate/index lookup up front. Consume completed futures
+    # in the original candidate/RPC order below so scoring, sequence numbers,
+    # first-seen tie breaks, and final ranking remain byte-for-byte equivalent.
+    rpc_searches = (
+        ("search_qudrat_questions_for_sources_v2", list(SEARCH_SOURCE_CODES)),
+        ("search_qudrat_passages_for_sources_v1", ["ihab_verbal"]),
+    )
+    search_tasks = [
+        (
+            candidate,
+            rpc_name,
+            _SEARCH_RPC_EXECUTOR.submit(
+                _execute_source_search_rpc,
+                supabase_client,
+                candidate,
+                rpc_name,
+                source_filters,
+                safe_count,
+            ),
         )
-        for rpc_name, source_filters in rpc_searches:
-            try:
-                response = supabase_client.rpc(
-                    rpc_name,
-                    {
-                        "query_text": candidate,
-                        "match_count": safe_count,
-                        "source_code_filters": source_filters,
-                    },
-                ).execute()
-                rows = getattr(response, "data", None)
-                if not isinstance(rows, list) or not rows:
+        for candidate in queries
+        for rpc_name, source_filters in rpc_searches
+    ]
+
+    for candidate, rpc_name, future in search_tasks:
+        try:
+            response = future.result()
+            rows = getattr(response, "data", None)
+            if not isinstance(rows, list) or not rows:
+                continue
+
+            groups_for_candidate: Dict[Any, List[Dict[str, Any]]] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                sequence += 1
+                group_key = _verbal_group_key(row)
+                if group_key is None:
+                    row_key = ("other", row.get("id") or row.get("source_page_id") or sequence)
+                    non_verbal_rows.setdefault(row_key, row)
                     continue
 
-                groups_for_candidate: Dict[Any, List[Dict[str, Any]]] = {}
-                for row in rows:
-                    if not isinstance(row, dict):
-                        continue
-                    sequence += 1
-                    group_key = _verbal_group_key(row)
-                    if group_key is None:
-                        row_key = ("other", row.get("id") or row.get("source_page_id") or sequence)
-                        non_verbal_rows.setdefault(row_key, row)
-                        continue
+                groups_for_candidate.setdefault(group_key, []).append(row)
+                unique_id = row.get("id")
+                if unique_id is None:
+                    unique_id = row.get("passage_id")
+                if unique_id is None:
+                    unique_id = row.get("source_page_id")
+                row_key = (group_key, unique_id if unique_id is not None else sequence)
+                rows_by_key.setdefault(row_key, row)
 
-                    groups_for_candidate.setdefault(group_key, []).append(row)
-                    unique_id = row.get("id")
-                    if unique_id is None:
-                        unique_id = row.get("passage_id")
-                    if unique_id is None:
-                        unique_id = row.get("source_page_id")
-                    row_key = (group_key, unique_id if unique_id is not None else sequence)
-                    rows_by_key.setdefault(row_key, row)
+            candidate_weight = min(
+                1.5,
+                0.75 + len(_informative_tokens(candidate)) / 12.0,
+            )
+            for group_key, group_rows in groups_for_candidate.items():
+                group_hits[group_key] = group_hits.get(group_key, 0) + 1
+                group_first_seen.setdefault(group_key, sequence)
 
-                candidate_weight = min(
-                    1.5,
-                    0.75 + len(_informative_tokens(candidate)) / 12.0,
+                # A section wins because its saved passage/question text
+                # overlaps the OCR body, not because a generic heading or
+                # coincidentally matching section number retrieved several rows.
+                best_similarity = max(
+                    _candidate_similarity(candidate, row)
+                    for row in group_rows
                 )
-                for group_key, group_rows in groups_for_candidate.items():
-                    group_hits[group_key] = group_hits.get(group_key, 0) + 1
-                    group_first_seen.setdefault(group_key, sequence)
-
-                    # A section wins because its saved passage/question text
-                    # overlaps the OCR body, not because a generic heading or
-                    # coincidentally matching section number retrieved several rows.
-                    best_similarity = max(
-                        _candidate_similarity(candidate, row)
-                        for row in group_rows
+                if best_similarity >= 0.45:
+                    group_scores[group_key] = (
+                        group_scores.get(group_key, 0.0)
+                        + best_similarity * candidate_weight
                     )
-                    if best_similarity >= 0.45:
-                        group_scores[group_key] = (
-                            group_scores.get(group_key, 0.0)
-                            + best_similarity * candidate_weight
-                        )
-                        group_strong_hits[group_key] = (
-                            group_strong_hits.get(group_key, 0) + 1
-                        )
-            except Exception as exc:
-                logger.warning(
-                    "Source-aware %s search failed (%s)",
-                    "passage" if "passages" in rpc_name else "question",
-                    type(exc).__name__,
-                )
+                    group_strong_hits[group_key] = (
+                        group_strong_hits.get(group_key, 0) + 1
+                    )
+        except Exception as exc:
+            logger.warning(
+                "Source-aware %s search failed (%s)",
+                "passage" if "passages" in rpc_name else "question",
+                type(exc).__name__,
+            )
 
     # Restore passage-level candidates that may have been crowded out by
     # multiple question rows from an older duplicate page.
