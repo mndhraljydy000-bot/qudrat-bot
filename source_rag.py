@@ -225,6 +225,8 @@ def _keep_best_verbal_section(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]
 def _load_verbal_passage_rows(supabase_client: Any) -> List[Dict[str, Any]]:
     """Load the small, static verbal passage index once per bot process."""
     global _PASSAGE_CACHE
+    if not callable(getattr(supabase_client, "table", None)):
+        return []
     with _PASSAGE_CACHE_LOCK:
         if _PASSAGE_CACHE is not None:
             return _PASSAGE_CACHE
@@ -247,7 +249,7 @@ def _load_verbal_passage_rows(supabase_client: Any) -> List[Dict[str, Any]]:
                 "Verbal passage index read failed (%s)",
                 type(exc).__name__,
             )
-            _PASSAGE_CACHE = []
+            return []
         return _PASSAGE_CACHE
 
 
