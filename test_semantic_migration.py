@@ -123,6 +123,14 @@ class PreparedSemanticMigrationTests(unittest.TestCase):
         self.assertIsInstance(fallback, ast.Name)
         self.assertEqual(fallback.id, "GEMINI_MODEL")
 
+
+    def test_live_evaluation_runner_is_also_locked_to_flash_lite(self):
+        runner = Path(__file__).parent / "scripts" / "gemini_live_eval.py"
+        source = runner.read_text(encoding="utf-8")
+        self.assertIn('model = "gemini-3.5-flash-lite"', source)
+        self.assertIn("fallback = model", source)
+        self.assertNotIn('os.environ.get("GEMINI_MODEL"', source)
+
     def test_answer_and_source_tables_are_not_deleted_or_rewritten(self):
         self.assertNotRegex(self.sql, r"(?im)^\s*(DROP|TRUNCATE|DELETE)\s")
         self.assertIn("UPDATE public.questions AS target", self.sql)
