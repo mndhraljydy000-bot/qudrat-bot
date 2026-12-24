@@ -320,6 +320,28 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     if marker:
         return _label_to_index(marker.group(1))
 
+    # Gemini may state the option text after an answer marker instead of
+    # repeating the option letter, e.g. "الإجابة الصحيحة هي: القيمة الثانية أكبر".
+    answer_text_marker = re.search(
+        r"(?:الإجابة|الجواب|الاختيار|الخيار)\s*"
+        r"(?:(?:الصحيحة|الصحيح|النهائية|النهائي)\s*)?"
+        r"(?:(?:هي|هو|تكون)\s*)?(?:[:=]\s*)?",
+        plain,
+        re.IGNORECASE,
+    )
+    if answer_text_marker:
+        marked_answer = normalize(plain[answer_text_marker.end():])
+        marked_matches = []
+        for index, option in enumerate(options):
+            value = normalize(option)
+            if value and marked_answer.startswith(value):
+                marked_matches.append((len(value), index))
+        if marked_matches:
+            longest = max(length for length, _ in marked_matches)
+            indexes = {index for length, index in marked_matches if length == longest}
+            if len(indexes) == 1:
+                return next(iter(indexes))
+
     # Some valid source-style answers start directly with the selected option
     # text, then provide calculations without repeating a letter.
     normalized_plain = normalize(plain)
