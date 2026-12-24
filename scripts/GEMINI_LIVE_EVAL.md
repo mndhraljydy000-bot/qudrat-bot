@@ -20,6 +20,18 @@ the Telegram application entry point.
   `einstein#641` and `muaser#2187`. This is a report-only safeguard; it does not update
   either source record.
 
+## Deterministic arithmetic guard
+
+The bot now has a strict exact-arithmetic path for fully textual two-value comparison
+questions. It evaluates only numeric constants and the basic operators +, -, ×, ÷,
+and parentheses using rational arithmetic, so decimal zeroes are preserved exactly.
+It returns a letter only when the four option labels and their meanings can be matched
+unambiguously. It declines variables, image-dependent questions, missing values,
+unsupported operations, ambiguous options, and invalid expressions. In these safe
+cases it skips the Gemini request entirely; all other questions continue through the
+normal Gemini/RAG path. The live evaluation report labels each answer as
+`deterministic` or `gemini` so the two methods are not conflated.
+
 ## Safety properties
 
 - Supabase access is read-only: SELECT, the existing read-only question-search RPC, and
