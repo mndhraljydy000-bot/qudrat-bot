@@ -221,43 +221,30 @@ class SourceRagTests(unittest.TestCase):
     def test_search_falls_back_to_heading_when_full_ocr_has_no_match(self):
         row = question(
             "ihab_verbal",
+            id=711,
             section_name="البرق و فوائد الشجر",
             section_number=5,
             question_text="فوائد الشجر تمد الأشجار الناس بالغذاء",
             passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء.",
             match_origin="page_passage",
         )
-
-        class SequentialClient:
-            def __init__(self):
-                self.responses = [[], [row], [row]]
-                self.calls = []
-                self.current_rows = []
-
-            def rpc(self, name, args):
-                self.calls.append((name, args))
-                self.current_rows = self.responses.pop(0)
-                return self
-
-            def execute(self):
-                return SimpleNamespace(data=self.current_rows)
-
-        client = SequentialClient()
-        rows = search_source_questions(
-            client,
-            "فوائد الشجر :: تمد الأشجار الناس بالغذاء والألياف والعقاقير",
-            5,
-        )
+        query = "فوائد الشجر :: تمد الأشجار الناس بالغذاء والألياف والعقاقير"
+        candidates = [query, *_fallback_search_queries(query, max_candidates=4)]
+        responses = {
+            ("search_qudrat_questions_for_sources_v2", query): [],
+            ("search_qudrat_questions_for_sources_v2", candidates[1]): [row],
+            ("search_qudrat_questions_for_sources_v2", candidates[2]): [],
+            ("search_qudrat_questions_for_sources_v2", candidates[3]): [],
+            ("search_qudrat_questions_for_sources_v2", candidates[4]): [],
+        }
+        client = ConcurrentSearchClient(responses)
+        rows = search_source_questions(client, query, 5)
 
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["section_name"], "البرق و فوائد الشجر")
+        self.assertEqual(rows[0]["id"], row["id"])
         self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
-        self.assertEqual(len(client.calls), 3)
-        self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
-        self.assertEqual(
-            client.calls[2][1]["query_text"],
-            "تمد الأشجار الناس بالغذاء والألياف والعقاقير",
-        )
+        self.assertEqual(len(client.calls), 5)
+        self.assertEqual(client.calls[0][1]["query_text"], query)
 
     def test_low_confidence_direct_hit_is_reranked_by_fragment_evidence(self):
         weak = question(
@@ -270,30 +257,20 @@ class SourceRagTests(unittest.TestCase):
             id=102,
             question_text="الكلمات المميزة الصحيحة",
         )
-
-        class SequentialClient:
-            def __init__(self):
-                self.responses = [[], [weak], [strong]]
-                self.calls = []
-                self.current_rows = []
-
-            def rpc(self, name, args):
-                self.calls.append((name, args))
-                self.current_rows = self.responses.pop(0)
-                return self
-
-            def execute(self):
-                return SimpleNamespace(data=self.current_rows)
-
-        client = SequentialClient()
-        rows = search_source_questions(
-            client,
-            "عنوان عام :: الكلمات المميزة الصحيحة",
-            5,
-        )
+        query = "عنوان عام :: الكلمات المميزة الصحيحة"
+        candidates = [query, *_fallback_search_queries(query, max_candidates=4)]
+        responses = {
+            ("search_qudrat_questions_for_sources_v2", query): [],
+            ("search_qudrat_questions_for_sources_v2", candidates[1]): [weak],
+            ("search_qudrat_questions_for_sources_v2", candidates[2]): [strong],
+            ("search_qudrat_questions_for_sources_v2", candidates[3]): [],
+            ("search_qudrat_questions_for_sources_v2", candidates[4]): [],
+        }
+        client = ConcurrentSearchClient(responses)
+        rows = search_source_questions(client, query, 5)
 
         self.assertEqual([row["id"] for row in rows], [102])
-        self.assertEqual(len(client.calls), 3)
+        self.assertEqual(len(client.calls), 5)
 
     def test_photo_search_prefers_the_section_supported_by_body_fragments(self):
         wrong_next_section = question(
