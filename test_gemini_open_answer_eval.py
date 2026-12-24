@@ -1,0 +1,154 @@
+import unittest
+from fractions import Fraction
+
+from scripts.gemini_open_answer_eval import (
+    build_open_answer_sample,
+    classify_open_answer,
+    extract_response_value,
+    is_open_answer_row,
+    make_open_answer_prompt,
+    parse_expected_open_answer,
+    parse_fraction,
+)
+
+
+class GeminiOpenAnswerEvaluationTests(unittest.TestCase):
+    def row(self, record_id, subcategory, answer="7", explanation="شرح محفوظ"):
+        return {
+            "id": record_id,
+            "source_page_id": 99,
+            "question_text": "احسب الناتج",
+            "options": [],
+            "stored_answer": answer,
+            "explanation": explanation,
+            "subcategory": subcategory,
+            "needs_image": False,
+            "incomplete": False,
+        }
+
+    def test_parse_arabic_decimal_as_exact_fraction(self):
+        self.assertEqual(parse_fraction("٥٤,٣٢١"), Fraction(54321, 1000))
+        self.assertEqual(parse_fraction("٠,١١١١"), Fraction(1111, 10000))
+
+    def test_parse_numeric_expected_answer(self):
+        self.assertEqual(
+            parse_expected_open_answer("٢,٥"),
+            {"kind": "number", "value": Fraction(5, 2)},
+        )
+
+    def test_parse_variable_assignment_expected_answer(self):
+        self.assertEqual(
+            parse_expected_open_answer("س = ٤"),
+            {"kind": "relation", "variable": "س", "operator": "=", "value": Fraction(4)},
+        )
+
+    def test_parse_inequality_expected_answer(self):
+        self.assertEqual(
+            parse_expected_open_answer("ص ≤ ٢"),
+            {"kind": "relation", "variable": "ص", "operator": "≤", "value": Fraction(2)},
+        )
+
+    def test_declines_expression_with_unresolved_variable(self):
+        self.assertIsNone(parse_expected_open_answer("11 / (10 س)"))
+
+    def test_only_empty_option_arrays_are_open_answer_items(self):
+        self.assertTrue(is_open_answer_row(self.row(1, "arithmetic")))
+        mcq = self.row(2, "arithmetic")
+        mcq["options"] = ["أ", "ب", "ج", "د"]
+        self.assertFalse(is_open_answer_row(mcq))
+
+    def test_incomplete_or_missing_answer_rows_are_excluded(self):
+        row = self.row(1, "algebra")
+        row["incomplete"] = True
+        self.assertFalse(is_open_answer_row(row))
+        row = self.row(2, "algebra", answer="")
+        self.assertFalse(is_open_answer_row(row))
+
+    def test_prompt_asks_for_open_answer_without_inventing_choices(self):
+        prompt = make_open_answer_prompt(self.row(1, "arithmetic"))
+        self.assertIn("إجابة مفتوحة", prompt)
+        self.assertIn("الإجابة النهائية:", prompt)
+        self.assertNotIn("الخيار أ", prompt)
+
+    def test_extract_final_numeric_answer_marker(self):
+        expected = {"kind": "number", "value": Fraction(5, 2)}
+        response = "الإجابة النهائية: ٢,٥\nالشرح: ١ + ١,٥ = ٢,٥"
+        self.assertEqual(extract_response_value(response, expected), Fraction(5, 2))
+
+    def test_final_answer_marker_ignores_later_intermediate_numbers(self):
+        expected = {"kind": "number", "value": Fraction(4)}
+        response = "الإجابة النهائية: ٤\nالشرح: المثال السابق كان ١٢ ثم ٣ ثم ٤"
+        self.assertEqual(extract_response_value(response, expected), Fraction(4))
+
+    def test_extracts_matching_variable_relation(self):
+        expected = {
+            "kind": "relation",
+            "variable": "س",
+            "operator": "=",
+            "value": Fraction(4),
+        }
+        response = "نحل المعادلة فنحصل على س = ٤"
+        self.assertEqual(
+            extract_response_value(response, expected),
+            ("س", "=", Fraction(4)),
+        )
+
+    def test_unlabelled_number_is_not_enough_to_confirm_inequality(self):
+        expected = {
+            "kind": "relation",
+            "variable": "ص",
+            "operator": "≤",
+            "value": Fraction(2),
+        }
+        response = "الناتج العددي هو ٢"
+        self.assertEqual(classify_open_answer(response, expected), "unclear")
+
+    def test_classify_numeric_answers(self):
+        expected = {"kind": "number", "value": Fraction(7)}
+        self.assertEqual(classify_open_answer("الإجابة النهائية: ٧", expected), "correct")
+        self.assertEqual(classify_open_answer("الإجابة النهائية: ٨", expected), "wrong")
+        self.assertEqual(classify_open_answer("لا يمكن تحديد الناتج", expected), "unclear")
+
+    def test_classify_variable_relations(self):
+        expected = {
+            "kind": "relation",
+            "variable": "س",
+            "operator": ">",
+            "value": Fraction(9),
+        }
+        self.assertEqual(classify_open_answer("س > ٩", expected), "correct")
+        self.assertEqual(classify_open_answer("س < ٩", expected), "wrong")
+        self.assertEqual(classify_open_answer("الناتج هو ٩", expected), "unclear")
+
+    def test_builds_balanced_sample_and_includes_missing_explanations(self):
+        rows = []
+        pages = {99: {"source_code": "einstein"}}
+        record_id = 1
+        for _ in range(12):
+            rows.append(self.row(record_id, "algebra", answer="س = 4"))
+            record_id += 1
+        for _ in range(8):
+            rows.append(self.row(record_id, "arithmetic", answer="7", explanation="شرح"))
+            record_id += 1
+        for _ in range(4):
+            rows.append(self.row(record_id, "arithmetic", answer="7", explanation=None))
+            record_id += 1
+
+        sample = build_open_answer_sample(rows, pages)
+        self.assertEqual(len(sample), 24)
+        self.assertEqual(sum(row["subcategory"] == "algebra" for row in sample), 12)
+        self.assertEqual(sum(row["subcategory"] == "arithmetic" for row in sample), 12)
+        self.assertEqual(sum(not row.get("explanation") for row in sample), 4)
+        self.assertTrue(all(row["options"] == [] for row in sample))
+
+    def test_sample_ignores_rows_from_other_books(self):
+        rows = []
+        pages = {99: {"source_code": "muaser"}}
+        for record_id in range(1, 25):
+            rows.append(self.row(record_id, "algebra", answer="س = 4"))
+        with self.assertRaises(RuntimeError):
+            build_open_answer_sample(rows, pages)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
