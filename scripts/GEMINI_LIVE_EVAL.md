@@ -22,6 +22,20 @@ but does not import the Telegram application entry point.
 - Two independently established source-key conflicts are classified as gold_key_review,
   not as Gemini errors: einstein#641 and muaser#2187. This is report-only.
 
+## Separate open-answer benchmark
+
+A second runner, `scripts/gemini_open_answer_eval.py`, covers the Einstein exercises that have
+no answer options. It selects 24 items: 12 algebra, 8 arithmetic with saved explanations, and
+4 arithmetic without saved explanations. It accepts only numeric answers or simple one-variable
+relations that can be compared exactly; unsupported expressions are excluded from the sample.
+Arabic numerals, decimal commas, fractions, and inequalities are normalized conservatively.
+An answer that cannot be parsed safely is marked unclear rather than counted as wrong or correct.
+
+This open-answer runner has unit coverage but has **not yet had a separate live Gemini run**.
+The temporary Render service selects its mode through the private `EVALUATION_MODE` variable:
+`multiple_choice` by default or `open_answer`. Both require the same authenticated manual
+`POST /run` trigger; service restart and health checks never start either evaluation.
+
 ## Evaluation fidelity
 
 - The model-facing prompt and retrieval query are separate. RAG receives the original question
