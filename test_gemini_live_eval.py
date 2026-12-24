@@ -173,6 +173,22 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         )
         self.assertTrue(requires_source_page_image({"needs_image": True, "question_text": "ما قيمة س"}))
 
+    def test_einstein_geometry_forces_exact_page_image_even_without_flag(self):
+        self.assertTrue(
+            requires_source_page_image(
+                {"subcategory": "geometry", "question_text": "أوجد قيمة س", "needs_image": False},
+                "einstein",
+            )
+        )
+
+    def test_textual_moaser_geometry_does_not_force_image_without_evidence(self):
+        self.assertFalse(
+            requires_source_page_image(
+                {"subcategory": "geometry", "question_text": "احسب محيط المستطيل", "needs_image": False},
+                "muaser",
+            )
+        )
+
     def test_text_only_question_does_not_force_source_page_image(self):
         self.assertFalse(
             requires_source_page_image({"question_text": "احسب 5 + 7", "needs_image": False})
