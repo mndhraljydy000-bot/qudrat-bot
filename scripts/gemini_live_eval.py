@@ -80,20 +80,30 @@ def normalize_option_text(value: Any) -> str:
 
 
 def normalize_choice_match(value: Any) -> str:
-    """Normalize answer-option text while preserving mathematical operators."""
+    """Normalize option text consistently while preserving math operators."""
     text = unicodedata.normalize("NFKC", str(value or "")).casefold()
-    text = text.replace("\u200e", " ").replace("\u200f", " ")
+    text = text.replace("\\u200e", " ").replace("\\u200f", " ")
     text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
     text = text.replace("×", "*").replace("✕", "*").replace("÷", "/")
     text = text.replace("−", "-").replace("–", "-").replace("—", "-")
+    normalized = []
+    for char in text:
+        if unicodedata.category(char) in {"Mn", "Me"} or char == "ـ":
+            continue
+        if char in "أإآٱ":
+            char = "ا"
+        elif char == "ى":
+            char = "ي"
+        normalized.append(char)
+    text = "".join(normalized)
     text = re.sub(
-        r"^\s*(?:[أإآاابجدد]|[A-Da-d])\s*[).:：\-]?\s+",
+        r"^\\s*(?:[أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]?\\s+",
         "",
         text,
         count=1,
         flags=re.IGNORECASE,
     )
-    tokens = re.findall(r"[a-z0-9\u0600-\u06ff]+|[+\-*/^=]", text)
+    tokens = re.findall(r"[a-z0-9\\u0600-\\u06ff]+|[+\\-*/^=]", text)
     return " ".join(tokens)
 
 
@@ -362,7 +372,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
             return None
         matches = []
         for index, option in enumerate(options):
-            value = normalize_choice_match(normalize_option_text(option))
+            value = normalize_choice_match(option)
             if value and (
                 normalized_candidate == value
                 or normalized_candidate.startswith(value + " ")
