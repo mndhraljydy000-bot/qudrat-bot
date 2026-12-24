@@ -2,46 +2,86 @@ name: Einstein open-answer live evaluation
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - test/gemini-live-eval-20261224
+    paths:
+      - '.github/workflows/open-answer-live-eval.yml'
+      - 'scripts/gemini_open_answer_eval.py'
 
 permissions:
   contents: read
 
+# Share the same queue as the 90-question test so Gemini requests never overlap.
 concurrency:
-  group: einstein-open-answer-live-evaluation
+  group: gemini-live-evaluation
   cancel-in-progress: false
 
 jobs:
-  trigger:
+  evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 120
     steps:
-      - name: Verify trigger token is configured
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile without making API calls
+        run: |
+          python -m py_compile scripts/gemini_open_answer_eval.py scripts/gemini_live_eval.py
+
+      - name: Check credentials and zero-cost authorization
+        id: preflight
         env:
-          EVALUATION_TRIGGER_TOKEN: ${{ secrets.EVALUATION_TRIGGER_TOKEN }}
+          HAS_SUPABASE_URL: ${{ secrets.SUPABASE_URL != '' }}
+          HAS_SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET != '' }}
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY != '' || secrets.GEMINI_API_KEYS != '' }}
+          FREE_TIER_CONFIRMED: ${{ vars.GEMINI_FREE_TIER_CONFIRMED }}
         shell: bash
         run: |
-          if [[ -z "$EVALUATION_TRIGGER_TOKEN" ]]; then
-            echo "::error::Add the EVALUATION_TRIGGER_TOKEN repository secret before running this workflow."
-            exit 1
+          missing=()
+          [[ "$HAS_SUPABASE_URL" == "true" ]] || missing+=("SUPABASE_URL")
+          [[ "$HAS_SUPABASE_SECRET" == "true" ]] || missing+=("SUPABASE_SECRET")
+          [[ "$HAS_GEMINI_KEY" == "true" ]] || missing+=("GEMINI_API_KEY or GEMINI_API_KEYS")
+          if [[ "$FREE_TIER_CONFIRMED" != "true" ]]; then
+            missing+=("repository variable GEMINI_FREE_TIER_CONFIRMED=true")
           fi
 
-      - name: Start one read-only 24-question run on the isolated Render service
-        env:
-          EVALUATION_URL: https://qudrat-gemini-live-eval-temp-jtl6.onrender.com
-          EVALUATION_TRIGGER_TOKEN: ${{ secrets.EVALUATION_TRIGGER_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          response="$(curl --silent --show-error --fail-with-body \
-            --max-time 25 \
-            -X POST "$EVALUATION_URL/run" \
-            -H "X-Evaluation-Trigger-Token: $EVALUATION_TRIGGER_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d '{}')"
-          printf 'Render response: %s\n' "$response"
-          if ! grep -q '"status"[[:space:]]*:[[:space:]]*"started"' <<< "$response"; then
-            echo "::error::Render did not confirm that the evaluation started."
-            exit 1
+          if (( ${#missing[@]} > 0 )); then
+            echo "run_test=false" >> "$GITHUB_OUTPUT"
+            echo "The open-answer live test was safely skipped. Missing prerequisites:"
+            printf ' - %s\\n' "${missing[@]}"
+            {
+              echo "## Open-answer live test skipped"
+              echo "No Gemini or Supabase request was made."
+              echo "Missing prerequisites:"
+              printf -- '- %s\\n' "${missing[@]}"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          echo "The read-only open-answer benchmark has started on Render."
-          echo "Gemini and Supabase credentials remain in Render and are not sent to GitHub."
+
+          echo "run_test=true" >> "$GITHUB_OUTPUT"
+          echo "All prerequisites are present. Open-answer test is authorized."
+
+      - name: Install bot dependencies
+        if: steps.preflight.outputs.run_test == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run 24-question open-answer evaluation
+        if: steps.preflight.outputs.run_test == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          GEMINI_FALLBACK_MODEL: gemini-3.5-flash-lite
+          GEMINI_FREE_TIER_CONFIRMED: "true"
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/gemini_open_answer_eval.py
