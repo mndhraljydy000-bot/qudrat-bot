@@ -7,10 +7,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
-import sys
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from supabase import create_client
 
@@ -25,6 +23,7 @@ from semantic_embeddings import (
 MODEL = DEFAULT_EMBEDDING_MODEL
 BATCH_SIZE = 16
 PAGE_SIZE = 200
+MAX_BATCH_CHARS = 6_000
 TABLE_FIELDS = {
     "questions": (
         "id,question_text,options,source_file,category,subcategory,"
@@ -48,6 +47,7 @@ def _pages(client: Any, table: str, columns: str) -> List[Dict[str, Any]]:
         response = (
             client.table(table)
             .select(columns)
+            .order("id")
             .range(offset, offset + PAGE_SIZE - 1)
             .execute()
         )
@@ -193,6 +193,37 @@ def _prepare_all(client: Any) -> Dict[str, List[Dict[str, Any]]]:
     return output
 
 
+def _iter_embedding_batches(
+    documents: List[Dict[str, Any]],
+    max_items: int,
+    max_chars: int = MAX_BATCH_CHARS,
+) -> Iterator[List[Dict[str, Any]]]:
+    """Keep total text under Gemini Embedding 2's 8,192-token request limit."""
+    batch: List[Dict[str, Any]] = []
+    batch_chars = 0
+    for document in documents:
+        text_chars = (
+            len(str(document.get("title") or ""))
+            + len(str(document.get("body") or ""))
+            + 32
+        )
+        if text_chars > max_chars:
+            raise ValueError(
+                "One source document exceeds the safe embedding request budget; "
+                "split or review it before embedding."
+            )
+        if batch and (
+            len(batch) >= max_items or batch_chars + text_chars > max_chars
+        ):
+            yield batch
+            batch = []
+            batch_chars = 0
+        batch.append(document)
+        batch_chars += text_chars
+    if batch:
+        yield batch
+
+
 def _backfill_table(
     client: Any,
     key_pool: GeminiKeyPool,
@@ -201,8 +232,7 @@ def _backfill_table(
     batch_size: int,
 ) -> int:
     written = 0
-    for offset in range(0, len(documents), batch_size):
-        batch = documents[offset : offset + batch_size]
+    for batch in _iter_embedding_batches(documents, batch_size):
         vectors = embed_documents(
             [(item["title"], item["body"]) for item in batch],
             key_pool,
