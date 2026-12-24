@@ -1,4 +1,6 @@
+import ast
 import unittest
+from pathlib import Path
 
 from quantitative_verifier import solve_simple_numeric_comparison
 
@@ -102,6 +104,32 @@ class NumericComparisonVerifierTests(unittest.TestCase):
                 self.question("5 × 4", "10", options)
             )
         )
+
+    def test_bot_skips_gemini_for_a_fully_textual_exact_comparison(self):
+        tree = ast.parse(Path("bot.py").read_text(encoding="utf-8"))
+        function = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "ask_gemini"
+        )
+
+        def unexpected_gemini_call(*args, **kwargs):
+            raise AssertionError("Gemini should not be called for an exact numeric comparison")
+
+        namespace = {
+            "solve_simple_numeric_comparison": solve_simple_numeric_comparison,
+            "sanitize_telegram_html": lambda value: value,
+            "generate_gemini_content": unexpected_gemini_call,
+        }
+        exec(
+            compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"),
+            namespace,
+        )
+        answer = namespace["ask_gemini"](
+            self.question("0,2 × 0,2 × 0,002", "0,000008")
+        )
+        self.assertIn("الإجابة الصحيحة: أ)", answer)
+        self.assertIn("0.00008", answer)
+        self.assertIn("0.000008", answer)
 
     def test_code_like_expression_is_rejected(self):
         self.assertIsNone(
