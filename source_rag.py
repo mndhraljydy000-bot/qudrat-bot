@@ -132,7 +132,6 @@ def _question_candidate_similarity(candidate: str, row: Dict[str, Any]) -> float
 
 def _rank_retrieved_questions(
     candidate_results: List[Tuple[str, List[Dict[str, Any]]]],
-    original_query: str,
     limit: int,
 ) -> List[Dict[str, Any]]:
     """Merge fallback searches and rank each record by independent textual evidence."""
@@ -189,9 +188,10 @@ def _rank_retrieved_questions(
     ranked = sorted(
         records.values(),
         key=lambda state: (
-            -state["full_query_score"],
+            -(1 if state["full_query_score"] >= 0.98 else 0),
             -len(state["strong_candidates"]),
             -state["weighted_score"],
+            -state["full_query_score"],
             -state["best_score"],
             state["first_seen"],
         ),
@@ -704,11 +704,11 @@ def search_source_questions(
             if isinstance(direct_rows, list) and direct_rows:
                 candidate_results.append((queries[0], direct_rows))
                 direct_ranked = _rank_retrieved_questions(
-                    candidate_results, query_text, safe_count
+                    candidate_results, safe_count
                 )
                 if direct_ranked and float(
                     direct_ranked[0].get("retrieval_match_score") or 0
-                ) >= 0.80:
+                ) >= 0.98:
                     return _attach_verbal_source_metadata(
                         supabase_client, direct_ranked
                     )
@@ -737,7 +737,7 @@ def search_source_questions(
                 )
 
         ranked = _rank_retrieved_questions(
-            candidate_results, query_text, safe_count
+            candidate_results, safe_count
         )
         return _attach_verbal_source_metadata(supabase_client, ranked) if ranked else []
 
