@@ -43,6 +43,7 @@ SOURCES = ("einstein", "muaser", "ihab_verbal")
 KNOWN_SOURCE_KEY_CONFLICTS = {
     ("einstein", 641): "Five favorable cards out of 15 means 1/3 (option A), not 5/12 (stored B).",
     ("muaser", 2187): "Option A has exactly one solution; option B reduces to 5 = -4.",
+    ("einstein", 872): "stored_answer text maps to option C, but the saved explanation ends with option label A; internal source-answer conflict needs review.",
 }
 LETTERS = ("أ", "ب", "ج", "د")
 ARABIC_LETTERS = {"أ": 0, "ا": 0, "إ": 0, "آ": 0, "ب": 1, "ج": 2, "د": 3}
@@ -329,6 +330,9 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     """Read explicit final answer markers across the full response."""
     original = str(answer or "")
     plain = html.unescape(re.sub(r"<[^>]+>", " ", original))
+    # Gemini may use Markdown bold/code around the final answer label.
+    # Remove only common formatting wrappers; keep mathematical operators.
+    plain = plain.replace("**", "").replace("__", "").replace("`", "")
     plain = plain.replace("\u200e", " ").replace("\u200f", " ")
     plain = re.sub(r"[\t\r]+", " ", plain)
     plain = re.sub(r"[ ]+", " ", plain).strip()
