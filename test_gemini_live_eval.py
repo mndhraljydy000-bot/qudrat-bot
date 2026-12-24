@@ -222,6 +222,16 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         self.assertNotIn("الخيارات", make_retrieval_query(row))
         self.assertNotIn("أجب", make_retrieval_query(row))
 
+    def test_retrieval_query_preserves_unlabelled_options_starting_with_alif(self):
+        row = {
+            "question_text": "اختر المفردة الشاذة:",
+            "options": ["نشاط", "خمول", "هدوء", "اقتدار"],
+        }
+        self.assertEqual(
+            make_retrieval_query(row),
+            "اختر المفردة الشاذة: نشاط خمول هدوء اقتدار",
+        )
+
     def test_does_not_guess_when_no_final_choice_is_present(self):
         self.assertIsNone(
             detect_answer("نقارن الخيارات ونحتاج إلى مراجعة المعطيات.", self.options)
