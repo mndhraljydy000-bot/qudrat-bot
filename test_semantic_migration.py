@@ -101,7 +101,7 @@ class PreparedSemanticMigrationTests(unittest.TestCase):
         self.assertIn("jsonb_array_length(item.value->'embedding') <> 768", self.sql)
 
     def test_answer_and_source_tables_are_not_deleted_or_rewritten(self):
-        self.assertNotRegex(self.sql, r"(?im)^\\s*(DROP|TRUNCATE|DELETE)\\s")
+        self.assertNotRegex(self.sql, r"(?im)^\s*(DROP|TRUNCATE|DELETE)\s")
         self.assertIn("UPDATE public.questions AS target", self.sql)
         self.assertIn("UPDATE public.passages AS target", self.sql)
         self.assertIn("UPDATE public.rules AS target", self.sql)
