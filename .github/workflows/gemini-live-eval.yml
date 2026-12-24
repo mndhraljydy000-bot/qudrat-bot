@@ -9,6 +9,7 @@ on:
       - '.github/workflows/gemini-live-eval.yml'
       - '.github/workflows/open-answer-live-eval.yml'
       - 'scripts/gemini_open_answer_eval.py'
+      - 'test_*.py'
 
 permissions:
   contents: read
