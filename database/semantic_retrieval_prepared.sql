@@ -60,7 +60,7 @@ BEGIN
   IF EXISTS (
     SELECT 1
     FROM jsonb_array_elements(updates) AS item(value)
-    WHERE jsonb_typeof(item.value->'embedding') <> 'array'
+    WHERE jsonb_typeof(item.value->'embedding') IS DISTINCT FROM 'array'
        OR COALESCE(item.value->>'embedding_model', '') <> 'gemini-embedding-2'
        OR COALESCE(item.value->>'embedding_content_hash', '') = ''
   ) THEN
@@ -121,7 +121,7 @@ $function$;
 
 
 CREATE OR REPLACE FUNCTION public.search_qudrat_questions_semantic_v1(
-  query_vector public.vector(768),
+  query_embedding jsonb,
   match_count integer DEFAULT 8,
   source_code_filters text[] DEFAULT ARRAY['muaser','einstein','ihab_verbal']::text[],
   min_similarity double precision DEFAULT 0.30
@@ -163,7 +163,10 @@ LANGUAGE sql
 STABLE
 SET search_path TO 'pg_catalog', 'public'
 AS $function$
-  WITH allowed_sources AS (
+  WITH vector_input AS (
+    SELECT query_embedding::text::public.vector(768) AS vector_arg.query_vector
+  ),
+  allowed_sources AS (
     SELECT ARRAY(
       SELECT DISTINCT item
       FROM unnest(COALESCE(
@@ -176,11 +179,12 @@ AS $function$
   question_hits AS (
     SELECT
       q.id,
-      (1.0 - (q.embedding <=> query_vector))::double precision AS similarity,
+      (1.0 - (q.embedding <=> vector_arg.query_vector))::double precision AS similarity,
       'semantic_question'::text AS origin
     FROM public.questions q
     JOIN public.source_pages sp ON sp.id = q.source_page_id
     CROSS JOIN allowed_sources allowed
+    CROSS JOIN vector_input vector_arg
     WHERE q.embedding IS NOT NULL
       AND sp.source_code = ANY(allowed.codes)
       AND NOT (
@@ -201,13 +205,13 @@ AS $function$
             AND original.passage_id IS NOT DISTINCT FROM q.passage_id
         )
       )
-    ORDER BY q.embedding <=> query_vector
+    ORDER BY q.embedding <=> vector_arg.query_vector
     LIMIT GREATEST(8, LEAST(COALESCE(match_count, 8) * 4, 40))
   ),
   passage_hits AS (
     SELECT
       q.id,
-      (1.0 - (p.embedding <=> query_vector))::double precision AS similarity,
+      (1.0 - (p.embedding <=> vector_arg.query_vector))::double precision AS similarity,
       'semantic_passage'::text AS origin
     FROM public.passages p
     JOIN public.questions q
@@ -226,7 +230,7 @@ AS $function$
     CROSS JOIN allowed_sources allowed
     WHERE p.embedding IS NOT NULL
       AND sp.source_code = ANY(allowed.codes)
-    ORDER BY p.embedding <=> query_vector
+    ORDER BY p.embedding <=> vector_arg.query_vector
     LIMIT GREATEST(4, LEAST(COALESCE(match_count, 8) * 2, 20))
   ),
   candidate_hits AS (
@@ -290,7 +294,7 @@ $function$;
 
 
 CREATE OR REPLACE FUNCTION public.search_qudrat_rules_semantic_v1(
-  query_vector public.vector(768),
+  vector_arg.query_vector public.vector(768),
   match_count integer DEFAULT 6,
   source_code_filters text[] DEFAULT ARRAY['muaser','einstein']::text[],
   min_similarity double precision DEFAULT 0.30
@@ -311,6 +315,9 @@ LANGUAGE sql
 STABLE
 SET search_path TO 'pg_catalog', 'public'
 AS $function$
+  WITH vector_input AS (
+    SELECT query_embedding::text::public.vector(768) AS query_vector
+  )
   SELECT
     'rule'::text,
     r.id,
@@ -321,40 +328,41 @@ AS $function$
     sp.source_code,
     sp.scan_page,
     sp.audit_status,
-    (1.0 - (r.embedding <=> query_vector))::double precision
+    (1.0 - (r.embedding <=> vector_arg.query_vector))::double precision
   FROM public.rules r
   JOIN public.source_pages sp ON sp.id = r.source_page_id
+  CROSS JOIN vector_input vector_arg
   WHERE r.embedding IS NOT NULL
     AND sp.source_code = ANY(COALESCE(
       source_code_filters,
       ARRAY['muaser','einstein']::text[]
     ))
-    AND (1.0 - (r.embedding <=> query_vector)) >= COALESCE(min_similarity, 0.30)
-  ORDER BY r.embedding <=> query_vector
+    AND (1.0 - (r.embedding <=> vector_arg.query_vector)) >= COALESCE(min_similarity, 0.30)
+  ORDER BY r.embedding <=> vector_arg.query_vector
   LIMIT GREATEST(1, LEAST(COALESCE(match_count, 6), 8));
 $function$;
 
 
 REVOKE ALL ON FUNCTION public.apply_qudrat_embedding_batch_v1(text, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.search_qudrat_questions_semantic_v1(public.vector, integer, text[], double precision) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.search_qudrat_rules_semantic_v1(public.vector, integer, text[], double precision) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.search_qudrat_questions_semantic_v1(jsonb, integer, text[], double precision) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.search_qudrat_rules_semantic_v1(jsonb, integer, text[], double precision) FROM PUBLIC;
 
 DO $permissions$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
     REVOKE ALL ON FUNCTION public.apply_qudrat_embedding_batch_v1(text, jsonb) FROM anon;
-    REVOKE ALL ON FUNCTION public.search_qudrat_questions_semantic_v1(public.vector, integer, text[], double precision) FROM anon;
-    REVOKE ALL ON FUNCTION public.search_qudrat_rules_semantic_v1(public.vector, integer, text[], double precision) FROM anon;
+    REVOKE ALL ON FUNCTION public.search_qudrat_questions_semantic_v1(jsonb, integer, text[], double precision) FROM anon;
+    REVOKE ALL ON FUNCTION public.search_qudrat_rules_semantic_v1(jsonb, integer, text[], double precision) FROM anon;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     REVOKE ALL ON FUNCTION public.apply_qudrat_embedding_batch_v1(text, jsonb) FROM authenticated;
-    REVOKE ALL ON FUNCTION public.search_qudrat_questions_semantic_v1(public.vector, integer, text[], double precision) FROM authenticated;
-    REVOKE ALL ON FUNCTION public.search_qudrat_rules_semantic_v1(public.vector, integer, text[], double precision) FROM authenticated;
+    REVOKE ALL ON FUNCTION public.search_qudrat_questions_semantic_v1(jsonb, integer, text[], double precision) FROM authenticated;
+    REVOKE ALL ON FUNCTION public.search_qudrat_rules_semantic_v1(jsonb, integer, text[], double precision) FROM authenticated;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
     GRANT EXECUTE ON FUNCTION public.apply_qudrat_embedding_batch_v1(text, jsonb) TO service_role;
-    GRANT EXECUTE ON FUNCTION public.search_qudrat_questions_semantic_v1(public.vector, integer, text[], double precision) TO service_role;
-    GRANT EXECUTE ON FUNCTION public.search_qudrat_rules_semantic_v1(public.vector, integer, text[], double precision) TO service_role;
+    GRANT EXECUTE ON FUNCTION public.search_qudrat_questions_semantic_v1(jsonb, integer, text[], double precision) TO service_role;
+    GRANT EXECUTE ON FUNCTION public.search_qudrat_rules_semantic_v1(jsonb, integer, text[], double precision) TO service_role;
   END IF;
 END;
 $permissions$;
