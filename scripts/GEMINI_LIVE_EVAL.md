@@ -1,68 +1,76 @@
 # Live Gemini evaluation runner
 
-This is an isolated evaluation of 90 database-backed questions (30 per source). It calls
-the same Gemini answer-generation functions and RAG helpers as the bot, but does not import
-the Telegram application entry point.
+This is an isolated evaluation of 90 database-backed questions (30 per source). It uses
+the same Gemini answer-generation implementation and source-retrieval helpers as the bot,
+but it does not import the Telegram application entry point.
 
 ## Evaluation fidelity
 
+- The model-facing prompt and retrieval query are now separate. RAG receives only the
+  original question stem plus its choices, without artificial headings or answer instructions
+  that can suppress exact full-text matches.
 - For reading-comprehension items with a NULL `passage_id`, the runner attaches passage
   text linked to the same source page. It does not attach unrelated passages to other verbal
   question types.
-- When the quantitative prompt explicitly depends on a diagram, the runner prioritizes that
-  question's own source-page image ahead of similar-question images and logs whether the
+- When a quantitative question explicitly depends on a diagram, the runner prioritizes that
+  question's own source-page image ahead of similar-question images and records whether the
   exact page image was loaded.
-- Answer extraction checks the complete response for the final explicit choice, rather than
-  relying only on the first sentence. Regression tests cover Arabic and English labels,
-  same-page passage context, and diagram-image selection.
-- Two source answer-key conflicts verified directly from their stored question/options/
-  explanation are classified as `gold_key_review`, not as Gemini errors:
-  `einstein#641` and `muaser#2187`. This is a report-only safeguard; it does not update
-  either source record.
+- Answer extraction checks the entire response and preserves mathematical operators when
+  matching a formula to a saved option. Tests cover Arabic/English labels, source-option
+  wording, formula options, and ambiguous matches.
+- Two independently identified source-answer conflicts are classified as
+  `gold_key_review`, not as model errors: `einstein#641` and `muaser#2187`. This is
+  report-only; neither source record is changed.
 
-## Deterministic arithmetic guard
+## Bot reasoning improvements on the test branch
 
-The bot now has a strict exact-arithmetic path for fully textual two-value comparison
-questions. It evaluates only numeric constants and the basic operators +, -, ×, ÷,
-and parentheses using rational arithmetic, so decimal zeroes are preserved exactly.
-It returns a letter only when the four option labels and their meanings can be matched
-unambiguously. It declines variables, image-dependent questions, missing values,
-unsupported operations, ambiguous options, and invalid expressions. In these safe
-cases it skips the Gemini request entirely; all other questions continue through the
-normal Gemini/RAG path. The live evaluation report labels each answer as
-`deterministic` or `gemini` so the two methods are not conflated.
+- Odd-one-out answers must establish a coherent common property for three choices and explain
+  why the fourth differs. Positive/negative tone alone is not a sufficient grouping rule.
+- Sentence completion, contextual-error, and reading-comprehension questions receive
+  category-specific reasoning instructions.
+- A verbal source answer marked `verified=false` is described as not independently verified,
+  not as automatically unreliable. When the current question and choices truly match the
+  record, its answer and explanation are source evidence to evaluate rather than discard.
+- Fully textual two-value numerical comparisons can use a conservative exact-arithmetic
+  verifier. It skips Gemini only when the arithmetic, options, and comparison are all
+  unambiguous; variables, diagrams, incomplete data, and unsupported expressions are declined.
 
 ## Safety properties
 
-- Supabase access is read-only: SELECT, the existing read-only question-search RPC, and
-  Storage downloads.
+- Supabase access is read-only: SELECT, the existing search RPCs, and Storage downloads.
 - No Telegram client is created, no webhook is touched, and no message is sent.
 - No database rows, schema, or storage objects are written or changed.
-- Logs include record IDs, expected/predicted labels, retrieval/image flags and latency.
-  For non-correct responses only, a short preview (up to 220 characters) is written to the
-  private Render logs to aid debugging. Credentials are never logged.
-- GitHub Actions does not start a live test on a push. It is manual-dispatch only and
-  skips before API calls unless all credentials are present and
-  `GEMINI_FREE_TIER_CONFIRMED` is exactly `true`.
+- Logs include record IDs, answer labels, retrieval/image flags, and latency. For non-correct
+  answers only, a short preview is written to private Render logs to help diagnosis.
+  Credentials are never logged.
+- GitHub Actions does not start a live evaluation on push. It is manual-dispatch only and
+  skips before API calls unless credentials exist and `GEMINI_FREE_TIER_CONFIRMED` is
+  exactly `true`.
 
-## Manual setup
+## Render wrapper: no automatic live run
 
-In the repository's Settings → Secrets and variables → Actions, configure encrypted
-secrets without committing or pasting their values into chat:
+The temporary Render web service starts a health-only web server. A restart or deploy does
+**not** begin a Gemini evaluation. A live run requires a separate authenticated
+`POST /run` request with the `X-Evaluation-Trigger-Token` header, and it can be started
+only once per process. The service returns 404 when the trigger token is absent or incorrect.
+Set `EVALUATION_TRIGGER_TOKEN` as a private Render environment variable only when a
+specific live evaluation has been approved. Never put its value in source control or chat.
+
+The temporary service also remains separate from production. Keep it suspended and remove
+its inherited keys after an approved run. Do not sync or deploy its blueprint merely to
+update code; inspect the Render plan first.
+
+## Manual GitHub Actions setup
+
+In repository Settings → Secrets and variables → Actions, configure encrypted secrets:
 
 - `SUPABASE_URL`
 - `SUPABASE_SECRET`
 - Either `GEMINI_API_KEY` or `GEMINI_API_KEYS`
 
-Before a GitHub live run, set `GEMINI_FREE_TIER_CONFIRMED=true` only after confirming
-that the execution key is constrained to a no-cost quota. The runner checks this before
-any Supabase or Gemini request. A free-tier quota limit can still stop a run.
-
-The temporary Render service in `render.yaml` references the production bot's
-Supabase/Gemini variables through internal `fromService` references. It exposes only
-`/health`; results are written to private Render logs. Keep that service suspended unless
-a separate live evaluation is intentionally approved. Do not copy secret values into GitHub
-or source control.
+Set `GEMINI_FREE_TIER_CONFIRMED=true` only after personally verifying that the execution
+keys use a no-cost quota. The runner checks this before its first Supabase or Gemini request.
+A free-tier quota limit can still stop a run.
 
 The runner makes up to 90 sequential generation requests and pauses between requests.
 Its default model is `gemini-3.5-flash-lite` for both primary and fallback.
