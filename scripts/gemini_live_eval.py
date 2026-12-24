@@ -290,7 +290,22 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     if marker:
         return _label_to_index(marker.group(1))
 
-    # If there is no letter, accept only an option text appearing at the end.
+    # Some valid source-style answers start directly with the selected option
+    # text, then provide calculations without repeating a letter.
+    normalized_plain = normalize(plain)
+    starting_options = []
+    for index, option in enumerate(options):
+        value = normalize(option)
+        if value and normalized_plain.startswith(value):
+            starting_options.append((len(value), index))
+    if starting_options:
+        longest = max(length for length, _ in starting_options)
+        indexes = {index for length, index in starting_options if length == longest}
+        if len(indexes) == 1:
+            return next(iter(indexes))
+
+    # If there is no letter or clear opening option, accept only an option
+    # text appearing at the end of the response.
     normalized_tail = normalize(tail[-800:])
     occurrences: list[tuple[int, int]] = []
     for index, option in enumerate(options):
