@@ -187,9 +187,12 @@ def extract_response_value(
         r"(?:الإجابة النهائية|الناتج النهائي|الإجابة|الناتج|النتيجة)\s*[:：=]\s*",
         text,
     ))
-    search_region = text[answer_markers[-1].end():] if answer_markers else "\n".join(
-        line for line in text.splitlines() if line.strip()
-    )[-300:]
+    search_region = (
+        text[answer_markers[-1].end():].splitlines()[0]
+        if answer_markers else "\n".join(
+            line for line in text.splitlines() if line.strip()
+        )[-300:]
+    )
     candidates = list(VALUE_RE.finditer(search_region))
     if not candidates:
         candidates = list(VALUE_RE.finditer(text))
