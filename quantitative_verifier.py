@@ -54,13 +54,15 @@ def _extract_value_line(lines: list[str], which: str) -> tuple[int, str] | None:
 
 
 def _eval_numeric_expression(expression: str) -> Fraction | None:
-    """Evaluate only numeric constants and +, -, ×, ÷, parentheses."""
+    """Evaluate numeric constants and basic arithmetic, including bounded integer powers."""
     value = str(expression or "").strip()
     if not value or len(value) > 120:
         return None
     value = value.translate(_DIGIT_TRANSLATION)
     value = value.replace("×", "*").replace("✕", "*").replace("÷", "/")
     value = value.replace("−", "-").replace("–", "-").replace("—", "-")
+    # In these school-math expressions, ^ denotes exponentiation.
+    value = value.replace("^", "**")
     # The source books use comma as a decimal separator (for example 0,000008).
     value = re.sub(r"(?<=\d),(?=\d)", ".", value)
     value = value.replace(",", "")
@@ -99,6 +101,12 @@ def _eval_numeric_expression(expression: str) -> Fraction | None:
                 if right == 0:
                     raise ZeroDivisionError("division by zero")
                 return left / right
+            if isinstance(node.op, ast.Pow):
+                if right.denominator != 1 or abs(right.numerator) > 12:
+                    raise ValueError("only small integer exponents are supported")
+                if left == 0 and right.numerator < 0:
+                    raise ZeroDivisionError("zero cannot have a negative exponent")
+                return left ** right.numerator
         raise ValueError("unsupported expression")
 
     try:
