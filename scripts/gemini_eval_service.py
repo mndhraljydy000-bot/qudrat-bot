@@ -89,14 +89,11 @@ def main():
     keepalive_thread.start()
 
     try:
-        while not finished.wait(2):
-            pass
-        # Keep /health available until we inspect private logs and suspend
-        # this temporary service from the Render control plane.
-        server.serve_forever()
+        evaluation_thread.join()
+        # Keep the health-only server available until the evaluation logs
+        # have been inspected and the temporary service is suspended.
+        server_thread.join()
     except KeyboardInterrupt:
-        pass
-    finally:
         server.shutdown()
 
 
