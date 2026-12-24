@@ -24,6 +24,12 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
             1,
         )
 
+    def test_detects_leading_arabic_choice_followed_by_explanation(self):
+        self.assertEqual(
+            detect_answer("ب) القيمة الثانية أكبر الشرح: لأن المقام أصغر.", self.options),
+            1,
+        )
+
     def test_detects_english_answer_label(self):
         self.assertEqual(
             detect_answer("After checking the steps, the correct answer is C.", self.options),
