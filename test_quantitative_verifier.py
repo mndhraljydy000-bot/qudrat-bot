@@ -24,6 +24,24 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             f"{option_block}"
         )
 
+    def test_exact_muaser_1180_prompt_with_duplicate_option_labels_is_deterministic(self):
+        text = (
+            "السؤال:\\nقارن بين:\\n"
+            "القيمة الأولى: 0,2 × 0,2 × 0,002\\n"
+            "القيمة الثانية: 0,000008\\n\\n"
+            "الخيارات:\\n"
+            "أ) أ) القيمة الأولى أكبر\\n"
+            "ب) ب) القيمة الثانية أكبر\\n"
+            "ج) ج) القيمتان متساويتان\\n"
+            "د) د) المعلومات غير كافية\\n"
+            "أجب عن السؤال واختر الإجابة الصحيحة مع شرح مختصر."
+        )
+        result = solve_simple_numeric_comparison(text)
+        self.assertIsNotNone(result)
+        self.assertIn("الإجابة الصحيحة: أ)", result)
+        self.assertIn("0.00008", result)
+        self.assertIn("0.000008", result)
+
     def test_decimal_comparison_keeps_significant_zeroes_exactly(self):
         text = self.question("0,2 × 0,2 × 0,002", "0,000008")
         result = solve_simple_numeric_comparison(text)
