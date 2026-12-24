@@ -26,9 +26,9 @@ def telegram_error_summary(error: Any, max_description_chars: int = 180) -> str:
 
     description = getattr(error, "description", None)
     if description is not None:
-        description = re.sub(r"\\s+", " ", str(description)).strip()
+        description = re.sub(r"\s+", " ", str(description)).strip()
         description = re.sub(
-            r"(?i)\\b\\d{7,}:[A-Za-z0-9_-]{20,}\\b",
+            r"(?i)\b\d{7,}:[A-Za-z0-9_-]{20,}\b",
             "[redacted]",
             description,
         )
