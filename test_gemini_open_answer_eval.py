@@ -150,5 +150,28 @@ class GeminiOpenAnswerEvaluationTests(unittest.TestCase):
             build_open_answer_sample(rows, pages)
 
 
+    def test_includes_every_eligible_open_answer_record(self):
+        rows = []
+        pages = {99: {"source_code": "einstein"}}
+        record_id = 1
+        for _ in range(37):
+            rows.append(self.row(record_id, "algebra", answer="س = 4"))
+            record_id += 1
+        for _ in range(47):
+            rows.append(self.row(record_id, "arithmetic", answer="7", explanation="شرح"))
+            record_id += 1
+        for _ in range(7):
+            rows.append(self.row(record_id, "arithmetic", answer="7", explanation=None))
+            record_id += 1
+
+        sample = build_open_answer_sample(rows, pages)
+        self.assertEqual(len(sample), 91)
+        self.assertEqual([row["id"] for row in sample], list(range(1, 92)))
+        self.assertEqual(sum(row["subcategory"] == "algebra" for row in sample), 37)
+        self.assertEqual(sum(row["subcategory"] == "arithmetic" for row in sample), 54)
+        self.assertEqual(sum(not row.get("explanation") for row in sample), 7)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -23,7 +23,6 @@ from supabase import create_client
 
 from scripts.gemini_live_eval import (
     PAUSE_SECONDS,
-    choose,
     fetch_all,
     load_exact_bot_functions,
     normalize,
@@ -115,7 +114,6 @@ def is_open_answer_row(row: dict[str, Any]) -> bool:
 def build_open_answer_sample(
     questions: list[dict[str, Any]],
     pages: dict[int, dict[str, Any]],
-    seed: int = 20261224,
 ) -> list[dict[str, Any]]:
     groups: dict[str, list[dict[str, Any]]] = {
         "algebra": [],
@@ -136,14 +134,16 @@ def build_open_answer_sample(
         else:
             groups["arithmetic_without_explanation"].append(item)
 
+    # Evaluate every eligible record, not a 24-question sample. The source
+    # currently contains 91 eligible Einstein open-answer records.
     sample = (
-        choose(groups["algebra"], 12, seed + 1)
-        + choose(groups["arithmetic_with_explanation"], 8, seed + 2)
-        + choose(groups["arithmetic_without_explanation"], 4, seed + 3)
+        groups["algebra"]
+        + groups["arithmetic_with_explanation"]
+        + groups["arithmetic_without_explanation"]
     )
     sample.sort(key=lambda row: int(row["id"]))
-    if len(sample) != 24:
-        raise RuntimeError(f"Expected 24 open-answer records, selected {len(sample)}")
+    if not sample:
+        raise RuntimeError("No eligible open-answer records were found")
     return sample
 
 
@@ -341,7 +341,7 @@ def main() -> int:
             }
         all_rows.append(result)
         print(
-            f"{index:02d}/24 einstein#{result['id']} group={group} "
+            f"{index:02d}/{len(sample):02d} einstein#{result['id']} group={group} "
             f"status={result['status']} rag_hit={int(result['rag_hit'])} "
             f"context={result['context_rows']} images={result['images']} "
             f"latency={result['latency']}s"
