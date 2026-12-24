@@ -208,8 +208,8 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
     def test_detects_original_muaser_1859_formula_with_bidi_markers(self):
         options = ["س + ص", "٢ س + ٢ ص", "س^2 + ص^2", "٢ س - ٢ ص"]
         response = (
-            "\\u200e٢\\u200e \\u200eس\\u200e + "
-            "\\u200e٢\\u200e \\u200eص\\u200e "
+            "\u200e٢\u200e \u200eس\u200e + "
+            "\u200e٢\u200e \u200eص\u200e "
             "محيط المستطيل = الطول + الطول + العرض + العرض "
             "= س + س + ص + ص = ٢ س + ٢ ص"
         )
