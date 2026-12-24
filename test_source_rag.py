@@ -231,19 +231,18 @@ class SourceRagTests(unittest.TestCase):
         query = "فوائد الشجر :: تمد الأشجار الناس بالغذاء والألياف والعقاقير"
         candidates = [query, *_fallback_search_queries(query, max_candidates=4)]
         responses = {
-            ("search_qudrat_questions_for_sources_v2", query): [],
-            ("search_qudrat_questions_for_sources_v2", candidates[1]): [row],
-            ("search_qudrat_questions_for_sources_v2", candidates[2]): [],
-            ("search_qudrat_questions_for_sources_v2", candidates[3]): [],
-            ("search_qudrat_questions_for_sources_v2", candidates[4]): [],
+            ("search_qudrat_questions_for_sources_v2", candidate): []
+            for candidate in candidates
         }
+        if len(candidates) > 1:
+            responses[("search_qudrat_questions_for_sources_v2", candidates[1])] = [row]
         client = ConcurrentSearchClient(responses)
         rows = search_source_questions(client, query, 5)
 
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["id"], row["id"])
         self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
-        self.assertEqual(len(client.calls), 5)
+        self.assertEqual(len(client.calls), len(candidates))
         self.assertEqual(client.calls[0][1]["query_text"], query)
 
     def test_low_confidence_direct_hit_is_reranked_by_fragment_evidence(self):
@@ -260,17 +259,18 @@ class SourceRagTests(unittest.TestCase):
         query = "عنوان عام :: الكلمات المميزة الصحيحة"
         candidates = [query, *_fallback_search_queries(query, max_candidates=4)]
         responses = {
-            ("search_qudrat_questions_for_sources_v2", query): [],
-            ("search_qudrat_questions_for_sources_v2", candidates[1]): [weak],
-            ("search_qudrat_questions_for_sources_v2", candidates[2]): [strong],
-            ("search_qudrat_questions_for_sources_v2", candidates[3]): [],
-            ("search_qudrat_questions_for_sources_v2", candidates[4]): [],
+            ("search_qudrat_questions_for_sources_v2", candidate): []
+            for candidate in candidates
         }
+        if len(candidates) > 1:
+            responses[("search_qudrat_questions_for_sources_v2", candidates[1])] = [weak]
+        if len(candidates) > 2:
+            responses[("search_qudrat_questions_for_sources_v2", candidates[2])] = [strong]
         client = ConcurrentSearchClient(responses)
         rows = search_source_questions(client, query, 5)
 
         self.assertEqual([row["id"] for row in rows], [102])
-        self.assertEqual(len(client.calls), 5)
+        self.assertEqual(len(client.calls), len(candidates))
 
     def test_photo_search_prefers_the_section_supported_by_body_fragments(self):
         wrong_next_section = question(
