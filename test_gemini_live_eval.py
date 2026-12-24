@@ -42,6 +42,16 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
             2,
         )
 
+    def test_detects_option_text_after_explicit_answer_marker(self):
+        options = [
+            "القيمة الأولى أكبر",
+            "القيمة الثانية أكبر",
+            "القيمتان متساويتان",
+            "المعطيات غير كافية",
+        ]
+        response = "الإجابة الصحيحة هي: القيمة الثانية أكبر الشرح: لأن 1/2 أكبر من 1/ن."
+        self.assertEqual(detect_answer(response, options), 1)
+
     def test_detects_option_text_at_end_when_no_label_is_given(self):
         self.assertEqual(
             detect_answer("الناتج النهائي هو الخيار الثالث", self.options),
