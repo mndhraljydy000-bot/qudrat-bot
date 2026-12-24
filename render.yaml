@@ -36,4 +36,4 @@ services:
           name: qudrat-bot
           envVarKey: GEMINI_MODEL
       - key: GEMINI_FREE_TIER_CONFIRMED
-        value: "true"
+        value: "false"
