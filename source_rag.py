@@ -1833,8 +1833,22 @@ def build_source_context(
         if quantitative_source:
             page_audit_line += " هذه علامة إدارية على مراجعة الاستخراج، وليست حكمًا على صحة محتوى الكتاب."
 
+        semantic_similarity = question.get("semantic_similarity")
+        semantic_note = []
+        if semantic_similarity is not None:
+            try:
+                score_text = f"{float(semantic_similarity):.3f}"
+            except (TypeError, ValueError):
+                score_text = "غير متاح"
+            semantic_note.append(
+                "ملاحظة الاسترجاع: عُثر على هذا السجل أيضًا عبر التشابه الدلالي "
+                f"(درجة تقارب {score_text}). هذا لا يثبت أن السؤال مطابق حرفيًا؛ "
+                "قارن نص السؤال والخيارات والمعطيات قبل استخدام الإجابة."
+            )
+
         lines = [
             f"نتيجة مسترجعة {index}:",
+            *semantic_note,
             *(
                 [f"معرّف سجل المصدر الداخلي: {question.get('id') or question.get('record_id')}."]
                 if question.get("id") is not None or question.get("record_id") is not None
