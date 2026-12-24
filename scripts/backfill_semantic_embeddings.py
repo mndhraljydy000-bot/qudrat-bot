@@ -26,7 +26,7 @@ PAGE_SIZE = 200
 MAX_BATCH_CHARS = 6_000
 TABLE_FIELDS = {
     "questions": (
-        "id,question_text,options,source_file,category,subcategory,"
+        "id,question_text,options,source_file,category,subcategory,section_id,"
         "passage_id,source_page_id,embedding_model,embedding_content_hash"
     ),
     "passages": (
@@ -95,6 +95,7 @@ def _record_document(
     pages_by_id: Dict[Any, Dict[str, Any]],
     passages_by_id: Dict[Any, Dict[str, Any]],
     passages_by_page: Dict[Any, List[Dict[str, Any]]],
+    sections_by_id: Optional[Dict[Any, Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
     page = pages_by_id.get(row.get("source_page_id"), {})
     source_code = page.get("source_code")
@@ -106,6 +107,16 @@ def _record_document(
         if not question_text:
             return None
         body_parts = [question_text]
+        section = (sections_by_id or {}).get(row.get("section_id"), {})
+        section_name = str(section.get("name") or "").strip()
+        if section_name:
+            section_number = section.get("number")
+            section_label = (
+                f"القسم {section_number}: {section_name}"
+                if section_number is not None
+                else section_name
+            )
+            body_parts.append("القسم: " + section_label)
         options = _option_text(row.get("options"))
         if options:
             body_parts.append("الخيارات: " + options)
@@ -162,6 +173,11 @@ def _prepare_all(client: Any) -> Dict[str, List[Dict[str, Any]]]:
     pages = _pages(client, "source_pages", "id,source_code,scan_page")
     pages_by_id = {row["id"]: row for row in pages if row.get("id") is not None}
 
+    sections = _pages(client, "sections", "id,name,number")
+    sections_by_id = {
+        row["id"]: row for row in sections if row.get("id") is not None
+    }
+
     passages = _pages(
         client,
         "passages",
@@ -186,6 +202,7 @@ def _prepare_all(client: Any) -> Dict[str, List[Dict[str, Any]]]:
                 pages_by_id,
                 passages_by_id,
                 passages_by_page,
+                sections_by_id,
             )
             if doc is not None:
                 docs.append(doc)
