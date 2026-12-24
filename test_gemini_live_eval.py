@@ -48,6 +48,16 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
             2,
         )
 
+    def test_detects_option_text_at_response_start_before_calculation(self):
+        options = [
+            "القيمة الأولى أكبر",
+            "القيمة الثانية أكبر",
+            "القيمتان متساويتان",
+            "المعطيات غير كافية",
+        ]
+        response = "القيمة الأولى أكبر ص = 300 × (100 / 20) = 1500 ثم س = 400."
+        self.assertEqual(detect_answer(response, options), 0)
+
     def test_does_not_guess_when_no_final_choice_is_present(self):
         self.assertIsNone(
             detect_answer("نقارن الخيارات ونحتاج إلى مراجعة المعطيات.", self.options)
