@@ -238,6 +238,33 @@ def make_prompt(
     return "\n\n".join(parts)
 
 
+
+def make_retrieval_query(row: dict[str, Any]) -> str:
+    """Return only the student's actual stem and choices for source retrieval.
+
+    The model-facing prompt adds headings and instructions. Sending those
+    wrappers to full-text search can suppress exact verbal matches, especially
+    when a generic heading such as "اختر المفردة الشاذة" dominates the query.
+    """
+    question = html.unescape(str(row.get("question_text") or "")).strip()
+    choices = []
+    seen = set()
+    for option in options_of(row.get("options")):
+        value = re.sub(
+            r"^\s*(?:[أإآاابجدد]|[A-Da-d])\s*[).:：\-]?\s*",
+            "",
+            html.unescape(str(option or "")).strip(),
+            count=1,
+            flags=re.IGNORECASE,
+        )
+        value = re.sub(r"\s+", " ", value).strip()
+        key = normalize(value)
+        if value and key and key not in seen:
+            seen.add(key)
+            choices.append(value)
+    return " ".join([question, *choices]).strip()
+
+
 _ANSWER_LABEL_RE = re.compile(
     r"(?:الإجابة|الجواب|الاختيار|الخيار|answer|option)\s*"
     r"(?:(?:الصحيحة|الصحيح|النهائية|النهائي|correct|final)\s*)?"
@@ -370,9 +397,21 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         if len(indexes) == 1:
             return next(iter(indexes))
 
-    # If there is no letter or clear opening option, accept only an option
-    # text appearing at the end of the response.
+    # If there is no letter, accept one unambiguous multi-token option phrase
+    # in the final response region. This catches answers such as a formula
+    # stated explicitly and then explained without repeating its letter.
     normalized_tail = normalize(tail[-800:])
+    phrase_matches = []
+    for index, option in enumerate(options):
+        value = normalize_option_text(option)
+        if len(value) < 6 or len(value.split()) < 2:
+            continue
+        if re.search(rf"(?<!\w){re.escape(value)}(?!\w)", normalized_tail):
+            phrase_matches.append(index)
+    if len(phrase_matches) == 1:
+        return phrase_matches[0]
+
+    # Otherwise require the option text to be the final phrase.
     occurrences: list[tuple[int, int]] = []
     for index, option in enumerate(options):
         value = normalize_option_text(option)
@@ -474,17 +513,18 @@ def main() -> int:
         stat["n"] += 1
         expected = expected_index(row)
         user_text = make_prompt(row, passages, passages_by_page)
+        retrieval_text = make_retrieval_query(row)
         started = time.perf_counter()
         try:
             analogy = search_verbal_analogy_evidence(client, user_text)
             if analogy and analogy.get("rows"):
                 similar = []
             else:
-                similar = search_source_questions(client, user_text, match_count=5)
+                similar = search_source_questions(client, retrieval_text, match_count=5)
             knowledge = (
-                search_source_knowledge(client, user_text)
+                search_source_knowledge(client, retrieval_text)
                 if not (analogy and analogy.get("rows"))
-                and should_retrieve_quantitative_knowledge(user_text, similar)
+                and should_retrieve_quantitative_knowledge(retrieval_text, similar)
                 else []
             )
             context_rows = list(similar) + knowledge
