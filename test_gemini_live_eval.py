@@ -3,6 +3,7 @@ import unittest
 from scripts.gemini_live_eval import (
     detect_answer,
     make_prompt,
+    make_retrieval_query,
     requires_source_page_image,
 )
 
@@ -102,6 +103,31 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         ]
         response = "القيمة الأولى أكبر ص = 300 × (100 / 20) = 1500 ثم س = 400."
         self.assertEqual(detect_answer(response, options), 0)
+
+    def test_detects_formula_option_text_before_its_explanation(self):
+        options = ["س + ص", "٢ س + ٢ ص", "س^2 + ص^2", "٢ س - ٢ ص"]
+        response = (
+            "٢ س + ٢ ص محيط المستطيل = الطول + الطول + العرض + العرض "
+            "= س + س + ص + ص = ٢ س + ٢ ص"
+        )
+        self.assertEqual(detect_answer(response, options), 1)
+
+    def test_formula_matching_preserves_operator_to_avoid_false_collision(self):
+        options = ["٢ س + ٢ ص", "٢ س - ٢ ص"]
+        self.assertEqual(detect_answer("٢ س + ٢ ص", options), 0)
+        self.assertEqual(detect_answer("٢ س - ٢ ص", options), 1)
+
+    def test_retrieval_query_uses_raw_stem_and_choices_without_prompt_wrappers(self):
+        row = {
+            "question_text": "اختر المفردة الشاذة:",
+            "options": ["أ) نشاط", "ب) خمول", "ج) هدوء", "د) اقتدار"],
+        }
+        self.assertEqual(
+            make_retrieval_query(row),
+            "اختر المفردة الشاذة: نشاط خمول هدوء اقتدار",
+        )
+        self.assertNotIn("الخيارات", make_retrieval_query(row))
+        self.assertNotIn("أجب", make_retrieval_query(row))
 
     def test_does_not_guess_when_no_final_choice_is_present(self):
         self.assertIsNone(
