@@ -564,6 +564,48 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(rows[0]["subcategory"], "sentence_completion")
         self.assertEqual(rows[0]["verbal_type"], "إكمال الجمل")
 
+    def test_blank_stem_verbal_question_recovers_type_from_exact_options(self):
+        options = [
+            {"label": "أ", "text": "صهيل"},
+            {"label": "ب", "text": "زئير"},
+            {"label": "ج", "text": "خرير"},
+            {"label": "د", "text": "عواء"},
+        ]
+        unclassified = question(
+            "ihab_verbal",
+            id=9004,
+            category=None,
+            subcategory=None,
+            source_page_id=904,
+            question_text="",
+            options=options,
+        )
+        client = FakeTableSupabase(
+            [unclassified],
+            {
+                "source_pages": [
+                    {
+                        "id": 904,
+                        "raw_extraction": {
+                            "questions": [
+                                {
+                                    "question_text": "",
+                                    "options": options,
+                                    "verbal_type": "المفردة الشاذة",
+                                }
+                            ]
+                        },
+                    }
+                ],
+            },
+        )
+
+        rows = search_source_questions(client, "صهيل زئير خرير عواء", 5)
+
+        self.assertEqual(rows[0]["category"], "verbal")
+        self.assertEqual(rows[0]["subcategory"], "odd_one_out")
+        self.assertEqual(rows[0]["verbal_type"], "المفردة الشاذة")
+
     def test_composite_verbal_types_with_or_remain_unmapped(self):
         from source_rag import _verbal_subcategory_from_type
 
