@@ -11,56 +11,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  evaluate:
+  trigger:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
-      - name: Check out the test branch
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Check credentials without exposing values
-        id: preflight
+      - name: Verify trigger token is configured
         env:
-          HAS_SUPABASE_URL: ${{ secrets.SUPABASE_URL != '' }}
-          HAS_SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET != '' }}
-          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY != '' || secrets.GEMINI_API_KEYS != '' }}
+          EVALUATION_TRIGGER_TOKEN: ${{ secrets.EVALUATION_TRIGGER_TOKEN }}
         shell: bash
         run: |
-          missing=()
-          [[ "$HAS_SUPABASE_URL" == "true" ]] || missing+=("SUPABASE_URL")
-          [[ "$HAS_SUPABASE_SECRET" == "true" ]] || missing+=("SUPABASE_SECRET")
-          [[ "$HAS_GEMINI_KEY" == "true" ]] || missing+=("GEMINI_API_KEY or GEMINI_API_KEYS")
-          if (( ${#missing[@]} > 0 )); then
-            echo "run_test=false" >> "$GITHUB_OUTPUT"
-            echo "The live open-answer benchmark was safely skipped."
-            printf 'Missing prerequisite: %s\n' "${missing[@]}"
-            exit 0
+          if [[ -z "$EVALUATION_TRIGGER_TOKEN" ]]; then
+            echo "::error::Add the EVALUATION_TRIGGER_TOKEN repository secret before running this workflow."
+            exit 1
           fi
-          echo "run_test=true" >> "$GITHUB_OUTPUT"
-          echo "Credentials are present. No values are printed."
 
-      - name: Install dependencies
-        if: steps.preflight.outputs.run_test == 'true'
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-
-      - name: Run the 24-question read-only benchmark
-        if: steps.preflight.outputs.run_test == 'true'
+      - name: Start one read-only 24-question run on the isolated Render service
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-          GEMINI_MODEL: gemini-3.5-flash-lite
-          GEMINI_FALLBACK_MODEL: gemini-3.5-flash-lite
-          GEMINI_FREE_TIER_CONFIRMED: "true"
-          PYTHONUNBUFFERED: "1"
+          EVALUATION_URL: https://qudrat-gemini-live-eval-temp-jtl6.onrender.com
+          EVALUATION_TRIGGER_TOKEN: ${{ secrets.EVALUATION_TRIGGER_TOKEN }}
+        shell: bash
         run: |
-          python -m py_compile scripts/gemini_open_answer_eval.py scripts/gemini_live_eval.py scripts/gemini_eval_service.py bot.py source_rag.py verbal_knowledge.py gemini_key_pool.py
-          python scripts/gemini_open_answer_eval.py
+          set -euo pipefail
+          response="$(curl --silent --show-error --fail-with-body \
+            --max-time 25 \
+            -X POST "$EVALUATION_URL/run" \
+            -H "X-Evaluation-Trigger-Token: $EVALUATION_TRIGGER_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{}')"
+          printf 'Render response: %s\n' "$response"
+          if ! grep -q '"status"[[:space:]]*:[[:space:]]*"started"' <<< "$response"; then
+            echo "::error::Render did not confirm that the evaluation started."
+            exit 1
+          fi
+          echo "The read-only open-answer benchmark has started on Render."
+          echo "Gemini and Supabase credentials remain in Render and are not sent to GitHub."
