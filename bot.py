@@ -20,6 +20,7 @@ from bot_runtime import (
     is_valid_webhook_secret,
     generate_with_model_fallback,
     strip_bot_mention,
+    telegram_error_summary,
 )
 
 from source_rag import (
@@ -140,11 +141,17 @@ def reply_safely(message, response_text):
     try:
         return bot.reply_to(message, safe_html, parse_mode="HTML")
     except Exception as exc:
-        print("Telegram HTML reply failed; using plain text:", type(exc).__name__)
+        print(
+            "Telegram HTML reply failed; using plain text:",
+            telegram_error_summary(exc),
+        )
         try:
             return bot.reply_to(message, strip_telegram_html(safe_html))
         except Exception as fallback_exc:
-            print("Telegram plain-text reply failed:", type(fallback_exc).__name__)
+            print(
+                "Telegram plain-text reply failed:",
+                telegram_error_summary(fallback_exc),
+            )
             return None
 
 
