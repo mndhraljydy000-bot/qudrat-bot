@@ -1424,11 +1424,9 @@ def merge_semantic_question_results(
         existing = merged.get(key)
         similarity = float(row.get("semantic_similarity") or 0.0)
         if existing is not None:
-            existing["semantic_similarity"] = max(
-                float(existing.get("semantic_similarity") or 0.0),
-                similarity,
-            )
-            existing["semantic_match"] = True
+            # The record already has lexical evidence. Keep that as its
+            # provenance; semantic similarity must not relabel it as a fuzzy-only
+            # match or add a misleading caveat to an exact lexical result.
             continue
         row["retrieval_match_score"] = 0.0
         row["retrieval_evidence_count"] = 0
