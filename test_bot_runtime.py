@@ -260,141 +260,71 @@ class FakeGeminiModels:
 
 
 class GeminiModelFallbackTests(unittest.TestCase):
-    def test_primary_success_does_not_call_fallback(self):
+    MODEL = "gemini-3.5-flash-lite"
+
+    def test_only_flash_lite_is_called(self):
         expected = object()
         models = FakeGeminiModels([expected])
 
         response, used_model = generate_with_model_fallback(
-            models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
-            FakeGeminiServerError,
+            models, "prompt", self.MODEL, self.MODEL, FakeGeminiServerError
         )
 
         self.assertIs(response, expected)
-        self.assertEqual(used_model, "gemini-3.6-flash")
-        self.assertEqual([call[0] for call in models.calls], ["gemini-3.6-flash"])
+        self.assertEqual(used_model, self.MODEL)
+        self.assertEqual([call[0] for call in models.calls], [self.MODEL])
 
-    def test_transient_primary_error_uses_fallback_once(self):
-        expected = object()
-        models = FakeGeminiModels([FakeGeminiServerError(503), expected])
+    def test_different_fallback_model_is_rejected_before_api_call(self):
+        models = FakeGeminiModels([object()])
 
-        response, used_model = generate_with_model_fallback(
-            models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
-            FakeGeminiServerError,
-        )
+        with self.assertRaisesRegex(ValueError, "Model switching is disabled"):
+            generate_with_model_fallback(
+                models, "prompt", self.MODEL, "gemini-3.6-flash",
+                FakeGeminiServerError,
+            )
 
-        self.assertIs(response, expected)
-        self.assertEqual(used_model, "gemini-3.8-flash")
-        self.assertEqual(
-            [call[0] for call in models.calls],
-            ["gemini-3.6-flash", "gemini-3.8-flash"],
-        )
+        self.assertEqual(models.calls, [])
 
-    def test_primary_429_uses_fallback_and_cools_the_primary_key(self):
+    def test_quota_error_propagates_without_switching_models(self):
         class FakeGeminiClientError(Exception):
             def __init__(self, code):
                 super().__init__(f"client error {code}")
                 self.code = code
 
-        expected = object()
-        models = FakeGeminiModels([FakeGeminiClientError(429), expected])
+        models = FakeGeminiModels([FakeGeminiClientError(429)])
         cooldowns = []
 
-        response, used_model = generate_with_model_fallback(
-            models,
-            "prompt",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash-lite",
-            FakeGeminiServerError,
-            client_error_type=FakeGeminiClientError,
-            on_primary_quota=lambda: cooldowns.append(("key-a", 60)),
-        )
-
-        self.assertIs(response, expected)
-        self.assertEqual(used_model, "gemini-3.5-flash-lite")
-        self.assertEqual(cooldowns, [("key-a", 60)])
-        self.assertEqual(
-            [call[0] for call in models.calls],
-            ["gemini-3.6-flash", "gemini-3.5-flash-lite"],
-        )
-
-    def test_non_quota_client_error_does_not_use_fallback(self):
-        class FakeGeminiClientError(Exception):
-            def __init__(self, code):
-                super().__init__(f"client error {code}")
-                self.code = code
-
-        models = FakeGeminiModels([FakeGeminiClientError(400)])
         with self.assertRaises(FakeGeminiClientError):
             generate_with_model_fallback(
-                models,
-                "prompt",
-                "gemini-3.6-flash",
-                "gemini-3.5-flash-lite",
-                FakeGeminiServerError,
+                models, "prompt", self.MODEL, self.MODEL, FakeGeminiServerError,
                 client_error_type=FakeGeminiClientError,
+                on_primary_quota=lambda: cooldowns.append("unexpected"),
             )
-        self.assertEqual([call[0] for call in models.calls], ["gemini-3.6-flash"])
 
-    def test_fallback_429_propagates_after_primary_key_was_cooled(self):
-        class FakeGeminiClientError(Exception):
-            def __init__(self, code):
-                super().__init__(f"client error {code}")
-                self.code = code
+        self.assertEqual([call[0] for call in models.calls], [self.MODEL])
+        self.assertEqual(cooldowns, [])
 
-        models = FakeGeminiModels([
-            FakeGeminiClientError(429),
-            FakeGeminiClientError(429),
-        ])
-        cooldowns = []
-        with self.assertRaises(FakeGeminiClientError):
-            generate_with_model_fallback(
-                models,
-                "prompt",
-                "gemini-3.6-flash",
-                "gemini-3.5-flash-lite",
-                FakeGeminiServerError,
-                client_error_type=FakeGeminiClientError,
-                on_primary_quota=lambda: cooldowns.append(60),
-            )
-        self.assertEqual(cooldowns, [60])
-        self.assertEqual(len(models.calls), 2)
-
-    def test_non_transient_primary_error_does_not_use_fallback(self):
-        models = FakeGeminiModels([FakeGeminiServerError(400)])
+    def test_transient_server_error_propagates_without_switching_models(self):
+        models = FakeGeminiModels([FakeGeminiServerError(503)])
 
         with self.assertRaises(FakeGeminiServerError):
             generate_with_model_fallback(
-                models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
-                FakeGeminiServerError,
+                models, "prompt", self.MODEL, self.MODEL, FakeGeminiServerError
             )
 
-        self.assertEqual([call[0] for call in models.calls], ["gemini-3.6-flash"])
+        self.assertEqual([call[0] for call in models.calls], [self.MODEL])
 
-    def test_fallback_error_propagates_to_existing_error_handler(self):
-        models = FakeGeminiModels([
-            FakeGeminiServerError(503),
-            FakeGeminiServerError(502),
-        ])
+    def test_empty_fallback_still_calls_only_the_fixed_model(self):
+        expected = object()
+        models = FakeGeminiModels([expected])
 
-        with self.assertRaises(FakeGeminiServerError) as raised:
-            generate_with_model_fallback(
-                models, "prompt", "gemini-3.6-flash", "gemini-3.8-flash",
-                FakeGeminiServerError,
-            )
+        response, used_model = generate_with_model_fallback(
+            models, "prompt", self.MODEL, "", FakeGeminiServerError
+        )
 
-        self.assertEqual(raised.exception.code, 502)
-        self.assertEqual(len(models.calls), 2)
-
-    def test_same_or_empty_fallback_disables_second_call(self):
-        for fallback in ("", "gemini-3.6-flash"):
-            models = FakeGeminiModels([FakeGeminiServerError(503)])
-            with self.assertRaises(FakeGeminiServerError):
-                generate_with_model_fallback(
-                    models, "prompt", "gemini-3.6-flash", fallback,
-                    FakeGeminiServerError,
-                )
-            self.assertEqual(len(models.calls), 1)
-
+        self.assertIs(response, expected)
+        self.assertEqual(used_model, self.MODEL)
+        self.assertEqual([call[0] for call in models.calls], [self.MODEL])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
