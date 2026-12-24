@@ -271,6 +271,11 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     if explicit:
         return _label_to_index(explicit[-1].group("label"))
 
+    # The bot commonly leads with "ب) ..." followed by its explanation.
+    leading = re.match(r"^\\s*([أإآاابجدد]|[A-Da-d])\\s*[).:-]", plain)
+    if leading:
+        return _label_to_index(leading.group(1))
+
     # Many concise answers end with a standalone labelled choice.
     tail_lines = [line.strip() for line in original.splitlines() if line.strip()]
     tail = " ".join(tail_lines[-2:])
