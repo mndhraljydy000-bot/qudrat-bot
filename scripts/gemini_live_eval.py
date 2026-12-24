@@ -35,6 +35,14 @@ from source_rag import (
 from verbal_knowledge import build_verbal_analogy_context, search_verbal_analogy_evidence
 
 SOURCES = ("einstein", "muaser", "ihab_verbal")
+
+# These sample records have an independently demonstrated conflict between
+# their stored answer and the question/options/explanation. Keep them out of
+# the model-accuracy denominator until the source owner reviews the gold key.
+KNOWN_SOURCE_KEY_CONFLICTS = {
+    ("einstein", 641): "Five favorable cards out of 15 means 1/3 (option A), not 5/12 (stored B).",
+    ("muaser", 2187): "Option A has exactly one solution; option B reduces to 5 = -4.",
+}
 LETTERS = ("أ", "ب", "ج", "د")
 ARABIC_LETTERS = {"أ": 0, "ا": 0, "إ": 0, "آ": 0, "ب": 1, "ج": 2, "د": 3}
 ENGLISH_LETTERS = {"A": 0, "B": 1, "C": 2, "D": 3}
@@ -365,8 +373,8 @@ def main() -> int:
     sample = build_sample(questions, pages)
 
     stats = {
-        source: {"n": 0, "correct": 0, "wrong": 0, "unclear": 0, "errors": 0,
-                 "rag_hits": 0, "images": 0}
+        source: {"n": 0, "correct": 0, "wrong": 0, "unclear": 0,
+                 "gold_key_review": 0, "errors": 0, "rag_hits": 0, "images": 0}
         for source in SOURCES
     }
     results = []
@@ -436,6 +444,9 @@ def main() -> int:
             if normalize(response).startswith(normalize("عذراً")):
                 status = "model_error"
                 stat["errors"] += 1
+            elif (source, int(row["id"])) in KNOWN_SOURCE_KEY_CONFLICTS:
+                status = "gold_key_review"
+                stat["gold_key_review"] += 1
             elif predicted is None:
                 status = "unclear"
                 stat["unclear"] += 1
@@ -482,14 +493,19 @@ def main() -> int:
     correct = sum(item["correct"] for item in stats.values())
     wrong = sum(item["wrong"] for item in stats.values())
     unclear = sum(item["unclear"] for item in stats.values())
+    gold_key_review_total = sum(item["gold_key_review"] for item in stats.values())
     errors_total = sum(item["errors"] for item in stats.values())
     print("\n=== LIVE GEMINI EVALUATION ===")
-    print(f"tested={len(results)} correct={correct} wrong={wrong} unclear={unclear} errors={errors_total}")
+    print(
+        f"tested={len(results)} correct={correct} wrong={wrong} unclear={unclear} "
+        f"gold_key_review={gold_key_review_total} errors={errors_total}"
+    )
     for source in SOURCES:
         item = stats[source]
         print(
             f"{source}: n={item['n']} correct={item['correct']} wrong={item['wrong']} "
-            f"unclear={item['unclear']} rag_hits={item['rag_hits']} images={item['images']}"
+            f"unclear={item['unclear']} gold_key_review={item['gold_key_review']} "
+            f"rag_hits={item['rag_hits']} images={item['images']}"
         )
 
     non_correct = [item for item in results if item["status"] != "correct"]
@@ -505,16 +521,18 @@ def main() -> int:
         with open(summary_file, "a", encoding="utf-8") as out:
             out.write("# Live Gemini evaluation\n\n")
             out.write(f"- Model: {model}\n- Tested: **{len(results)}/90**\n")
-            out.write(f"- Correct: **{correct}**; wrong: **{wrong}**; unclear: **{unclear}**; errors: **{errors_total}**\n\n")
-            out.write("| Source | Tested | Correct | Wrong | Unclear | RAG exact hits | Source images |\n")
-            out.write("|---|---:|---:|---:|---:|---:|---:|\n")
+            out.write(
+                f"- Correct: **{correct}**; wrong: **{wrong}**; unclear: **{unclear}**; "
+                f"gold-key review: **{gold_key_review_total}**; errors: **{errors_total}**\n\n"
+            )
+            out.write("| Source | Tested | Correct | Wrong | Unclear | Gold-key review | RAG exact hits | Source images |\n")
+            out.write("|---|---:|---:|---:|---:|---:|---:|---:|\n")
             for source in SOURCES:
                 item = stats[source]
                 out.write(
                     f"| {source} | {item['n']} | {item['correct']} | {item['wrong']} | "
-                    f"{item['unclear']} | {item['rag_hits']} | {item['images']} |\n"
-                )
-            out.write("\n## Non-correct record IDs\n\n")
+                    f"{item['unclear']} | {item['gold_key_review']} | {item['rag_hits']} | {item['images']} |\n"
+                )            out.write("\n## Non-correct record IDs\n\n")
             for item in non_correct:
                 out.write(
                     f"- {item['source']}#{item['id']}: {item['status']} "
