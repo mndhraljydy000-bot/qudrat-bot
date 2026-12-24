@@ -15,8 +15,8 @@ logger = logging.getLogger(__name__)
 BUCKET_NAME = "qudrat-source-pages"
 SEARCH_SOURCE_CODES = ("muaser", "einstein", "ihab_verbal")
 IMAGE_SOURCE_CODES = ("muaser", "einstein")
-MAX_SOURCE_IMAGES = 1
-_IMAGE_CACHE_LIMIT = 1
+MAX_SOURCE_IMAGES = 2
+_IMAGE_CACHE_LIMIT = 2
 _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 _IMAGE_CACHE_LOCK = threading.RLock()
 _PASSAGE_CACHE: Optional[List[Dict[str, Any]]] = None
@@ -1456,6 +1456,50 @@ def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:
     except Exception as exc:
         logger.warning("Source page image download failed (%s)", type(exc).__name__)
         return None
+
+
+def has_conflicting_source_answers(
+    similar_questions: Optional[Iterable[Dict[str, Any]]],
+) -> bool:
+    """Detect same-stem/same-choice quant records whose stored answers disagree."""
+    grouped: Dict[Any, Dict[str, Any]] = {}
+    for row in similar_questions or []:
+        if not isinstance(row, dict) or row.get("source_code") not in IMAGE_SOURCE_CODES:
+            continue
+        question_text = _normalize_arabic_search_text(row.get("question_text"))
+        options = row.get("options")
+        if not question_text or not isinstance(options, list) or len(options) < 2:
+            continue
+
+        option_texts = []
+        for option in options:
+            if isinstance(option, dict):
+                value = option.get("text") or option.get("value") or option.get("label")
+            else:
+                value = option
+            normalized = _normalize_arabic_search_text(value)
+            if normalized:
+                option_texts.append(normalized)
+        if len(option_texts) < 2:
+            continue
+
+        answer = _option_text_for_letter_answer(row.get("stored_answer"), options)
+        answer_key = _normalize_arabic_search_text(
+            answer if answer is not None else row.get("stored_answer")
+        )
+        path = row.get("image_storage_path")
+        if not answer_key or not isinstance(path, str) or not _VALID_PATH.fullmatch(path):
+            continue
+
+        key = (row.get("source_code"), question_text, tuple(sorted(option_texts)))
+        state = grouped.setdefault(key, {"answers": set(), "paths": set()})
+        state["answers"].add(answer_key)
+        state["paths"].add(path)
+
+    return any(
+        len(state["answers"]) > 1 and len(state["paths"]) > 1
+        for state in grouped.values()
+    )
 
 
 def load_source_images(
