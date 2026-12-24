@@ -686,6 +686,71 @@ def _execute_source_search_rpc(
     raise RuntimeError("Source-aware search RPC retry loop exited unexpectedly")
 
 
+def _attach_missing_verbal_section_passages(
+    supabase_client: Any,
+    query_text: str,
+    rows: List[Dict[str, Any]],
+    match_count: int,
+) -> List[Dict[str, Any]]:
+    """Add passage-only context when it maps to a question's exact source section."""
+    if not rows or not query_text.strip():
+        return rows
+
+    missing_groups = {
+        _verbal_group_key(row)
+        for row in rows
+        if (
+            isinstance(row, dict)
+            and row.get("source_code") == "ihab_verbal"
+            and row.get("subcategory") == "reading_comprehension"
+            and not row.get("passage_text")
+            and _verbal_group_key(row) is not None
+        )
+    }
+    if not missing_groups:
+        return rows
+
+    try:
+        passage_candidates = search_verbal_passage_sections(
+            supabase_client,
+            query_text,
+            match_count=max(match_count, 8),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Section-matched verbal passage recovery failed (%s)",
+            type(exc).__name__,
+        )
+        return rows
+
+    same_section_passages = [
+        row for row in passage_candidates
+        if _verbal_group_key(row) in missing_groups
+    ]
+    if not same_section_passages:
+        return rows
+
+    output = list(rows)
+    seen_ids = {
+        row.get("passage_id")
+        for row in output
+        if isinstance(row, dict) and row.get("passage_id") is not None
+    }
+    added = 0
+    for passage in same_section_passages:
+        passage_id = passage.get("passage_id")
+        if passage_id is not None and passage_id in seen_ids:
+            continue
+        output.append(passage)
+        if passage_id is not None:
+            seen_ids.add(passage_id)
+        added += 1
+        if added >= 2:
+            break
+
+    return output[:max(1, min(int(match_count or 5), 8))]
+
+
 def search_source_questions(
     supabase_client: Any,
     query_text: str,
@@ -722,8 +787,14 @@ def search_source_questions(
                 if direct_ranked and float(
                     direct_ranked[0].get("retrieval_match_score") or 0
                 ) >= 0.98:
-                    return _attach_verbal_source_metadata(
+                    attached = _attach_verbal_source_metadata(
                         supabase_client, direct_ranked
+                    )
+                    return _attach_missing_verbal_section_passages(
+                        supabase_client,
+                        query_text,
+                        attached,
+                        safe_count,
                     )
         except Exception as exc:
             logger.warning(
@@ -783,41 +854,13 @@ def search_source_questions(
         if candidate_rows:
             _attach_verbal_source_metadata(supabase_client, candidate_rows)
 
-        # Some reading-comprehension questions are on a page after the
-        # passage and have no passage_id. Recover a passage candidate only
-        # when its source-derived section label exactly matches the question.
-        verbal_groups_missing_passage = {
-            _verbal_group_key(row)
-            for row in candidate_rows
-            if (
-                isinstance(row, dict)
-                and row.get("source_code") == "ihab_verbal"
-                and row.get("subcategory") == "reading_comprehension"
-                and not row.get("passage_text")
-                and _verbal_group_key(row) is not None
-            )
-        }
-        if verbal_groups_missing_passage:
-            try:
-                passage_candidates = search_verbal_passage_sections(
-                    supabase_client,
-                    query_text,
-                    match_count=max(safe_count, 8),
-                )
-                same_section_passages = [
-                    row for row in passage_candidates
-                    if _verbal_group_key(row) in verbal_groups_missing_passage
-                ]
-                if same_section_passages:
-                    candidate_results.append((query_text, same_section_passages[:2]))
-            except Exception as exc:
-                logger.warning(
-                    "Section-matched verbal passage recovery failed (%s)",
-                    type(exc).__name__,
-                )
-
         ranked = _rank_retrieved_questions(candidate_results, safe_count)
-        return ranked
+        return _attach_missing_verbal_section_passages(
+            supabase_client,
+            query_text,
+            ranked,
+            safe_count,
+        )
 
     # For image OCR, query all useful fragments and choose the section supported
     # by the most distinct fragments. This prevents a generic heading from
