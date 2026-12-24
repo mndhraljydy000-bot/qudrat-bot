@@ -9,6 +9,7 @@ from source_rag import (
     load_source_images,
     has_conflicting_source_answers,
     search_source_questions,
+    merge_semantic_question_results,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
     section_metadata_from_matches,
@@ -1302,6 +1303,66 @@ class SourceRagTests(unittest.TestCase):
         client = FakeSupabase([row])
         client.storage.fail_paths.add(row["image_storage_path"])
         self.assertEqual(load_source_images(client, [row]), [])
+
+    def test_semantic_matches_are_added_without_displacing_exact_lexical_match(self):
+        semantic_rows = [
+            question(
+                "einstein",
+                id=3,
+                question_text="سؤال بصياغة مختلفة",
+                semantic_similarity=0.84,
+            ),
+            question(
+                "einstein",
+                id=1,
+                question_text="السؤال المطابق",
+                semantic_similarity=0.93,
+            ),
+        ]
+        client = FakeRpc(semantic_rows)
+        lexical_rows = [
+            question("einstein", id=1, retrieval_match_score=1.0),
+            question("einstein", id=2, retrieval_match_score=0.42),
+        ]
+
+        rows = merge_semantic_question_results(
+            client,
+            lexical_rows,
+            [0.01] * 768,
+            match_count=5,
+            min_similarity=0.45,
+        )
+
+        self.assertEqual([row["id"] for row in rows], [1, 2, 3])
+        self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
+        self.assertEqual(rows[0]["semantic_similarity"], 0.93)
+        self.assertTrue(rows[-1]["semantic_match"])
+        self.assertEqual(client.args[0], "search_qudrat_questions_semantic_v1")
+        self.assertEqual(len(client.args[1]["query_embedding"]), 768)
+
+    def test_semantic_search_failure_preserves_lexical_results(self):
+        class FailingSemanticClient:
+            def rpc(self, name, args):
+                raise RuntimeError("semantic function not installed")
+
+        lexical_rows = [question("einstein", id=4, retrieval_match_score=0.75)]
+        rows = merge_semantic_question_results(
+            FailingSemanticClient(),
+            lexical_rows,
+            [0.01] * 768,
+        )
+        self.assertEqual([row["id"] for row in rows], [4])
+
+    def test_semantic_context_warns_that_similarity_is_not_exact_identity(self):
+        row = question(
+            "einstein",
+            id=9,
+            question_text="سؤال قريب في المعنى",
+            semantic_similarity=0.78,
+        )
+        context = build_source_context([row])
+        self.assertIn("هذا لا يثبت أن السؤال مطابق حرفيًا", context)
+        self.assertIn("0.780", context)
 
     def test_context_empty_result_is_explicit(self):
         self.assertIn("لا توجد نتائج", build_source_context([]))
