@@ -1,0 +1,90 @@
+import unittest
+
+from scripts.gemini_live_eval import (
+    detect_answer,
+    make_prompt,
+    requires_source_page_image,
+)
+
+
+class GeminiLiveEvaluationTests(unittest.TestCase):
+    def setUp(self):
+        self.options = ["الخيار الأول", "الخيار الثاني", "الخيار الثالث", "الخيار الرابع"]
+
+    def test_detects_final_answer_marker_after_explanation(self):
+        response = (
+            "قد يبدو الخيار أ مناسبًا في البداية. "
+            "بعد تطبيق القاعدة، الإجابة الصحيحة هي الخيار (ج)."
+        )
+        self.assertEqual(detect_answer(response, self.options), 2)
+
+    def test_detects_arabic_answer_label_with_colon(self):
+        self.assertEqual(
+            detect_answer("الإجابة النهائية: ب) الخيار الثاني", self.options),
+            1,
+        )
+
+    def test_detects_english_answer_label(self):
+        self.assertEqual(
+            detect_answer("After checking the steps, the correct answer is C.", self.options),
+            2,
+        )
+
+    def test_detects_option_text_at_end_when_no_label_is_given(self):
+        self.assertEqual(
+            detect_answer("الناتج النهائي هو الخيار الثالث", self.options),
+            2,
+        )
+
+    def test_does_not_guess_when_no_final_choice_is_present(self):
+        self.assertIsNone(
+            detect_answer("نقارن الخيارات ونحتاج إلى مراجعة المعطيات.", self.options)
+        )
+
+    def test_reading_question_uses_same_page_passage_without_passage_id(self):
+        row = {
+            "id": 1,
+            "source_page_id": 44,
+            "passage_id": None,
+            "subcategory": "reading_comprehension",
+            "question_text": "ما الفكرة الرئيسة؟",
+            "options": self.options,
+        }
+        page_passages = {
+            44: [{"id": 90, "title": "قطعة الاختبار", "passage_text": "هذا نص القطعة المرفق بالسؤال."}]
+        }
+        prompt = make_prompt(row, {}, page_passages)
+        self.assertIn("هذا نص القطعة المرفق بالسؤال.", prompt)
+        self.assertIn("ما الفكرة الرئيسة؟", prompt)
+
+    def test_non_reading_question_does_not_inherit_unrelated_page_passage(self):
+        row = {
+            "id": 2,
+            "source_page_id": 45,
+            "passage_id": None,
+            "subcategory": "analogy",
+            "question_text": "علم : معرفة",
+            "options": self.options,
+        }
+        prompt = make_prompt(
+            row,
+            {},
+            {45: [{"id": 91, "title": "قطعة أخرى", "passage_text": "نص غير مرتبط بالسؤال."}]},
+        )
+        self.assertNotIn("نص غير مرتبط بالسؤال.", prompt)
+        self.assertIn("علم : معرفة", prompt)
+
+    def test_diagram_dependent_question_requires_exact_source_image(self):
+        self.assertTrue(
+            requires_source_page_image({"question_text": "أوجد مساحة الجزء المظلل"})
+        )
+        self.assertTrue(requires_source_page_image({"needs_image": True, "question_text": "ما قيمة س"}))
+
+    def test_text_only_question_does_not_force_source_page_image(self):
+        self.assertFalse(
+            requires_source_page_image({"question_text": "احسب 5 + 7", "needs_image": False})
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
