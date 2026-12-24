@@ -532,14 +532,15 @@ def main() -> int:
                 out.write(
                     f"| {source} | {item['n']} | {item['correct']} | {item['wrong']} | "
                     f"{item['unclear']} | {item['gold_key_review']} | {item['rag_hits']} | {item['images']} |\n"
-                )            out.write("\n## Non-correct record IDs\n\n")
+                )
+            out.write("\n## Non-correct record IDs\n\n")
             for item in non_correct:
                 out.write(
                     f"- {item['source']}#{item['id']}: {item['status']} "
                     f"(expected {item['expected']}, detected {item['predicted']})\n"
                 )
             out.write(
-                "\nQuestion text, source explanations, raw model responses and secrets are not logged.\n"
+                "\nOnly a short preview of non-correct responses is included for debugging; credentials are never logged.\n"
             )
 
     return 1 if errors_total else 0
