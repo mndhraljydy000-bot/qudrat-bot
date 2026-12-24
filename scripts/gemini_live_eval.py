@@ -33,6 +33,7 @@ from source_rag import (
     search_source_questions, should_retrieve_quantitative_knowledge,
 )
 from verbal_knowledge import build_verbal_analogy_context, search_verbal_analogy_evidence
+from quantitative_verifier import solve_simple_numeric_comparison
 
 SOURCES = ("einstein", "muaser", "ihab_verbal")
 
@@ -391,6 +392,7 @@ def load_exact_bot_functions():
         "generate_with_model_fallback": generate_with_model_fallback,
         "build_source_context": build_source_context,
         "sanitize_telegram_html": sanitize_telegram_html,
+        "solve_simple_numeric_comparison": solve_simple_numeric_comparison,
     }
     exec(compile(ast.Module(body=selected, type_ignores=[]), "bot.py", "exec"), namespace)
     return namespace["ask_gemini"], model, pool.size
@@ -447,7 +449,8 @@ def main() -> int:
 
     stats = {
         source: {"n": 0, "correct": 0, "wrong": 0, "unclear": 0,
-                 "gold_key_review": 0, "errors": 0, "rag_hits": 0, "images": 0}
+                 "gold_key_review": 0, "errors": 0, "rag_hits": 0, "images": 0,
+                 "deterministic": 0, "gemini": 0}
         for source in SOURCES
     }
     results = []
@@ -507,11 +510,22 @@ def main() -> int:
             stat["rag_hits"] += int(rag_hit)
             stat["images"] += int(bool(source_images))
 
+            allow_deterministic = (
+                not bool(row.get("needs_image"))
+                and not requires_source_page_image(row)
+            )
+            deterministic_response = (
+                solve_simple_numeric_comparison(user_text)
+                if allow_deterministic else None
+            )
+            method = "deterministic" if deterministic_response else "gemini"
+            stat[method] += 1
             response = ask_gemini(
                 user_text,
                 similar_questions=context_rows,
                 source_images=source_images,
                 verbal_evidence_context=build_verbal_analogy_context(analogy),
+                allow_deterministic=allow_deterministic,
             )
             predicted = detect_answer(response, options_of(row.get("options")))
             if normalize(response).startswith(normalize("عذراً")):
@@ -535,7 +549,8 @@ def main() -> int:
                 "expected": label(expected), "predicted": label(predicted), "status": status,
                 "rag_hit": bool(rag_hit), "context_rows": len(context_rows),
                 "source_images": len(source_images), "exact_source_image": exact_source_image,
-                "same_page_passages": same_page_passages, "latency_seconds": round(elapsed, 2),
+                "same_page_passages": same_page_passages, "method": method,
+                "latency_seconds": round(elapsed, 2),
                 "response_preview": (
                     (
                         lambda preview: preview[:90] + " ... [END] " + preview[-130:]
@@ -561,6 +576,7 @@ def main() -> int:
             f"context={result['context_rows']} images={result['source_images']} "
             f"exact_image={int(result.get('exact_source_image', False))} "
             f"page_passages={result.get('same_page_passages', 0)} "
+            f"method={result.get('method', 'gemini')} "
             f"status={result['status']} latency={result['latency_seconds']}s"
             + (f" preview={result.get('response_preview','')}" if result["status"] != "correct" else "")
         )
@@ -582,7 +598,8 @@ def main() -> int:
         print(
             f"{source}: n={item['n']} correct={item['correct']} wrong={item['wrong']} "
             f"unclear={item['unclear']} gold_key_review={item['gold_key_review']} "
-            f"rag_hits={item['rag_hits']} images={item['images']}"
+            f"rag_hits={item['rag_hits']} images={item['images']} "
+            f"deterministic={item['deterministic']} gemini={item['gemini']}"
         )
 
     non_correct = [item for item in results if item["status"] != "correct"]
