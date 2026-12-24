@@ -1,18 +1,6 @@
 name: Gemini live evaluation
 
 on:
-  push:
-    branches:
-      - test/gemini-live-eval-20261224
-    paths:
-      - "scripts/gemini_live_eval.py"
-      - ".github/workflows/gemini-live-eval.yml"
-      - "bot.py"
-      - "bot_runtime.py"
-      - "source_rag.py"
-      - "verbal_knowledge.py"
-      - "gemini_key_pool.py"
-      - "requirements.txt"
   workflow_dispatch:
 
 permissions:
