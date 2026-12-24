@@ -95,15 +95,34 @@ def normalize_choice_match(value: Any) -> str:
         elif char == "ى":
             char = "ي"
         normalized.append(char)
-    text = "".join(normalized)
-    text = re.sub(
-        r"^\s*(?:[أإآاابجدد]|[A-Da-d])\s*[).:：\-]?\s+",
-        "",
-        text,
-        count=1,
-        flags=re.IGNORECASE,
-    )
-    tokens = re.findall(r"[a-z0-9\u0600-\u06ff]+|[+\-*/^=]", text)
+    text = "".join(normalized).strip()
+
+    # Remove a leading option label only when followed by whitespace.
+    labels = set("أإآاابجددABCDabcd")
+    if text and text[0] in labels:
+        remainder = text[1:]
+        while remainder.startswith((")", ".", ":", "：", "-")):
+            remainder = remainder[1:]
+        if remainder and remainder[0].isspace():
+            text = remainder.lstrip()
+
+    tokens = []
+    current = []
+
+    def flush():
+        if current:
+            tokens.append("".join(current))
+            current.clear()
+
+    for char in text:
+        if char.isalnum() or "\u0600" <= char <= "\u06ff":
+            current.append(char)
+        elif char in "+-*/^=":
+            flush()
+            tokens.append(char)
+        else:
+            flush()
+    flush()
     return " ".join(tokens)
 
 
