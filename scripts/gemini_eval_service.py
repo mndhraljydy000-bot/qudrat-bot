@@ -1,50 +1,103 @@
-"""Temporary Render web wrapper for the read-only Gemini evaluation.
+"""Temporary Render wrapper for a manually triggered, read-only evaluation.
 
-The only public route is /health. Test results and any errors are written to
-private Render service logs, not exposed over HTTP.
+The service never starts Gemini work during boot or on health checks. A single
+run can be started only through POST /run with a private trigger token. Results
+and errors remain in private Render logs; no evaluation output is exposed over HTTP.
 """
 from __future__ import annotations
 
+import hmac
 import os
 import sys
 import threading
-import time
 from pathlib import Path
 
 import requests
-from flask import Flask
+from flask import Flask, jsonify, request
 from werkzeug.serving import make_server
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from gemini_live_eval import main as run_evaluation  # noqa: E402
+from scripts.gemini_live_eval import main as run_evaluation  # noqa: E402
 
 app = Flask(__name__)
 finished = threading.Event()
+finished.set()
+state_lock = threading.Lock()
+run_state = {
+    "started": False,
+    "status": "idle",
+    "exit_code": None,
+    "error_type": None,
+}
 
 
 @app.get("/health")
 def health():
-    return "OK", 200
+    return jsonify({"status": "ok"}), 200
+
+
+@app.post("/run")
+def start_evaluation():
+    expected_token = os.environ.get("EVALUATION_TRIGGER_TOKEN", "").strip()
+    supplied_token = request.headers.get("X-Evaluation-Trigger-Token", "")
+    if not expected_token or not supplied_token or not hmac.compare_digest(
+        supplied_token, expected_token
+    ):
+        # Do not reveal whether a trigger token is configured.
+        return "", 404
+
+    with state_lock:
+        if run_state["started"]:
+            return jsonify({"status": run_state["status"]}), 409
+
+        run_state["started"] = True
+        run_state["status"] = "running"
+        run_state["exit_code"] = None
+        run_state["error_type"] = None
+        finished.clear()
+
+        evaluation_thread = threading.Thread(
+            target=run_once,
+            name="gemini-live-evaluation",
+            daemon=True,
+        )
+        evaluation_thread.start()
+
+        keepalive_thread = threading.Thread(
+            target=keep_service_awake,
+            args=(os.environ.get("RENDER_EXTERNAL_URL", ""),),
+            name="evaluation-keepalive",
+            daemon=True,
+        )
+        keepalive_thread.start()
+
+    return jsonify({"status": "started"}), 202
 
 
 def run_once():
+    exit_code = None
+    error_type = None
     try:
-        code = run_evaluation()
-        print(f"LIVE_EVALUATION_FINISHED exit_code={code}", flush=True)
+        exit_code = int(run_evaluation())
+        print(f"LIVE_EVALUATION_FINISHED exit_code={exit_code}", flush=True)
     except Exception as exc:
-        print(
-            f"LIVE_EVALUATION_CRASH type={type(exc).__name__}",
-            flush=True,
-        )
+        error_type = type(exc).__name__
+        print(f"LIVE_EVALUATION_CRASH type={error_type}", flush=True)
     finally:
+        with state_lock:
+            run_state["exit_code"] = exit_code
+            run_state["error_type"] = error_type
+            run_state["status"] = (
+                "completed" if exit_code == 0 and error_type is None else "failed"
+            )
         finished.set()
 
 
 def keep_service_awake(server_url: str):
-    """Keep the free web instance alive only while the evaluation is running."""
+    """Keep the free web instance awake only while an authorized run is active."""
     while not finished.wait(7 * 60):
         if not server_url:
             continue
@@ -66,33 +119,12 @@ def keep_service_awake(server_url: str):
 def main():
     port = int(os.environ.get("PORT", "10000"))
     server = make_server("0.0.0.0", port, app, threaded=True)
-    server_thread = threading.Thread(
-        target=server.serve_forever,
-        name="health-server",
-        daemon=True,
+    print(
+        "Temporary evaluation service is ready; no live run will start automatically.",
+        flush=True,
     )
-    evaluation_thread = threading.Thread(
-        target=run_once,
-        name="gemini-live-evaluation",
-        daemon=True,
-    )
-    keepalive_thread = threading.Thread(
-        target=keep_service_awake,
-        args=(os.environ.get("RENDER_EXTERNAL_URL", ""),),
-        name="evaluation-keepalive",
-        daemon=True,
-    )
-
-    server_thread.start()
-    print("Temporary evaluation health endpoint is ready.", flush=True)
-    evaluation_thread.start()
-    keepalive_thread.start()
-
     try:
-        evaluation_thread.join()
-        # Keep the health-only server available until the evaluation logs
-        # have been inspected and the temporary service is suspended.
-        server_thread.join()
+        server.serve_forever()
     except KeyboardInterrupt:
         server.shutdown()
 
