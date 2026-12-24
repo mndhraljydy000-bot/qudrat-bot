@@ -272,6 +272,35 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     if explicit:
         return _label_to_index(explicit[-1].group("label"))
 
+    # Some replies put the numerical option first, followed by its Arabic
+    # label in parentheses, e.g. "120 (د)". Accept only when both identify
+    # the same option index.
+    numbered_label_matches = set()
+    for index, option in enumerate(options):
+        value = normalize(option)
+        if not value:
+            continue
+        match = re.match(
+            rf"^{re.escape(value)}\s+([أإآاابجدد]|[A-Da-d])(?:\s|$)",
+            normalized_plain,
+        )
+        if match and _label_to_index(match.group(1)) == index:
+            numbered_label_matches.add(index)
+    if len(numbered_label_matches) == 1:
+        return next(iter(numbered_label_matches))
+
+    # An answer marker can wrap a choice after its numeric/text answer,
+    # for example "الإجابة 120 (د)" or "∴ الخيار الصحيح (ب)".
+    marked_parentheses = list(re.finditer(
+        r"(?:الإجابة|الجواب|الاختيار|الخيار|النتيجة|الناتج|∴)\s*"
+        r"[^.!؟؛\n]{0,120}?[\(\[（]\s*"
+        r"(?P<label>[أإآاابجدد]|[A-Da-d])\s*[\)\]）]",
+        plain,
+        re.IGNORECASE,
+    ))
+    if marked_parentheses:
+        return _label_to_index(marked_parentheses[-1].group("label"))
+
     # The bot commonly leads with "ب) ..." followed by its explanation.
     leading = re.match(r"^\\s*([أإآاابجدد]|[A-Da-d])\\s*[).:-]", plain)
     if leading:
@@ -485,7 +514,11 @@ def main() -> int:
                 "source_images": len(source_images), "exact_source_image": exact_source_image,
                 "same_page_passages": same_page_passages, "latency_seconds": round(elapsed, 2),
                 "response_preview": (
-                    re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(response or "")))).strip()[:220]
+                    (
+                        lambda preview: preview[:90] + " ... [END] " + preview[-130:]
+                    )(
+                        re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(response or "")))).strip()
+                    )
                     if status != "correct" else ""
                 ),
             }
