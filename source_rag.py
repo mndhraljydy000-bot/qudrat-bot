@@ -724,15 +724,25 @@ def search_source_questions(
             )
 
         fallback_queries = _fallback_search_queries(query_text, max_candidates=4)
-        for candidate in fallback_queries:
-            try:
-                response = _execute_source_search_rpc(
+        # Run only the low-confidence fallback fragments concurrently. The pool
+        # is bounded at four workers for the small Render free instance.
+        fallback_tasks = [
+            (
+                candidate,
+                _SEARCH_RPC_EXECUTOR.submit(
+                    _execute_source_search_rpc,
                     supabase_client,
                     candidate,
                     "search_qudrat_questions_for_sources_v2",
                     list(SEARCH_SOURCE_CODES),
                     safe_count,
-                )
+                ),
+            )
+            for candidate in fallback_queries
+        ]
+        for candidate, future in fallback_tasks:
+            try:
+                response = future.result()
                 rows = getattr(response, "data", None)
                 if isinstance(rows, list) and rows:
                     candidate_results.append((candidate, rows))
