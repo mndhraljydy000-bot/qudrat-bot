@@ -1445,6 +1445,16 @@ def build_source_context(
 
         lines = [
             f"نتيجة مسترجعة {index}:",
+            *(
+                [f"معرّف سجل المصدر الداخلي: {question.get('id') or question.get('record_id')}."]
+                if question.get("id") is not None or question.get("record_id") is not None
+                else []
+            ),
+            *(
+                [f"ترتيب السؤال في الصفحة بحسب المصدر: {question.get('question_order')}."]
+                if question.get("question_order") is not None
+                else []
+            ),
             f"المصدر: {book_name}.",
             f"الموقع: {location}.",
             f"القسم: {section_label}.",
