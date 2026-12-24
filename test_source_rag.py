@@ -1,5 +1,6 @@
 import threading
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from source_rag import (
@@ -207,6 +208,101 @@ def question(source_code="muaser", **extra):
 class SourceRagTests(unittest.TestCase):
     def setUp(self):
         clear_source_image_cache()
+
+    def test_text_search_adds_only_verbal_passages_from_the_exact_question_section(self):
+        row = question(
+            "ihab_verbal",
+            id=101,
+            question_text="ماذا ينتج عن الأعراف السيئة",
+            subcategory="reading_comprehension",
+            section_name="الأعراف المجتمعية",
+            section_number=18,
+            section_id=281,
+            item_kind="practice_question",
+        )
+        passage = {
+            "id": 101,
+            "source_code": "ihab_verbal",
+            "source_page_id": 380,
+            "scan_page": 58,
+            "section_id": None,
+            "section_name": "الأعراف المجتمعية",
+            "section_number": 18,
+            "passage_id": 101,
+            "passage_title": "الأعراف المجتمعية",
+            "passage_text": (
+                "الأعراف المجتمعية الجيدة لها تأثير إيجابي على الأفراد. "
+                "عدم الالتزام بالعادات الدينية والأعراف المجتمعية من المخاطر السلوكية."
+            ),
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "section_match_priority": 1,
+            "passage_match_score": 0.75,
+        }
+        query = (
+            "نص القطعة: الأعراف المجتمعية الجيدة لها تأثير إيجابي على الأفراد "
+            "السؤال: ماذا ينتج عن الأعراف السيئة"
+        )
+        client = FakeSupabase([row])
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[passage],
+        ) as passage_search:
+            rows = search_source_questions(client, query, 5)
+
+        self.assertTrue(
+            any(item.get("item_kind") == "passage" for item in rows)
+        )
+        question_rows = [item for item in rows if item.get("id") == 101 and item.get("item_kind") != "passage"]
+        passage_rows = [item for item in rows if item.get("item_kind") == "passage"]
+        self.assertTrue(question_rows)
+        self.assertTrue(passage_rows)
+        self.assertEqual(question_rows[0]["stored_answer"], "أ")
+        self.assertEqual(passage_rows[0]["passage_text"], passage["passage_text"])
+        passage_search.assert_called_once()
+
+    def test_text_search_does_not_add_passage_from_a_different_section(self):
+        row = question(
+            "ihab_verbal",
+            id=111,
+            question_text="سؤال عن النص",
+            subcategory="reading_comprehension",
+            section_name="الأعراف المجتمعية",
+            section_number=18,
+            section_id=281,
+        )
+        wrong_passage = {
+            "id": 111,
+            "source_code": "ihab_verbal",
+            "source_page_id": 390,
+            "scan_page": 70,
+            "section_id": None,
+            "section_name": "المدينة المنورة",
+            "section_number": 25,
+            "passage_id": 111,
+            "passage_title": "المدينة المنورة",
+            "passage_text": "نص عن مهرجان الثقافات والشعوب.",
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "section_match_priority": 1,
+            "passage_match_score": 0.9,
+        }
+        query = "عنوان عام :: سؤال عن النص"
+        client = FakeSupabase([row])
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[wrong_passage],
+        ) as passage_search:
+            rows = search_source_questions(client, query, 5)
+
+        self.assertFalse(any(item.get("item_kind") == "passage" for item in rows))
+        passage_search.assert_called_once()
 
     def test_search_uses_v2_rpc_and_enables_all_sources(self):
         client = FakeSupabase([
