@@ -221,13 +221,14 @@ class SourceRagTests(unittest.TestCase):
             "ihab_verbal",
             section_name="البرق و فوائد الشجر",
             section_number=5,
+            question_text="فوائد الشجر تمد الأشجار الناس بالغذاء",
             passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء.",
             match_origin="page_passage",
         )
 
         class SequentialClient:
             def __init__(self):
-                self.responses = [[], [row]]
+                self.responses = [[], [row], [row]]
                 self.calls = []
                 self.current_rows = []
 
@@ -247,8 +248,48 @@ class SourceRagTests(unittest.TestCase):
         )
 
         self.assertEqual(rows, [row])
-        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(len(client.calls), 3)
         self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
+        self.assertEqual(
+            client.calls[2][1]["query_text"],
+            "تمد الأشجار الناس بالغذاء والألياف والعقاقير",
+        )
+
+    def test_low_confidence_direct_hit_is_reranked_by_fragment_evidence(self):
+        weak = question(
+            "muaser",
+            id=101,
+            question_text="سؤال آخر لا يتعلق بالعبارة",
+        )
+        strong = question(
+            "muaser",
+            id=102,
+            question_text="الكلمات المميزة الصحيحة",
+        )
+
+        class SequentialClient:
+            def __init__(self):
+                self.responses = [[], [weak], [strong]]
+                self.calls = []
+                self.current_rows = []
+
+            def rpc(self, name, args):
+                self.calls.append((name, args))
+                self.current_rows = self.responses.pop(0)
+                return self
+
+            def execute(self):
+                return SimpleNamespace(data=self.current_rows)
+
+        client = SequentialClient()
+        rows = search_source_questions(
+            client,
+            "عنوان عام :: الكلمات المميزة الصحيحة",
+            5,
+        )
+
+        self.assertEqual([row["id"] for row in rows], [102])
+        self.assertEqual(len(client.calls), 3)
 
     def test_photo_search_prefers_the_section_supported_by_body_fragments(self):
         wrong_next_section = question(
