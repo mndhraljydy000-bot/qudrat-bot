@@ -1543,8 +1543,8 @@ def search_source_knowledge(
         matches = sorted(
             (item for item in ranked.values() if item.get("record_type") == record_type),
             key=lambda item: (
-                -float(item.get("_semantic_similarity") or 0.0),
                 -item["_retrieval_score"],
+                -float(item.get("_semantic_similarity") or 0.0),
                 int(item.get("record_id") or 0),
             ),
         )
@@ -1557,8 +1557,8 @@ def search_source_knowledge(
         ][:limit])
     selected.sort(
         key=lambda item: (
-            -float(item.get("_semantic_similarity") or 0.0),
             -item["_retrieval_score"],
+            -float(item.get("_semantic_similarity") or 0.0),
             item.get("record_type", ""),
             int(item.get("record_id") or 0),
         )
