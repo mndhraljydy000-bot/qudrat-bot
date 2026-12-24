@@ -207,7 +207,9 @@ class SourceRagTests(unittest.TestCase):
         clear_source_image_cache()
 
     def test_search_uses_v2_rpc_and_enables_all_sources(self):
-        client = FakeSupabase([question("ihab_verbal")])
+        client = FakeSupabase([
+            question("ihab_verbal", question_text="نص السؤال")
+        ])
         rows = search_source_questions(client, "نص السؤال", 5)
 
         self.assertEqual(len(rows), 1)
@@ -247,7 +249,9 @@ class SourceRagTests(unittest.TestCase):
             5,
         )
 
-        self.assertEqual(rows, [row])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], row["id"])
+        self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
         self.assertEqual(len(client.calls), 3)
         self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
         self.assertEqual(
