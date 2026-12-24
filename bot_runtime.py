@@ -16,6 +16,32 @@ _ALLOWED_TAGS = frozenset({
 _TRANSIENT_GEMINI_SERVER_CODES = frozenset({500, 502, 503, 504, 529})
 
 
+def telegram_error_summary(error: Any, max_description_chars: int = 180) -> str:
+    """Return a compact Telegram API diagnostic without logging message text or request URLs."""
+    error_name = type(error).__name__
+    code = getattr(error, "error_code", None)
+    if code is None:
+        response = getattr(error, "response", None)
+        code = getattr(response, "status_code", None)
+
+    description = getattr(error, "description", None)
+    if description is not None:
+        description = re.sub(r"\\s+", " ", str(description)).strip()
+        description = re.sub(
+            r"(?i)\\b\\d{7,}:[A-Za-z0-9_-]{20,}\\b",
+            "[redacted]",
+            description,
+        )
+        description = description[:max(0, int(max_description_chars))]
+
+    parts = [error_name]
+    if code is not None:
+        parts.append(f"code={code}")
+    if description:
+        parts.append(f"description={description}")
+    return " ".join(parts)
+
+
 def generate_with_model_fallback(
     models: Any,
     contents: Any,
