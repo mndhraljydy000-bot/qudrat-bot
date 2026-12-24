@@ -79,6 +79,24 @@ def normalize_option_text(value: Any) -> str:
     return normalize(text)
 
 
+def normalize_choice_match(value: Any) -> str:
+    """Normalize answer-option text while preserving mathematical operators."""
+    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    text = text.replace("\u200e", " ").replace("\u200f", " ")
+    text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    text = text.replace("×", "*").replace("✕", "*").replace("÷", "/")
+    text = text.replace("−", "-").replace("–", "-").replace("—", "-")
+    text = re.sub(
+        r"^\s*(?:[أإآاابجدد]|[A-Da-d])\s*[).:：\-]?\s+",
+        "",
+        text,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    tokens = re.findall(r"[a-z0-9\u0600-\u06ff]+|[+\-*/^=]", text)
+    return " ".join(tokens)
+
+
 def options_of(raw: Any) -> list[str]:
     if not isinstance(raw, list):
         return []
@@ -386,10 +404,14 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     # Some valid source-style answers start directly with the selected option
     # text, then provide calculations without repeating a letter.
     normalized_plain = normalize(plain)
+    normalized_choice_response = normalize_choice_match(plain)
     starting_options = []
     for index, option in enumerate(options):
-        value = normalize_option_text(option)
-        if value and normalized_plain.startswith(value):
+        value = normalize_choice_match(option)
+        if value and (
+            normalized_choice_response == value
+            or normalized_choice_response.startswith(value + " ")
+        ):
             starting_options.append((len(value), index))
     if starting_options:
         longest = max(length for length, _ in starting_options)
