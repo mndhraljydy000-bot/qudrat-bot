@@ -97,6 +97,22 @@ class GeminiEvaluationServiceTests(unittest.TestCase):
             self.assertTrue(service.finished.is_set())
             run.assert_called_once()
 
+    def test_evaluation_mode_selects_open_answer_runner_without_running_it(self):
+        with patch("scripts.gemini_open_answer_eval.main") as runner:
+            selected = service.select_evaluation_runner("open_answer")
+        self.assertIs(selected, runner)
+        runner.assert_not_called()
+
+    def test_evaluation_mode_defaults_to_multiple_choice(self):
+        with patch("scripts.gemini_live_eval.main") as runner:
+            selected = service.select_evaluation_runner("multiple_choice")
+        self.assertIs(selected, runner)
+        runner.assert_not_called()
+
+    def test_unknown_evaluation_mode_is_rejected_before_any_run(self):
+        with self.assertRaises(ValueError):
+            service.select_evaluation_runner("unknown")
+
     def test_service_main_contains_no_automatic_evaluation_start(self):
         source = inspect.getsource(service.main)
         tree = ast.parse(source)
