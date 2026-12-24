@@ -1142,6 +1142,22 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("غير موثقة", context)
         self.assertIn("نوع العنصر غير محدد", context)
 
+    def test_unverified_verbal_answer_is_a_source_clue_not_automatically_rejected(self):
+        row = question(
+            "ihab_verbal",
+            question_text="اختر المفردة الشاذة:",
+            options=["نشاط", "خمول", "هدوء", "اقتدار"],
+            stored_answer="اقتدار",
+            explanation="الأولى والثانية والثالثة حالات مؤقتة، أما اقتدار فصفة قدرة.",
+            verified=False,
+            match_origin="question_or_options",
+        )
+        context = build_source_context([row])
+        self.assertIn("غير موثقة بشكل مستقل", context)
+        self.assertIn("عند تطابق السؤال والخيارات الحالية", context)
+        self.assertIn("الإجابة المسجلة في المصدر: اقتدار", context)
+        self.assertNotIn("لا تعتمد عليها كحقيقة", context)
+
     def test_context_deduplicates_repeated_passage_text(self):
         passage = "هذا نص واحد يجب ألا يتكرر."
         rows = [
