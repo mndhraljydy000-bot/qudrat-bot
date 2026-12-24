@@ -147,11 +147,18 @@ def _rank_retrieved_questions(
             if not isinstance(row, dict):
                 continue
             row_id = row.get("id")
+            record_kind = (
+                "passage"
+                if row.get("item_kind") == "passage" or row.get("record_type") == "passage"
+                else "question"
+            )
             key = (
-                ("id", row_id)
+                ("record", row.get("source_code"), record_kind, row_id)
                 if row_id is not None
                 else (
                     "fallback",
+                    row.get("source_code"),
+                    record_kind,
                     row.get("source_page_id"),
                     row.get("question_text"),
                     str(row.get("options")),
@@ -775,6 +782,39 @@ def search_source_questions(
                     candidate_rows.append(row)
         if candidate_rows:
             _attach_verbal_source_metadata(supabase_client, candidate_rows)
+
+        # Some reading-comprehension questions are on a page after the
+        # passage and have no passage_id. Recover a passage candidate only
+        # when its source-derived section label exactly matches the question.
+        verbal_groups_missing_passage = {
+            _verbal_group_key(row)
+            for row in candidate_rows
+            if (
+                isinstance(row, dict)
+                and row.get("source_code") == "ihab_verbal"
+                and row.get("subcategory") == "reading_comprehension"
+                and not row.get("passage_text")
+                and _verbal_group_key(row) is not None
+            )
+        }
+        if verbal_groups_missing_passage:
+            try:
+                passage_candidates = search_verbal_passage_sections(
+                    supabase_client,
+                    query_text,
+                    match_count=max(safe_count, 8),
+                )
+                same_section_passages = [
+                    row for row in passage_candidates
+                    if _verbal_group_key(row) in verbal_groups_missing_passage
+                ]
+                if same_section_passages:
+                    candidate_results.append((query_text, same_section_passages[:2]))
+            except Exception as exc:
+                logger.warning(
+                    "Section-matched verbal passage recovery failed (%s)",
+                    type(exc).__name__,
+                )
 
         ranked = _rank_retrieved_questions(candidate_results, safe_count)
         return ranked
@@ -1794,7 +1834,11 @@ def build_source_context(
             "worked_example_question": "سؤال ضمن مثال محلول",
             "answer_only": "إجابة فقط",
             "unknown": "نوع العنصر غير محدد في المصدر",
-            "passage": "قطعة مستقلة لا يرتبط بها سؤال مسجل",
+            "passage": (
+                "قطعة مرشحة للقسم نفسه دون ربط مباشر بهذا السؤال"
+                if question.get("match_origin") == "preceding_section_header"
+                else "قطعة مستقلة لا يرتبط بها سؤال مسجل"
+            ),
         }.get(item_kind, str(item_kind))
 
         answer = question.get("stored_answer")
@@ -1916,7 +1960,9 @@ def build_source_context(
             if passage_key not in seen_passages:
                 seen_passages.add(passage_key)
                 passage_title = question.get("passage_title") or section_name or "عنوان غير مسجل"
-                if item_kind == "passage":
+                if item_kind == "passage" and match_origin == "preceding_section_header":
+                    passage_label = f"نص قطعة مرشحة للقسم نفسه دون ربط مباشر بالسؤال ({passage_title}):"
+                elif item_kind == "passage":
                     passage_label = f"نص القطعة المستقلة ({passage_title}):"
                 elif match_origin in ("same_source_page_passage", "source_page_raw_passage"):
                     passage_label = f"نص القطعة/القطع المستخرج من صفحة السؤال ({passage_title}):"
