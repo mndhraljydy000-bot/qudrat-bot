@@ -465,8 +465,8 @@ def load_exact_bot_functions():
     selected = [node for node in tree.body if getattr(node, "name", None) in wanted]
     if {getattr(node, "name", None) for node in selected} != wanted:
         raise RuntimeError("Could not isolate the Gemini implementation from bot.py")
-    model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
-    fallback = os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip()
+    model = "gemini-3.5-flash-lite"
+    fallback = model
     pool = GeminiKeyPool.from_environment()
     namespace = {
         "__builtins__": __builtins__, "os": os, "re": re, "time": time,
