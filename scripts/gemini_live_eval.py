@@ -266,6 +266,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     plain = re.sub(r"[ ]+", " ", plain).strip()
     if not plain:
         return None
+    normalized_plain = normalize(plain)
 
     # A later explicit answer marker supersedes earlier discussion of choices.
     explicit = list(_ANSWER_LABEL_RE.finditer(plain))
