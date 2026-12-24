@@ -66,6 +66,19 @@ def normalize(value: Any) -> str:
     return re.sub(r"\s+", " ", "".join(output)).strip()
 
 
+def normalize_option_text(value: Any) -> str:
+    """Normalize an option body after removing a leading embedded option label."""
+    text = str(value or "").strip()
+    text = re.sub(
+        r"^\s*(?:[أإآاابجدد]|[A-Da-d])\s*[).:：\-]?\s+",
+        "",
+        text,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    return normalize(text)
+
+
 def options_of(raw: Any) -> list[str]:
     if not isinstance(raw, list):
         return []
@@ -348,7 +361,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     normalized_plain = normalize(plain)
     starting_options = []
     for index, option in enumerate(options):
-        value = normalize(option)
+        value = normalize_option_text(option)
         if value and normalized_plain.startswith(value):
             starting_options.append((len(value), index))
     if starting_options:
@@ -362,7 +375,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     normalized_tail = normalize(tail[-800:])
     occurrences: list[tuple[int, int]] = []
     for index, option in enumerate(options):
-        value = normalize(option)
+        value = normalize_option_text(option)
         if not value:
             continue
         match = re.search(re.escape(value) + r"$", normalized_tail)
