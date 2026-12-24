@@ -8,7 +8,13 @@ from __future__ import annotations
 import html
 import os
 import re
+import sys
 import time
+from pathlib import Path
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Any
