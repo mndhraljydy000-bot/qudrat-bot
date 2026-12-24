@@ -264,6 +264,51 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(passage_rows[0]["passage_text"], passage["passage_text"])
         passage_search.assert_called_once()
 
+    def test_exact_text_match_also_recovers_its_same_section_passage(self):
+        row = question(
+            "ihab_verbal",
+            id=121,
+            question_text="ماذا ينتج عن الأعراف السيئة",
+            subcategory="reading_comprehension",
+            section_name="الأعراف المجتمعية",
+            section_number=18,
+            section_id=281,
+            item_kind="practice_question",
+        )
+        passage = {
+            "id": 121,
+            "source_code": "ihab_verbal",
+            "source_page_id": 380,
+            "scan_page": 58,
+            "section_id": None,
+            "section_name": "الأعراف المجتمعية",
+            "section_number": 18,
+            "passage_id": 121,
+            "passage_title": "الأعراف المجتمعية",
+            "passage_text": "الأعراف المجتمعية الجيدة لها تأثير إيجابي.",
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "section_match_priority": 1,
+            "passage_match_score": 0.75,
+        }
+        client = FakeSupabase([row])
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[passage],
+        ) as passage_search:
+            rows = search_source_questions(
+                client,
+                "ماذا ينتج عن الأعراف السيئة",
+                5,
+            )
+
+        self.assertTrue(any(item.get("item_kind") == "passage" for item in rows))
+        self.assertTrue(any(item.get("item_kind") != "passage" for item in rows))
+        passage_search.assert_called_once()
+
     def test_text_search_does_not_add_passage_from_a_different_section(self):
         row = question(
             "ihab_verbal",
