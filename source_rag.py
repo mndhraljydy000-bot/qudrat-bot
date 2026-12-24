@@ -1372,10 +1372,88 @@ def should_retrieve_quantitative_knowledge(
     return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
 
 
+def merge_semantic_question_results(
+    supabase_client: Any,
+    lexical_rows: Optional[Iterable[Dict[str, Any]]],
+    query_embedding: Optional[List[float]],
+    match_count: int = 8,
+    min_similarity: float = 0.45,
+) -> List[Dict[str, Any]]:
+    """Add semantically similar questions without displacing exact lexical matches."""
+    if not query_embedding or len(query_embedding) != 768:
+        return list(lexical_rows or [])[:max(1, min(int(match_count or 8), 12))]
+
+    try:
+        response = supabase_client.rpc(
+            "search_qudrat_questions_semantic_v1",
+            {
+                "query_embedding": [float(value) for value in query_embedding],
+                "match_count": max(1, min(int(match_count or 8), 12)),
+                "source_code_filters": list(SEARCH_SOURCE_CODES),
+                "min_similarity": float(min_similarity),
+            },
+        ).execute()
+        semantic_rows = getattr(response, "data", None)
+    except Exception as exc:
+        logger.warning("Semantic question search failed (%s)", type(exc).__name__)
+        return list(lexical_rows or [])[:max(1, min(int(match_count or 8), 12))]
+
+    lexical: List[Dict[str, Any]] = [
+        dict(row) for row in (lexical_rows or []) if isinstance(row, dict)
+    ]
+    if not isinstance(semantic_rows, list) or not semantic_rows:
+        return lexical[:max(1, min(int(match_count or 8), 12))]
+
+    attached = _attach_verbal_source_metadata(
+        supabase_client,
+        [dict(row) for row in semantic_rows if isinstance(row, dict)],
+    )
+    merged: Dict[Any, Dict[str, Any]] = {}
+    sequence = 0
+
+    for row in lexical:
+        key = ("id", row.get("id")) if row.get("id") is not None else ("row", sequence)
+        sequence += 1
+        merged[key] = row
+
+    for row in attached:
+        if not isinstance(row, dict):
+            continue
+        key = ("id", row.get("id")) if row.get("id") is not None else ("row", sequence)
+        sequence += 1
+        existing = merged.get(key)
+        similarity = float(row.get("semantic_similarity") or 0.0)
+        if existing is not None:
+            existing["semantic_similarity"] = max(
+                float(existing.get("semantic_similarity") or 0.0),
+                similarity,
+            )
+            existing["semantic_match"] = True
+            continue
+        row["retrieval_match_score"] = 0.0
+        row["retrieval_evidence_count"] = 0
+        row["semantic_match"] = True
+        merged[key] = row
+
+    ranked = sorted(
+        merged.values(),
+        key=lambda row: (
+            -(1 if float(row.get("retrieval_match_score") or 0.0) >= 0.98 else 0),
+            -int(row.get("retrieval_evidence_count") or 0),
+            -float(row.get("retrieval_match_score") or 0.0),
+            -float(row.get("semantic_similarity") or 0.0),
+            int(row.get("id") or 0),
+        ),
+    )
+    return ranked[:max(1, min(int(match_count or 8), 12))]
+
+
 def search_source_knowledge(
     supabase_client: Any,
     query_text: str,
     match_count: int = 6,
+    query_embedding: Optional[List[float]] = None,
+    min_similarity: float = 0.40,
 ) -> List[Dict[str, Any]]:
     """Find relevant quantitative rules and any source-linked worked examples."""
     if not isinstance(query_text, str) or not query_text.strip():
@@ -1416,19 +1494,74 @@ def search_source_knowledge(
                 candidate_item["_matched_terms"] = sorted(overlap)
                 ranked[key] = candidate_item
 
+    if query_embedding and len(query_embedding) == 768:
+        try:
+            response = supabase_client.rpc(
+                "search_qudrat_rules_semantic_v1",
+                {
+                    "query_embedding": [float(value) for value in query_embedding],
+                    "match_count": 6,
+                    "source_code_filters": ["einstein", "muaser"],
+                    "min_similarity": float(min_similarity),
+                },
+            ).execute()
+            semantic_rules = getattr(response, "data", None)
+            for semantic_row in semantic_rules if isinstance(semantic_rules, list) else []:
+                if not isinstance(semantic_row, dict):
+                    continue
+                key = ("rule", semantic_row.get("record_id"))
+                existing = ranked.get(key)
+                if existing is not None:
+                    existing["_semantic_similarity"] = max(
+                        float(existing.get("_semantic_similarity") or 0.0),
+                        float(semantic_row.get("semantic_similarity") or 0.0),
+                    )
+                    continue
+                indexed_rule = next(
+                    (
+                        item for item in index
+                        if item.get("record_type") == "rule"
+                        and item.get("record_id") == semantic_row.get("record_id")
+                    ),
+                    None,
+                )
+                if indexed_rule is None:
+                    continue
+                candidate_item = dict(indexed_rule)
+                candidate_item["_retrieval_score"] = 0.0
+                candidate_item["_matched_terms"] = []
+                candidate_item["_semantic_similarity"] = float(
+                    semantic_row.get("semantic_similarity") or 0.0
+                )
+                ranked[key] = candidate_item
+        except Exception as exc:
+            logger.warning("Semantic rule search failed (%s)", type(exc).__name__)
+
     per_type: Dict[str, int] = {"rule": 4, "worked_example": 3}
     selected: List[Dict[str, Any]] = []
     for record_type, limit in per_type.items():
         matches = sorted(
             (item for item in ranked.values() if item.get("record_type") == record_type),
-            key=lambda item: (-item["_retrieval_score"], int(item.get("record_id") or 0)),
+            key=lambda item: (
+                -float(item.get("_semantic_similarity") or 0.0),
+                -item["_retrieval_score"],
+                int(item.get("record_id") or 0),
+            ),
         )
         selected.extend([
             item for item in matches
-            if len(item.get("_matched_terms") or []) >= 1
+            if (
+                len(item.get("_matched_terms") or []) >= 1
+                or float(item.get("_semantic_similarity") or 0.0) >= min_similarity
+            )
         ][:limit])
     selected.sort(
-        key=lambda item: (-item["_retrieval_score"], item.get("record_type", ""), int(item.get("record_id") or 0))
+        key=lambda item: (
+            -float(item.get("_semantic_similarity") or 0.0),
+            -item["_retrieval_score"],
+            item.get("record_type", ""),
+            int(item.get("record_id") or 0),
+        )
     )
     safe_count = max(1, min(int(match_count or 6), 8))
     return selected[:safe_count]
