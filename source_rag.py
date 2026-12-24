@@ -730,25 +730,30 @@ def _attach_missing_verbal_section_passages(
     if not same_section_passages:
         return rows
 
-    output = list(rows)
+    limit = max(1, min(int(match_count or 5), 8))
     seen_ids = {
         row.get("passage_id")
-        for row in output
+        for row in rows
         if isinstance(row, dict) and row.get("passage_id") is not None
     }
-    added = 0
+    selected_passages = []
     for passage in same_section_passages:
         passage_id = passage.get("passage_id")
         if passage_id is not None and passage_id in seen_ids:
             continue
-        output.append(passage)
+        selected_passages.append(passage)
         if passage_id is not None:
             seen_ids.add(passage_id)
-        added += 1
-        if added >= 2:
+        if len(selected_passages) >= 2:
             break
 
-    return output[:max(1, min(int(match_count or 5), 8))]
+    if not selected_passages:
+        return rows[:limit]
+
+    # Reserve one or two context slots so the passage is not silently cut off
+    # when the question RPC already fills the entire result limit.
+    question_slots = max(1, limit - len(selected_passages))
+    return rows[:question_slots] + selected_passages[: limit - min(question_slots, len(rows))]
 
 
 def search_source_questions(
