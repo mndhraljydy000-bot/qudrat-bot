@@ -45,22 +45,23 @@ AS $function$
 DECLARE
   updated_count integer := 0;
 BEGIN
-  IF target_table NOT IN ('questions', 'passages', 'rules') THEN
+  IF target_table IS NULL OR target_table NOT IN ('questions', 'passages', 'rules') THEN
     RAISE EXCEPTION 'Unsupported embedding target table';
   END IF;
 
-  IF jsonb_typeof(updates) <> 'array' THEN
+  IF jsonb_typeof(updates) IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'Embedding updates must be a JSON array';
   END IF;
 
-  IF jsonb_array_length(updates) > 100 THEN
+  IF jsonb_array_length(updates) < 1 OR jsonb_array_length(updates) > 100 THEN
     RAISE EXCEPTION 'Embedding batch exceeds 100 rows';
   END IF;
 
   IF EXISTS (
     SELECT 1
     FROM jsonb_array_elements(updates) AS item(value)
-    WHERE jsonb_typeof(item.value->'embedding') IS DISTINCT FROM 'array'
+    WHERE jsonb_typeof(item.value->'id') IS DISTINCT FROM 'number'
+       OR jsonb_typeof(item.value->'embedding') IS DISTINCT FROM 'array'
        OR COALESCE(item.value->>'embedding_model', '') <> 'gemini-embedding-2'
        OR COALESCE(item.value->>'embedding_content_hash', '') = ''
   ) THEN
