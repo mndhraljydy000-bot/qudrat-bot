@@ -164,7 +164,7 @@ STABLE
 SET search_path TO 'pg_catalog', 'public'
 AS $function$
   WITH vector_input AS (
-    SELECT query_embedding::text::public.vector(768) AS vector_arg.query_vector
+    SELECT query_embedding::text::public.vector(768) AS query_vector
   ),
   allowed_sources AS (
     SELECT ARRAY(
@@ -179,12 +179,12 @@ AS $function$
   question_hits AS (
     SELECT
       q.id,
-      (1.0 - (q.embedding <=> vector_arg.query_vector))::double precision AS similarity,
+      (1.0 - (q.embedding <=> vi.query_vector))::double precision AS similarity,
       'semantic_question'::text AS origin
     FROM public.questions q
     JOIN public.source_pages sp ON sp.id = q.source_page_id
     CROSS JOIN allowed_sources allowed
-    CROSS JOIN vector_input vector_arg
+    CROSS JOIN vector_input vi
     WHERE q.embedding IS NOT NULL
       AND sp.source_code = ANY(allowed.codes)
       AND NOT (
@@ -205,13 +205,13 @@ AS $function$
             AND original.passage_id IS NOT DISTINCT FROM q.passage_id
         )
       )
-    ORDER BY q.embedding <=> vector_arg.query_vector
+    ORDER BY q.embedding <=> vi.query_vector
     LIMIT GREATEST(8, LEAST(COALESCE(match_count, 8) * 4, 40))
   ),
   passage_hits AS (
     SELECT
       q.id,
-      (1.0 - (p.embedding <=> vector_arg.query_vector))::double precision AS similarity,
+      (1.0 - (p.embedding <=> vi.query_vector))::double precision AS similarity,
       'semantic_passage'::text AS origin
     FROM public.passages p
     JOIN public.questions q
@@ -228,9 +228,28 @@ AS $function$
       )
     JOIN public.source_pages sp ON sp.id = q.source_page_id
     CROSS JOIN allowed_sources allowed
+    CROSS JOIN vector_input vi
     WHERE p.embedding IS NOT NULL
       AND sp.source_code = ANY(allowed.codes)
-    ORDER BY p.embedding <=> vector_arg.query_vector
+      AND NOT (
+        sp.source_code = 'muaser'
+        AND q.id BETWEEN 2258 AND 3596
+        AND q.source_file LIKE 'muaser%'
+        AND EXISTS (
+          SELECT 1
+          FROM public.questions original
+          WHERE original.id = q.id - 1339
+            AND original.source_file IS NOT DISTINCT FROM q.source_file
+            AND original.question_text IS NOT DISTINCT FROM q.question_text
+            AND original.options IS NOT DISTINCT FROM q.options
+            AND original.stored_answer IS NOT DISTINCT FROM q.stored_answer
+            AND original.category IS NOT DISTINCT FROM q.category
+            AND original.subcategory IS NOT DISTINCT FROM q.subcategory
+            AND original.image_url IS NOT DISTINCT FROM q.image_url
+            AND original.passage_id IS NOT DISTINCT FROM q.passage_id
+        )
+      )
+    ORDER BY p.embedding <=> vi.query_vector
     LIMIT GREATEST(4, LEAST(COALESCE(match_count, 8) * 2, 20))
   ),
   candidate_hits AS (
@@ -294,7 +313,7 @@ $function$;
 
 
 CREATE OR REPLACE FUNCTION public.search_qudrat_rules_semantic_v1(
-  vector_arg.query_vector public.vector(768),
+  query_embedding jsonb,
   match_count integer DEFAULT 6,
   source_code_filters text[] DEFAULT ARRAY['muaser','einstein']::text[],
   min_similarity double precision DEFAULT 0.30
@@ -328,17 +347,17 @@ AS $function$
     sp.source_code,
     sp.scan_page,
     sp.audit_status,
-    (1.0 - (r.embedding <=> vector_arg.query_vector))::double precision
+    (1.0 - (r.embedding <=> vi.query_vector))::double precision
   FROM public.rules r
   JOIN public.source_pages sp ON sp.id = r.source_page_id
-  CROSS JOIN vector_input vector_arg
+  CROSS JOIN vector_input vi
   WHERE r.embedding IS NOT NULL
     AND sp.source_code = ANY(COALESCE(
       source_code_filters,
       ARRAY['muaser','einstein']::text[]
     ))
-    AND (1.0 - (r.embedding <=> vector_arg.query_vector)) >= COALESCE(min_similarity, 0.30)
-  ORDER BY r.embedding <=> vector_arg.query_vector
+    AND (1.0 - (r.embedding <=> vi.query_vector)) >= COALESCE(min_similarity, 0.30)
+  ORDER BY r.embedding <=> vi.query_vector
   LIMIT GREATEST(1, LEAST(COALESCE(match_count, 6), 8));
 $function$;
 
