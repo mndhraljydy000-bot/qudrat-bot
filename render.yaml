@@ -1,0 +1,37 @@
+services:
+  - type: cron
+    name: qudrat-gemini-live-eval-temp
+    runtime: python
+    plan: free
+    region: ohio
+    branch: test/gemini-live-eval-20261224
+    buildCommand: pip install -r requirements.txt
+    startCommand: python scripts/gemini_live_eval.py
+    schedule: "0 0 1 1 *"
+    autoDeploy: false
+    envVars:
+      - key: SUPABASE_URL
+        fromService:
+          type: web
+          name: qudrat-bot
+          envVarKey: SUPABASE_URL
+      - key: SUPABASE_SECRET
+        fromService:
+          type: web
+          name: qudrat-bot
+          envVarKey: SUPABASE_SECRET
+      - key: GEMINI_API_KEY
+        fromService:
+          type: web
+          name: qudrat-bot
+          envVarKey: GEMINI_API_KEY
+      - key: GEMINI_API_KEYS
+        fromService:
+          type: web
+          name: qudrat-bot
+          envVarKey: GEMINI_API_KEYS
+      - key: GEMINI_MODEL
+        fromService:
+          type: web
+          name: qudrat-bot
+          envVarKey: GEMINI_MODEL
