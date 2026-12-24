@@ -1167,6 +1167,23 @@ class SourceRagTests(unittest.TestCase):
         context = build_source_context(rows)
         self.assertEqual(context.count(passage), 1)
 
+    def test_context_includes_internal_id_and_question_order_for_disambiguation(self):
+        row = question(
+            "einstein",
+            id=683,
+            question_order=4,
+            source_page_id=283,
+            scan_page=107,
+            question_text="أوجد قيمة س",
+            options=["30", "40", "50", "60"],
+            stored_answer="50",
+            explanation="شرح السؤال الرابع في الصفحة.",
+        )
+        context = build_source_context([row])
+        self.assertIn("معرّف سجل المصدر الداخلي: 683", context)
+        self.assertIn("ترتيب السؤال في الصفحة بحسب المصدر: 4", context)
+        self.assertIn("شرح السؤال الرابع في الصفحة", context)
+
     def test_context_labels_quantitative_sources(self):
         row = question("muaser", scan_page=13)
         context = build_source_context([row])
