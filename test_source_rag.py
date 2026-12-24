@@ -7,6 +7,7 @@ from source_rag import (
     build_source_context,
     clear_source_image_cache,
     load_source_images,
+    has_conflicting_source_answers,
     search_source_questions,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
@@ -1113,6 +1114,50 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(len(images), 1)
         self.assertEqual(client.storage.paths, ["einstein/einstein_p010.png"])
         self.assertEqual(images[0]["book_name"], "إينشتاين")
+
+    def test_conflicting_duplicate_answers_are_detected_only_with_distinct_source_images(self):
+        first = question(
+            "einstein",
+            id=683,
+            scan_page=12,
+            question_text="ما قيمة س؟",
+            options=["٥", "٦", "٧", "٨"],
+            stored_answer="أ",
+        )
+        second = question(
+            "einstein",
+            id=684,
+            scan_page=13,
+            question_text="ما قيمة س؟",
+            options=["٥", "٦", "٧", "٨"],
+            stored_answer="ب",
+        )
+        self.assertTrue(has_conflicting_source_answers([first, second]))
+        self.assertFalse(has_conflicting_source_answers([first, first]))
+        self.assertFalse(
+            has_conflicting_source_answers([
+                first,
+                question(
+                    "einstein",
+                    id=685,
+                    scan_page=13,
+                    question_text="سؤال مختلف",
+                    options=["٥", "٦", "٧", "٨"],
+                    stored_answer="ب",
+                ),
+            ])
+        )
+
+    def test_conflicting_source_records_load_two_page_images_when_requested(self):
+        first = question("einstein", scan_page=12)
+        second = question("einstein", scan_page=13)
+        client = FakeSupabase([first, second])
+        images = load_source_images(client, [first, second], max_images=2)
+        self.assertEqual(len(images), 2)
+        self.assertEqual(
+            client.storage.paths,
+            ["einstein/einstein_p012.png", "einstein/einstein_p013.png"],
+        )
 
     def test_verbal_source_uses_passage_text_and_not_source_image_download(self):
         row = question(
