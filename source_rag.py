@@ -1750,8 +1750,16 @@ def build_source_context(
                 if source_code in {"einstein", "muaser"}
                 else "هذا مرجع مسترجع من المصدر؛ راعِ حالة تدقيقه ولا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed."
             )
+            semantic_similarity = question.get("_semantic_similarity")
+            semantic_note = []
+            if semantic_similarity is not None:
+                semantic_note.append(
+                    "ملاحظة الاسترجاع: وصل هذا القانون عبر التشابه الدلالي؛ "
+                    "تحقق من انطباقه على معطيات السؤال قبل استخدامه."
+                )
             lines = [
                 f"مرجع معرفي مسترجع {index}:",
+                *semantic_note,
                 f"نوع المرجع: {record_label}.",
                 f"المصدر: {book_name}.",
                 f"الموقع: {location}.",
