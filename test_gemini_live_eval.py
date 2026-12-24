@@ -52,6 +52,31 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         response = "الإجابة الصحيحة هي: القيمة الثانية أكبر الشرح: لأن 1/2 أكبر من 1/ن."
         self.assertEqual(detect_answer(response, options), 1)
 
+    def test_detects_option_text_with_embedded_db_label_and_suffix_answer_label(self):
+        options = [
+            "أ القيمة الأولى أكبر",
+            "ب القيمة الثانية أكبر",
+            "ج القيمتان متساويتان",
+            "د المعطيات غير كافية",
+        ]
+        response = (
+            "القيمة الثانية أكبر (ب) الشرح: مساحة المربع 49 سم2، "
+            "والقيمة الثانية 500 سم2، لذا الثانية أكبر."
+        )
+        self.assertEqual(detect_answer(response, options), 1)
+
+    def test_detects_option_text_with_parenthesized_letter_when_db_stores_label(self):
+        options = [
+            "أ القيمة الأولى أكبر",
+            "ب القيمة الثانية أكبر",
+            "ج القيمتان متساويتان",
+            "د المعطيات غير كافية",
+        ]
+        self.assertEqual(
+            detect_answer("القيمة الثانية أكبر (ب)", options),
+            1,
+        )
+
     def test_detects_option_text_at_end_when_no_label_is_given(self):
         self.assertEqual(
             detect_answer("الناتج النهائي هو الخيار الثالث", self.options),
