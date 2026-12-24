@@ -43,6 +43,33 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
             2,
         )
 
+    def test_detects_contextual_error_word_before_its_correction(self):
+        options = ["الإنسان", "النور", "بحاجة", "مصباح"]
+        response = (
+            "الخطأ السياقي: النور التصحيح: الظلام "
+            "(الإنسان الذي يبحث عن الظلام بحاجة إلى مصباح)."
+        )
+        self.assertEqual(detect_answer(response, options), 1)
+
+    def test_detects_markdown_bold_arabic_answer_label(self):
+        options = ["يتم", "الإنسان", "ينفع", "الوزراء"]
+        response = (
+            "الإجابة الصحيحة هي: **ب) الإنسان** "
+            "الشرح: التصحيح السياقي الصحيح للكلمة هو الملك."
+        )
+        self.assertEqual(detect_answer(response, options), 1)
+
+    def test_explanation_choice_mention_does_not_override_answer(self):
+        response = (
+            "الإجابة الصحيحة هي ب) الخيار الثاني "
+            "الشرح: الخيار د ذُكر للمقارنة فقط وليس هو الإجابة."
+        )
+        self.assertEqual(detect_answer(response, self.options), 1)
+
+    def test_unmarked_choice_mention_in_explanation_is_not_an_answer(self):
+        response = "الشرح: الخيار د ذُكر للمقارنة فقط، ولم تُحدد إجابة نهائية."
+        self.assertIsNone(detect_answer(response, self.options))
+
     def test_detects_option_text_after_explicit_answer_marker(self):
         options = [
             "القيمة الأولى أكبر",
