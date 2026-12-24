@@ -51,51 +51,16 @@ def generate_with_model_fallback(
     client_error_type: Any = None,
     on_primary_quota: Any = None,
 ) -> tuple[Any, str]:
-    """Retry transient server errors and primary-model 429s on one fallback."""
-    can_fallback = bool(fallback_model and fallback_model != primary_model)
-    try:
-        return (
-            models.generate_content(model=primary_model, contents=contents),
-            primary_model,
-        )
-    except server_error_type as exc:
-        if (
-            getattr(exc, "code", None) not in _TRANSIENT_GEMINI_SERVER_CODES
-            or not can_fallback
-        ):
-            raise
-
-        print(
-            f"Gemini primary model {primary_model} returned server error "
-            f"({getattr(exc, 'code', 'unknown')}); trying fallback {fallback_model}."
-        )
-    except Exception as exc:
-        is_quota_error = (
-            client_error_type is not None
-            and isinstance(exc, client_error_type)
-            and getattr(exc, "code", None) == 429
-        )
-        if not is_quota_error or not can_fallback:
-            raise
-        if callable(on_primary_quota):
-            on_primary_quota()
-        print(
-            f"Gemini primary model {primary_model} reached quota (429); "
-            f"trying fallback {fallback_model} on the same project."
+    """Call one fixed model only; never switch to a different model."""
+    if not primary_model:
+        raise ValueError("A fixed Gemini model is required")
+    if fallback_model not in (None, "", primary_model):
+        raise ValueError(
+            "Model switching is disabled; fallback_model must match primary_model"
         )
 
-    try:
-        response = models.generate_content(
-            model=fallback_model,
-            contents=contents,
-        )
-    except server_error_type as fallback_exc:
-        print(
-            f"Gemini fallback model {fallback_model} returned server error "
-            f"({getattr(fallback_exc, 'code', 'unknown')})."
-        )
-        raise
-    return response, fallback_model
+    response = models.generate_content(model=primary_model, contents=contents)
+    return response, primary_model
 
 
 class _SafeTelegramHTML(HTMLParser):
