@@ -10,6 +10,7 @@ from source_rag import (
     load_source_images,
     has_conflicting_source_answers,
     search_source_questions,
+    _attach_missing_verbal_section_passages,
     merge_semantic_question_results,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
@@ -308,6 +309,59 @@ class SourceRagTests(unittest.TestCase):
         self.assertTrue(any(item.get("item_kind") == "passage" for item in rows))
         self.assertTrue(any(item.get("item_kind") != "passage" for item in rows))
         passage_search.assert_called_once()
+
+    def test_section_passage_is_not_truncated_when_question_results_fill_limit(self):
+        row = question(
+            "ihab_verbal",
+            id=130,
+            question_text="سؤال ضمن قسم محدد",
+            subcategory="reading_comprehension",
+            section_name="عنوان القسم",
+            section_number=21,
+            section_id=300,
+        )
+        extra_rows = [
+            question(
+                "ihab_verbal",
+                id=131 + index,
+                question_text=f"سؤال آخر {index}",
+                subcategory="reading_comprehension",
+                section_name="عنوان القسم",
+                section_number=21,
+                section_id=300,
+            )
+            for index in range(7)
+        ]
+        passage = {
+            "id": 130,
+            "source_code": "ihab_verbal",
+            "source_page_id": 500,
+            "scan_page": 99,
+            "section_name": "عنوان القسم",
+            "section_number": 21,
+            "passage_id": 999,
+            "passage_title": "عنوان القسم",
+            "passage_text": "نص القطعة المرتبطة بالقسم.",
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "passage_match_score": 0.8,
+        }
+        rows = [row, *extra_rows]
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[passage],
+        ):
+            output = _attach_missing_verbal_section_passages(
+                FakeSupabase([]),
+                "سؤال ضمن قسم محدد",
+                rows,
+                8,
+            )
+        self.assertEqual(len(output), 8)
+        self.assertEqual(output[-1]["item_kind"], "passage")
+        self.assertEqual(output[-1]["passage_id"], 999)
 
     def test_text_search_does_not_add_passage_from_a_different_section(self):
         row = question(
