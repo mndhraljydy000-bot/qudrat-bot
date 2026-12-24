@@ -284,14 +284,18 @@ def make_retrieval_query(row: dict[str, Any]) -> str:
 
 
 _ANSWER_LABEL_RE = re.compile(
-    r"(?:الإجابة|الجواب|الاختيار|الخيار|answer|option)\s*"
-    r"(?:(?:الصحيحة|الصحيح|النهائية|النهائي|correct|final)\s*)?"
-    r"(?:(?:هي|هو|تكون|is)\s*)?"
-    r"(?:(?::|=)\s*)?"
-    r"(?:(?:الخيار|الاختيار|option)\s*)?"
-    r"[«\"'(\[]?\s*"
-    r"(?P<label>[أإآاابجدد]|[A-Da-d])"
-    r"(?=$|[\s)\]،,.:؛»\"'\-–—])",
+    r"(?:"
+    r"(?:الإجابة|الجواب)\s*(?:(?:الصحيحة?|النهائية?)\s*)?"
+    r"(?:(?:هي|هو|تكون)\s*)?(?:[:=]\s*)?"
+    r"(?:(?:الخيار|الاختيار)\s*)?"
+    r"[«\"'(\\[]?\s*(?P<arabic>[أإآاابجدد])"
+    r"(?=$|[\s)\]،,.:؛»\"'\-–—])"
+    r"|(?:correct\s+answer|answer)\s*(?:is\s*)?(?:option\s*)?"
+    r"(?P<english>[A-Da-d])(?=$|[\s).,:;!?])"
+    r"|(?:الخيار|الاختيار)\s*(?:الصحيح|الصحيحة|النهائي|النهائية)\s*"
+    r"(?:هو|هي|[:=])?\s*[«\"'(\\[]?\s*(?P<option_label>[أإآاابجدد]|[A-Da-d])"
+    r"(?=$|[\s)\]،,.:؛»\"'\-–—])"
+    r")",
     re.IGNORECASE,
 )
 
@@ -326,137 +330,162 @@ def requires_source_page_image(
 
 
 def detect_answer(answer: str, options: list[str]) -> int | None:
-    """Read explicit final answer markers across the full response."""
+    """Return an answer only when the response states one unambiguously.
+
+    Answer declarations and the contextual-error marker are accepted. Option
+    names merely mentioned in the explanation are deliberately not treated as
+    the selected answer.
+    """
     original = str(answer or "")
     plain = html.unescape(re.sub(r"<[^>]+>", " ", original))
     plain = plain.replace("\u200e", " ").replace("\u200f", " ")
-    plain = re.sub(r"[\t\r]+", " ", plain)
-    plain = re.sub(r"[ ]+", " ", plain).strip()
+    # Remove common Markdown emphasis/code fences without removing spaced
+    # mathematical multiplication operators.
+    plain = plain.replace(chr(96) * 3, " ")
+    plain = re.sub(
+        r"(?<!\w)(?:\*{1,2}|_{1,2}|~{1,2})(?=\S)|"
+        r"(?<=\S)(?:\*{1,2}|_{1,2}|~{1,2})(?!\w)",
+        "",
+        plain,
+    )
+    plain = plain.replace(chr(96), "")
+    plain = re.sub(r"(?m)^\s{0,3}>\s?", "", plain)
+    plain = re.sub(r"[ \t\r]+", " ", plain)
+    plain = re.sub(r"\n{3,}", "\n\n", plain).strip()
     if not plain:
         return None
-    normalized_plain = normalize(plain)
 
-    # A later explicit answer marker supersedes earlier discussion of choices.
+    def match_option_prefix(candidate: str) -> int | None:
+        """Match an option only at the start of a declared answer phrase."""
+        normalized_candidate = normalize_choice_match(candidate)
+        if not normalized_candidate:
+            return None
+        matches = []
+        for index, option in enumerate(options):
+            value = normalize_choice_match(normalize_option_text(option))
+            if value and (
+                normalized_candidate == value
+                or normalized_candidate.startswith(value + " ")
+            ):
+                matches.append((len(value), index))
+        if not matches:
+            return None
+        longest = max(length for length, _ in matches)
+        indexes = {index for length, index in matches if length == longest}
+        return next(iter(indexes)) if len(indexes) == 1 else None
+
+    def before_explanation(value: str) -> str:
+        marker = re.search(
+            r"\s+(?:الشرح|شرح|التفسير|التوضيح|السبب|خطوات الحل)\s*[:：]",
+            value,
+            re.IGNORECASE,
+        )
+        return value[:marker.start()].strip() if marker else value.strip()
+
+    # Prefer a direct answer label. This regex intentionally does not treat a
+    # plain mention such as "الخيار د" as a final answer.
     explicit = list(_ANSWER_LABEL_RE.finditer(plain))
     if explicit:
-        return _label_to_index(explicit[-1].group("label"))
+        match = explicit[-1]
+        label = (
+            match.group("arabic")
+            or match.group("english")
+            or match.group("option_label")
+        )
+        detected = _label_to_index(label)
+        if detected is not None:
+            return detected
 
-    # Some replies put the numerical option first, followed by its Arabic
-    # label in parentheses, e.g. "120 (د)". Accept only when both identify
-    # the same option index.
+    # Some replies explicitly name the erroneous word in contextual-error
+    # questions, then explain its replacement: "الخطأ السياقي: النور
+    # التصحيح: الظلام". Match only the word before the correction marker.
+    contextual = re.search(
+        r"(?:الخطأ\s+السياقي|الكلمة\s+(?:الخاطئة|الخطأ|غير\s+المناسبة)|"
+        r"المفردة\s+(?:الخاطئة|الشاذة))\s*(?:(?:هو|هي)\s*)?[:：\-]?\s*"
+        r"(?P<choice>.+?)"
+        r"(?=\s+(?:التصحيح|الصواب|الشرح|التفسير|السبب)\s*[:：]|[.\n!?؟؛]|$)",
+        plain,
+        re.IGNORECASE,
+    )
+    if contextual:
+        detected = match_option_prefix(contextual.group("choice"))
+        if detected is not None:
+            return detected
+
+    # Parenthesized labels are accepted only when attached to an explicit
+    # answer/result marker, not when they occur in arbitrary explanation text.
+    marked_parentheses = list(re.finditer(
+        r"(?:الإجابة|الجواب|النتيجة|الناتج|∴)\s*"
+        r"[^.!؟؛\n]{0,60}?[（(\[]\s*"
+        r"(?P<label>[أإآاابجدد]|[A-Da-d])\s*[）)\]]",
+        plain,
+        re.IGNORECASE,
+    ))
+    if marked_parentheses:
+        detected = _label_to_index(marked_parentheses[-1].group("label"))
+        if detected is not None:
+            return detected
+
+    # Accept a numeric/text option followed by its label only when both map
+    # to the same option, e.g. "120 (د)".
+    normalized_plain = normalize(plain)
     numbered_label_matches = set()
     for index, option in enumerate(options):
-        value = normalize(option)
+        value = normalize_option_text(option)
         if not value:
             continue
         match = re.match(
             rf"^{re.escape(value)}\s+([أإآاابجدد]|[A-Da-d])(?:\s|$)",
             normalized_plain,
+            re.IGNORECASE,
         )
         if match and _label_to_index(match.group(1)) == index:
             numbered_label_matches.add(index)
     if len(numbered_label_matches) == 1:
         return next(iter(numbered_label_matches))
 
-    # An answer marker can wrap a choice after its numeric/text answer,
-    # for example "الإجابة 120 (د)" or "∴ الخيار الصحيح (ب)".
-    marked_parentheses = list(re.finditer(
-        r"(?:الإجابة|الجواب|الاختيار|الخيار|النتيجة|الناتج|∴)\s*"
-        r"[^.!؟؛\n]{0,120}?[\(\[（]\s*"
-        r"(?P<label>[أإآاابجدد]|[A-Da-d])\s*[\)\]）]",
-        plain,
-        re.IGNORECASE,
-    ))
-    if marked_parentheses:
-        return _label_to_index(marked_parentheses[-1].group("label"))
-
-    # The bot commonly leads with "ب) ..." followed by its explanation.
+    # A response beginning with a labelled answer is unambiguous; a letter
+    # appearing later in the explanation is not.
     leading = re.match(r"^\s*([أإآاابجدد]|[A-Da-d])\s*[).:-]", plain)
     if leading:
         return _label_to_index(leading.group(1))
 
-    # Many concise answers end with a standalone labelled choice.
-    tail_lines = [line.strip() for line in original.splitlines() if line.strip()]
-    tail = " ".join(tail_lines[-2:])
-    tail = html.unescape(re.sub(r"<[^>]+>", " ", tail))
-    marker = re.search(
-        r"(?:^|[\s:：])(?:الإجابة النهائية|الإجابة|الخيار|الاختيار)?\s*"
-        r"[«\"'(\[]?\s*([أإآاابجدد]|[A-Da-d])\s*[)\]۔.:-]",
-        tail,
-        re.IGNORECASE,
-    )
-    if marker:
-        return _label_to_index(marker.group(1))
-
-    # Gemini may state the option text after an answer marker instead of
-    # repeating the option letter, e.g. "الإجابة الصحيحة هي: القيمة الثانية أكبر".
-    answer_text_marker = re.search(
-        r"(?:الإجابة|الجواب|الاختيار|الخيار)\s*"
-        r"(?:(?:الصحيحة|الصحيح|النهائية|النهائي)\s*)?"
-        r"(?:(?:هي|هو|تكون)\s*)?(?:[:=]\s*)?",
+    # Preserve ordinal answer wording such as "الناتج النهائي هو الخيار الثالث".
+    ordinal = re.search(
+        r"(?:الناتج\s+النهائي|النتيجة\s+النهائية|الإجابة|الجواب)\s*"
+        r"(?:(?:الصحيحة?|النهائية?|هو|هي)\s*)?"
+        r"(?:الخيار|الاختيار)\s*"
+        r"(?P<ordinal>الأول|الاول|الأولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|[1-4])",
         plain,
         re.IGNORECASE,
     )
-    if answer_text_marker:
-        marked_answer = normalize(plain[answer_text_marker.end():])
-        marked_matches = []
-        for index, option in enumerate(options):
-            value = normalize(option)
-            if value and marked_answer.startswith(value):
-                marked_matches.append((len(value), index))
-        if marked_matches:
-            longest = max(length for length, _ in marked_matches)
-            indexes = {index for length, index in marked_matches if length == longest}
-            if len(indexes) == 1:
-                return next(iter(indexes))
+    if ordinal:
+        ordinal_index = {
+            "الأول": 0, "الاول": 0, "الأولى": 0,
+            "الثاني": 1, "الثانية": 1,
+            "الثالث": 2, "الثالثة": 2,
+            "الرابع": 3, "الرابعة": 3,
+            "1": 0, "2": 1, "3": 2, "4": 3,
+        }.get(ordinal.group("ordinal"))
+        if ordinal_index is not None and ordinal_index < len(options):
+            return ordinal_index
 
-    # Some valid source-style answers start directly with the selected option
-    # text, then provide calculations without repeating a letter.
-    normalized_plain = normalize(plain)
-    normalized_choice_response = normalize_choice_match(plain)
-    starting_options = []
-    for index, option in enumerate(options):
-        value = normalize_choice_match(option)
-        if value and (
-            normalized_choice_response == value
-            or normalized_choice_response.startswith(value + " ")
-        ):
-            starting_options.append((len(value), index))
-    if starting_options:
-        longest = max(length for length, _ in starting_options)
-        indexes = {index for length, index in starting_options if length == longest}
-        if len(indexes) == 1:
-            return next(iter(indexes))
+    # Match option text only when it follows an explicit answer marker or
+    # begins the response. Never search the explanation tail for option words.
+    text_markers = list(re.finditer(
+        r"(?:الإجابة|الجواب)\s*(?:(?:الصحيحة?|النهائية?)\s*)?"
+        r"(?:(?:هي|هو|تكون)\s*)?(?:[:=]\s*)?",
+        plain,
+        re.IGNORECASE,
+    ))
+    for marker in reversed(text_markers):
+        candidate = before_explanation(plain[marker.end():])
+        detected = match_option_prefix(candidate)
+        if detected is not None:
+            return detected
 
-    # If there is no letter, accept one unambiguous multi-token option phrase
-    # in the final response region. This catches answers such as a formula
-    # stated explicitly and then explained without repeating its letter.
-    normalized_tail = normalize(tail[-800:])
-    phrase_matches = []
-    for index, option in enumerate(options):
-        value = normalize_option_text(option)
-        if len(value) < 6 or len(value.split()) < 2:
-            continue
-        if re.search(rf"(?<!\w){re.escape(value)}(?!\w)", normalized_tail):
-            phrase_matches.append(index)
-    if len(phrase_matches) == 1:
-        return phrase_matches[0]
+    return match_option_prefix(before_explanation(plain))
 
-    # Otherwise require the option text to be the final phrase.
-    occurrences: list[tuple[int, int]] = []
-    for index, option in enumerate(options):
-        value = normalize_option_text(option)
-        if not value:
-            continue
-        match = re.search(re.escape(value) + r"$", normalized_tail)
-        if match:
-            occurrences.append((match.start(), index))
-    if occurrences:
-        last_position = max(position for position, _ in occurrences)
-        last_indexes = {index for position, index in occurrences if position == last_position}
-        if len(last_indexes) == 1:
-            return next(iter(last_indexes))
-    return None
 
 
 def load_exact_bot_functions():
