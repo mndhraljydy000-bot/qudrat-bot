@@ -303,7 +303,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         return _label_to_index(marked_parentheses[-1].group("label"))
 
     # The bot commonly leads with "ب) ..." followed by its explanation.
-    leading = re.match(r"^\\s*([أإآاابجدد]|[A-Da-d])\\s*[).:-]", plain)
+    leading = re.match(r"^\s*([أإآاابجدد]|[A-Da-d])\s*[).:-]", plain)
     if leading:
         return _label_to_index(leading.group(1))
 
