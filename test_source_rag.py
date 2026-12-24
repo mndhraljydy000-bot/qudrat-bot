@@ -1120,6 +1120,7 @@ class SourceRagTests(unittest.TestCase):
             "einstein",
             id=683,
             scan_page=12,
+            image_storage_path="einstein/einstein_p012.png",
             question_text="ما قيمة س؟",
             options=["٥", "٦", "٧", "٨"],
             stored_answer="أ",
@@ -1128,6 +1129,7 @@ class SourceRagTests(unittest.TestCase):
             "einstein",
             id=684,
             scan_page=13,
+            image_storage_path="einstein/einstein_p013.png",
             question_text="ما قيمة س؟",
             options=["٥", "٦", "٧", "٨"],
             stored_answer="ب",
@@ -1149,8 +1151,12 @@ class SourceRagTests(unittest.TestCase):
         )
 
     def test_conflicting_source_records_load_two_page_images_when_requested(self):
-        first = question("einstein", scan_page=12)
-        second = question("einstein", scan_page=13)
+        first = question(
+            "einstein", scan_page=12, image_storage_path="einstein/einstein_p012.png"
+        )
+        second = question(
+            "einstein", scan_page=13, image_storage_path="einstein/einstein_p013.png"
+        )
         client = FakeSupabase([first, second])
         images = load_source_images(client, [first, second], max_images=2)
         self.assertEqual(len(images), 2)
