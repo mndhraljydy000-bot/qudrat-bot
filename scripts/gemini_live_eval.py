@@ -179,48 +179,118 @@ def build_sample(questions: list[dict[str, Any]], pages: dict[int, dict[str, Any
     return sample
 
 
-def make_prompt(row: dict[str, Any], passages: dict[int, dict[str, Any]]) -> str:
+def make_prompt(
+    row: dict[str, Any],
+    passages: dict[int, dict[str, Any]],
+    passages_by_page: dict[int, list[dict[str, Any]]] | None = None,
+) -> str:
+    """Build the question as a student would see it, including its page passage.
+
+    Older verbal imports often leave questions.passage_id NULL even when the
+    passage is present in passages.source_page_id. Use the page link for
+    reading-comprehension questions without changing any database relationship.
+    """
     parts = []
-    passage = passages.get(row.get("passage_id")) if row.get("passage_id") is not None else None
-    if passage and passage.get("passage_text"):
-        parts.append("القطعة:\n" + str(passage["passage_text"]).strip())
+    passage_rows: list[dict[str, Any]] = []
+    if row.get("subcategory") == "reading_comprehension":
+        passage_rows = list((passages_by_page or {}).get(row.get("source_page_id"), []))
+    if not passage_rows and row.get("passage_id") is not None:
+        passage = passages.get(row.get("passage_id"))
+        if passage:
+            passage_rows = [passage]
+
+    seen_passage_text = set()
+    for passage in passage_rows:
+        text = str(passage.get("passage_text") or "").strip()
+        if not text or text in seen_passage_text:
+            continue
+        seen_passage_text.add(text)
+        title = str(passage.get("title") or "").strip()
+        parts.append((f"القطعة ({title}):\n" if title else "القطعة:\n") + text)
+
     parts.append("السؤال:\n" + str(row["question_text"]).strip())
     parts.append("الخيارات:")
     for index, option in enumerate(options_of(row.get("options"))):
         parts.append(f"{LETTERS[index] if index < 4 else index + 1}) {option}")
     parts.append("أجب عن السؤال واختر الإجابة الصحيحة مع شرح مختصر.")
-    return "\n".join(parts)
+    return "\n\n".join(parts)
+
+
+_ANSWER_LABEL_RE = re.compile(
+    r"(?:الإجابة|الجواب|الاختيار|الخيار)\s*"
+    r"(?:(?:الصحيحة|الصحيح|النهائية|النهائي)\s*)?"
+    r"(?:(?:هي|هو|تكون|:|=)\s*)?"
+    r"(?:(?:الخيار|الاختيار)\s*)?"
+    r"[«\"'(\[]?\s*"
+    r"(?P<label>[أإآاابجدد]|[A-Da-d])"
+    r"(?=$|[\s)\]،,.:؛»\"'\-–—])",
+    re.IGNORECASE,
+)
+
+
+def _label_to_index(value: str) -> int | None:
+    label = str(value or "").strip()
+    if label in ARABIC_LETTERS:
+        return ARABIC_LETTERS[label]
+    return ENGLISH_LETTERS.get(label.upper())
+
+
+def requires_source_page_image(row: dict[str, Any]) -> bool:
+    """Identify quantitative prompts whose wording explicitly depends on a diagram."""
+    if bool(row.get("needs_image")):
+        return True
+    question = str(row.get("question_text") or "")
+    markers = (
+        "من الرسم", "حسب الرسم", "على الرسم", "من الشكل", "في الشكل",
+        "الشكل المقابل", "الرسم المقابل", "الجزء المظلل", "مساحة المظلل",
+        "مساحة الجزء المظلل", "أوجد طول س ص", "اوجد طول س ص",
+    )
+    return any(marker in question for marker in markers)
 
 
 def detect_answer(answer: str, options: list[str]) -> int | None:
-    plain = html.unescape(re.sub(r"<[^>]+>", " ", str(answer or "")))
-    first = re.split(r"\n|[.!؟؛]", plain, maxsplit=1)[0].strip()
-    match = re.search(
-        r"(?:الإجابة(?:\s+الصحيحة)?|الاختيار(?:\s+الصحيح)?|الخيار(?:\s+الصحيح)?)"
-        r"\s*(?:هي|هو|:|=)?\s*[«\"(\[]?\s*([أإآابجدد]|[A-Da-d])",
-        first, re.IGNORECASE
+    """Read explicit final answer markers across the full response."""
+    original = str(answer or "")
+    plain = html.unescape(re.sub(r"<[^>]+>", " ", original))
+    plain = plain.replace("\u200e", " ").replace("\u200f", " ")
+    plain = re.sub(r"[\t\r]+", " ", plain)
+    plain = re.sub(r"[ ]+", " ", plain).strip()
+    if not plain:
+        return None
+
+    # A later explicit answer marker supersedes earlier discussion of choices.
+    explicit = list(_ANSWER_LABEL_RE.finditer(plain))
+    if explicit:
+        return _label_to_index(explicit[-1].group("label"))
+
+    # Many concise answers end with a standalone labelled choice.
+    tail_lines = [line.strip() for line in original.splitlines() if line.strip()]
+    tail = " ".join(tail_lines[-2:])
+    tail = html.unescape(re.sub(r"<[^>]+>", " ", tail))
+    marker = re.search(
+        r"(?:^|[\s:：])(?:الإجابة النهائية|الإجابة|الخيار|الاختيار)?\s*"
+        r"[«\"'(\[]?\s*([أإآاابجدد]|[A-Da-d])\s*[)\]۔.:-]",
+        tail,
+        re.IGNORECASE,
     )
-    if match:
-        label = match.group(1)
-        return ARABIC_LETTERS.get(label, ENGLISH_LETTERS.get(label.upper()))
-    normalized_first = normalize(first[:180])
-    matches = []
+    if marker:
+        return _label_to_index(marker.group(1))
+
+    # If there is no letter, accept only an option text appearing at the end.
+    normalized_tail = normalize(tail[-800:])
+    occurrences: list[tuple[int, int]] = []
     for index, option in enumerate(options):
         value = normalize(option)
         if not value:
             continue
-        if len(value) <= 2 and value.isdigit():
-            found = bool(re.search(rf"(?<!\d){re.escape(value)}(?!\d)", normalized_first))
-        else:
-            found = f" {value} " in f" {normalized_first} "
-        if found:
-            matches.append(index)
-    if len(matches) == 1:
-        return matches[0]
-    marker = re.match(r"^\s*([أإآابجدد]|[A-Da-d])\s*[).:-]", first)
-    if marker:
-        label = marker.group(1)
-        return ARABIC_LETTERS.get(label, ENGLISH_LETTERS.get(label.upper()))
+        match = re.search(re.escape(value) + r"$", normalized_tail)
+        if match:
+            occurrences.append((match.start(), index))
+    if occurrences:
+        last_position = max(position for position, _ in occurrences)
+        last_indexes = {index for position, index in occurrences if position == last_position}
+        if len(last_indexes) == 1:
+            return next(iter(last_indexes))
     return None
 
 
@@ -287,6 +357,11 @@ def main() -> int:
         lambda query: query.eq("source_file", "ihab_verbal.pdf")
     )
     passages = {int(row["id"]): row for row in passages_rows if row.get("id") is not None}
+    passages_by_page: dict[int, list[dict[str, Any]]] = {}
+    for passage in passages_rows:
+        page_id = passage.get("source_page_id")
+        if page_id is not None and passage.get("passage_text"):
+            passages_by_page.setdefault(int(page_id), []).append(passage)
     sample = build_sample(questions, pages)
 
     stats = {
@@ -301,7 +376,7 @@ def main() -> int:
         stat = stats[source]
         stat["n"] += 1
         expected = expected_index(row)
-        user_text = make_prompt(row, passages)
+        user_text = make_prompt(row, passages, passages_by_page)
         started = time.perf_counter()
         try:
             analogy = search_verbal_analogy_evidence(client, user_text)
@@ -317,7 +392,32 @@ def main() -> int:
             )
             context_rows = list(similar) + knowledge
             image_rows = analogy.get("exact_rows", []) if analogy else similar
-            source_images = load_source_images(client, image_rows)
+            exact_page = pages.get(row.get("source_page_id"))
+            exact_image_row = None
+            if (
+                source in {"einstein", "muaser"}
+                and exact_page
+                and exact_page.get("image_storage_path")
+                and requires_source_page_image(row)
+            ):
+                exact_image_row = dict(exact_page)
+                exact_image_row["source_code"] = source
+                # Local evaluation hint only; this does not modify Supabase.
+                exact_image_row["needs_image"] = True
+            prioritized_image_rows = (
+                [exact_image_row] + list(image_rows or [])
+                if exact_image_row else image_rows
+            )
+            source_images = load_source_images(client, prioritized_image_rows)
+            exact_source_image = bool(
+                exact_page
+                and exact_page.get("image_storage_path")
+                and any(
+                    item.get("path") == exact_page.get("image_storage_path")
+                    for item in source_images
+                )
+            )
+            same_page_passages = len(passages_by_page.get(row.get("source_page_id"), []))
             rag_hit = any(
                 int(item.get("id") or -1) == int(row["id"])
                 for item in ((analogy or {}).get("exact_rows", []) + (similar or []))
@@ -350,7 +450,12 @@ def main() -> int:
                 "source": source, "id": int(row["id"]), "subcategory": row.get("subcategory"),
                 "expected": label(expected), "predicted": label(predicted), "status": status,
                 "rag_hit": bool(rag_hit), "context_rows": len(context_rows),
-                "source_images": len(source_images), "latency_seconds": round(elapsed, 2),
+                "source_images": len(source_images), "exact_source_image": exact_source_image,
+                "same_page_passages": same_page_passages, "latency_seconds": round(elapsed, 2),
+                "response_preview": (
+                    re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", str(response or "")))).strip()[:220]
+                    if status != "correct" else ""
+                ),
             }
         except Exception as exc:
             elapsed = time.perf_counter() - started
@@ -366,7 +471,10 @@ def main() -> int:
             f"{index:02d}/90 {source}#{result['id']} expected={result['expected']} "
             f"predicted={result['predicted']} rag_hit={int(result['rag_hit'])} "
             f"context={result['context_rows']} images={result['source_images']} "
+            f"exact_image={int(result.get('exact_source_image', False))} "
+            f"page_passages={result.get('same_page_passages', 0)} "
             f"status={result['status']} latency={result['latency_seconds']}s"
+            + (f" preview={result.get('response_preview','')}" if result["status"] != "correct" else "")
         )
         if index < len(sample):
             time.sleep(PAUSE_SECONDS)
