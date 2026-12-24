@@ -39,6 +39,7 @@ from verbal_knowledge import (
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
 )
+from quantitative_verifier import solve_simple_numeric_comparison
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -258,6 +259,15 @@ def ask_gemini(
     image_bytes=None, image_mime_type="image/jpeg",
     verbal_evidence_context=None,
 ):
+    # Fully textual two-value arithmetic comparisons can be evaluated exactly
+    # without an LLM. Skip this path for student photos so image-dependent
+    # details are never inferred from OCR text alone.
+    if image_bytes is None and not image_b64:
+        deterministic_answer = solve_simple_numeric_comparison(user_text)
+        if deterministic_answer:
+            print("Exact numeric comparison solved deterministically; Gemini call skipped.")
+            return sanitize_telegram_html(deterministic_answer)
+
     prompt = (
         "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. أجب بالعربية الفصحى المبسطة.\n"
         "قواعد الإجابة:\n"
