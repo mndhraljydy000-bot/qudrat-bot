@@ -96,6 +96,124 @@ def _candidate_similarity(candidate: str, row: Dict[str, Any]) -> float:
     return matched / len(tokens)
 
 
+def _question_candidate_similarity(candidate: str, row: Dict[str, Any]) -> float:
+    """Score query-token coverage against a question and its choices, not its reading passage."""
+    candidate_text = _normalize_arabic_search_text(candidate)
+    if not candidate_text:
+        return 0.0
+
+    option_values: List[str] = []
+    raw_options = row.get("options")
+    if isinstance(raw_options, list):
+        for option in raw_options:
+            if isinstance(option, dict):
+                value = option.get("text") or option.get("value") or option.get("label")
+            else:
+                value = option
+            if value is not None:
+                option_values.append(str(value))
+
+    row_text = _normalize_arabic_search_text(
+        " ".join(
+            [str(row.get("question_text") or ""), *option_values]
+        )
+    )
+    if not row_text:
+        return 0.0
+    if f" {candidate_text} " in f" {row_text} ":
+        return 1.0
+
+    tokens = set(_informative_tokens(candidate))
+    if len(tokens) < 2:
+        return 0.0
+    row_tokens = set(_informative_tokens(row_text))
+    return sum(token in row_tokens for token in tokens) / len(tokens)
+
+
+def _rank_retrieved_questions(
+    candidate_results: List[Tuple[str, List[Dict[str, Any]]]],
+    original_query: str,
+    limit: int,
+) -> List[Dict[str, Any]]:
+    """Merge fallback searches and rank each record by independent textual evidence."""
+    records: Dict[Any, Dict[str, Any]] = {}
+    sequence = 0
+
+    for candidate_index, (candidate, rows) in enumerate(candidate_results):
+        candidate_tokens = _informative_tokens(candidate)
+        candidate_weight = min(1.5, 0.75 + len(candidate_tokens) / 12.0)
+        seen_in_candidate = set()
+
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            row_id = row.get("id")
+            key = (
+                ("id", row_id)
+                if row_id is not None
+                else (
+                    "fallback",
+                    row.get("source_page_id"),
+                    row.get("question_text"),
+                    str(row.get("options")),
+                    row.get("stored_answer"),
+                )
+            )
+            state = records.get(key)
+            if state is None:
+                state = {
+                    "row": row,
+                    "first_seen": sequence,
+                    "full_query_score": 0.0,
+                    "best_score": 0.0,
+                    "weighted_score": 0.0,
+                    "strong_candidates": set(),
+                }
+                records[key] = state
+                sequence += 1
+
+            score = (
+                _candidate_similarity(candidate, row)
+                if row.get("source_code") == "ihab_verbal"
+                else _question_candidate_similarity(candidate, row)
+            )
+            state["best_score"] = max(state["best_score"], score)
+            if candidate_index == 0:
+                state["full_query_score"] = max(state["full_query_score"], score)
+            if score >= 0.35 and candidate_index not in seen_in_candidate:
+                state["weighted_score"] += score * candidate_weight
+                if score >= 0.55:
+                    state["strong_candidates"].add(candidate_index)
+                seen_in_candidate.add(candidate_index)
+
+    ranked = sorted(
+        records.values(),
+        key=lambda state: (
+            -state["full_query_score"],
+            -len(state["strong_candidates"]),
+            -state["weighted_score"],
+            -state["best_score"],
+            state["first_seen"],
+        ),
+    )
+    output = []
+    for state in ranked[:max(1, int(limit))]:
+        row = dict(state["row"])
+        row["retrieval_match_score"] = round(
+            max(state["full_query_score"], state["best_score"]), 3
+        )
+        row["retrieval_evidence_count"] = len(state["strong_candidates"])
+        output.append(row)
+
+    verbal_rows = [row for row in output if row.get("source_code") == "ihab_verbal"]
+    if verbal_rows:
+        best_verbal = _keep_best_verbal_section(verbal_rows)
+        other_rows = [row for row in output if row.get("source_code") != "ihab_verbal"]
+        output = best_verbal + other_rows
+
+    return output[:max(1, int(limit))]
+
+
 def is_passage_only_text(text: str) -> bool:
     """Recognize a long reading passage with no visible question or answer choices."""
     original = str(text or "")
@@ -570,8 +688,10 @@ def search_source_questions(
     if expand_query:
         queries.extend(_fallback_search_queries(query_text))
     else:
-        # Preserve a low-cost direct search for ordinary text questions. Only
-        # try a few short fragments if the complete question produces no hits.
+        # Exact full-question retrieval remains first. If its candidates do not
+        # closely match the question/options, use a few distinct fragments and
+        # merge their evidence instead of accepting the first weak hit.
+        candidate_results: List[Tuple[str, List[Dict[str, Any]]]] = []
         try:
             response = _execute_source_search_rpc(
                 supabase_client,
@@ -580,14 +700,25 @@ def search_source_questions(
                 list(SEARCH_SOURCE_CODES),
                 safe_count,
             )
-            rows = getattr(response, "data", None)
-            if isinstance(rows, list) and rows:
-                return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
+            direct_rows = getattr(response, "data", None)
+            if isinstance(direct_rows, list) and direct_rows:
+                candidate_results.append((queries[0], direct_rows))
+                direct_ranked = _rank_retrieved_questions(
+                    candidate_results, query_text, safe_count
+                )
+                if direct_ranked and float(
+                    direct_ranked[0].get("retrieval_match_score") or 0
+                ) >= 0.80:
+                    return _attach_verbal_source_metadata(
+                        supabase_client, direct_ranked
+                    )
         except Exception as exc:
-            logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
-            rows = []
+            logger.warning(
+                "Source-aware question search failed (%s)", type(exc).__name__
+            )
 
-        for candidate in _fallback_search_queries(query_text):
+        fallback_queries = _fallback_search_queries(query_text, max_candidates=4)
+        for candidate in fallback_queries:
             try:
                 response = _execute_source_search_rpc(
                     supabase_client,
@@ -598,10 +729,17 @@ def search_source_questions(
                 )
                 rows = getattr(response, "data", None)
                 if isinstance(rows, list) and rows:
-                    return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
+                    candidate_results.append((candidate, rows))
             except Exception as exc:
-                logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
-        return []
+                logger.warning(
+                    "Source-aware question fallback failed (%s)",
+                    type(exc).__name__,
+                )
+
+        ranked = _rank_retrieved_questions(
+            candidate_results, query_text, safe_count
+        )
+        return _attach_verbal_source_metadata(supabase_client, ranked) if ranked else []
 
     # For image OCR, query all useful fragments and choose the section supported
     # by the most distinct fragments. This prevents a generic heading from
