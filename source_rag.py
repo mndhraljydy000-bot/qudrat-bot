@@ -686,6 +686,101 @@ def _execute_source_search_rpc(
     raise RuntimeError("Source-aware search RPC retry loop exited unexpectedly")
 
 
+def _search_exact_open_answer_question(
+    supabase_client: Any,
+    query_text: str,
+    match_count: int,
+) -> List[Dict[str, Any]]:
+    """Retrieve exact stored open-answer math items before broad full-text ranking.
+
+    Short numeric/algebraic stems can rank below unrelated records because they
+    contain very few distinctive words. This conservative path only activates
+    for numeric expressions, requires an exact question_text match, and accepts
+    empty-option records only. It never promotes a multiple-choice answer.
+    """
+    candidate = str(query_text or "").strip()
+    if (
+        not candidate
+        or len(candidate) > 240
+        or not re.search(r"[0-9٠-٩]", candidate)
+        or not re.search(r"[=<>+*/×÷^\\-]", candidate)
+    ):
+        return []
+
+    safe_count = max(1, min(int(match_count or 5), 8))
+    try:
+        response = (
+            supabase_client.table("questions")
+            .select(
+                "id,question_text,options,stored_answer,category,subcategory,"
+                "explanation,verified,needs_image,source_file,source_page_id,"
+                "passage_id,section_id,question_order,item_kind,incomplete,"
+                "incomplete_reason,answer_selection_method"
+            )
+            .eq("question_text", candidate)
+            .limit(safe_count)
+            .execute()
+        )
+        raw_rows = getattr(response, "data", None)
+        exact_rows = [
+            dict(row)
+            for row in (raw_rows or [])
+            if (
+                isinstance(row, dict)
+                and row.get("id") is not None
+                and isinstance(row.get("options"), list)
+                and not row.get("options")
+                and not bool(row.get("incomplete"))
+                and row.get("source_page_id") is not None
+            )
+        ] if isinstance(raw_rows, list) else []
+        if not exact_rows:
+            return []
+
+        page_ids = list(dict.fromkeys(row["source_page_id"] for row in exact_rows))
+        page_response = (
+            supabase_client.table("source_pages")
+            .select(
+                "id,source_code,scan_page,printed_page_label,"
+                "image_storage_path,audit_status"
+            )
+            .in_("id", page_ids)
+            .execute()
+        )
+        page_rows = getattr(page_response, "data", None)
+        pages = {
+            row["id"]: row
+            for row in (page_rows or [])
+            if isinstance(row, dict) and row.get("id") is not None
+        } if isinstance(page_rows, list) else {}
+
+        results = []
+        for row in exact_rows:
+            page = pages.get(row.get("source_page_id"))
+            if not page or page.get("source_code") not in SEARCH_SOURCE_CODES:
+                continue
+            merged = dict(row)
+            merged.update({
+                "source_code": page.get("source_code"),
+                "scan_page": page.get("scan_page"),
+                "printed_page_label": page.get("printed_page_label"),
+                "image_storage_path": page.get("image_storage_path"),
+                "page_audit_status": page.get("audit_status"),
+                "match_origin": "exact_question_text",
+                "retrieval_match_score": 1.0,
+                "retrieval_evidence_count": 1,
+            })
+            results.append(merged)
+
+        return results[:safe_count]
+    except Exception as exc:
+        logger.warning(
+            "Exact open-answer source lookup unavailable (%s)",
+            type(exc).__name__,
+        )
+        return []
+
+
 def _attach_missing_verbal_section_passages(
     supabase_client: Any,
     query_text: str,
