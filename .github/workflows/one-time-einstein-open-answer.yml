@@ -1,0 +1,68 @@
+name: One-time Einstein open-answer evaluation
+
+on:
+  push:
+    branches:
+      - test/open-answer-live-eval-20261224
+
+permissions:
+  contents: read
+
+concurrency:
+  group: einstein-open-answer-live-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check credentials and free-tier authorization
+        id: preflight
+        env:
+          HAS_SUPABASE_URL: ${{ secrets.SUPABASE_URL != '' }}
+          HAS_SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET != '' }}
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY != '' || secrets.GEMINI_API_KEYS != '' }}
+          GEMINI_FREE_TIER_CONFIRMED: "true"
+        shell: bash
+        run: |
+          missing=()
+          [[ "$HAS_SUPABASE_URL" == "true" ]] || missing+=("SUPABASE_URL")
+          [[ "$HAS_SUPABASE_SECRET" == "true" ]] || missing+=("SUPABASE_SECRET")
+          [[ "$HAS_GEMINI_KEY" == "true" ]] || missing+=("GEMINI_API_KEY or GEMINI_API_KEYS")
+          [[ "$GEMINI_FREE_TIER_CONFIRMED" == "true" ]] || missing+=("free-tier authorization")
+          if (( ${#missing[@]} > 0 )); then
+            echo "run_test=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped safely. Missing prerequisites:"
+            printf ' - %s\n' "${missing[@]}"
+            exit 0
+          fi
+          echo "run_test=true" >> "$GITHUB_OUTPUT"
+          echo "All prerequisites are present. The 24-item open-answer test is authorized."
+
+      - name: Install dependencies
+        if: steps.preflight.outputs.run_test == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run the 24-item open-answer benchmark
+        if: steps.preflight.outputs.run_test == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          GEMINI_FALLBACK_MODEL: gemini-3.5-flash-lite
+          GEMINI_FREE_TIER_CONFIRMED: "true"
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/gemini_open_answer_eval.py
