@@ -1335,10 +1335,76 @@ class SourceRagTests(unittest.TestCase):
 
         self.assertEqual([row["id"] for row in rows], [1, 2, 3])
         self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
-        self.assertEqual(rows[0]["semantic_similarity"], 0.93)
+        self.assertNotIn("semantic_similarity", rows[0])
+        self.assertNotIn("semantic_match", rows[0])
         self.assertTrue(rows[-1]["semantic_match"])
         self.assertEqual(client.args[0], "search_qudrat_questions_semantic_v1")
         self.assertEqual(len(client.args[1]["query_embedding"]), 768)
+
+    def test_lexical_rule_evidence_stays_ahead_of_semantic_only_rule(self):
+        class KnowledgeClient(FakeTableSupabase):
+            def rpc(self, name, args):
+                self.rpc_call = (name, args)
+                return FakeRpcResponse([
+                    {
+                        "record_type": "rule",
+                        "record_id": 2,
+                        "semantic_similarity": 0.91,
+                    }
+                ])
+
+        client = KnowledgeClient(
+            [],
+            {
+                "rules": [
+                    {
+                        "id": 1,
+                        "title": "مساحة المثلث",
+                        "content": "المساحة تساوي نصف القاعدة في الارتفاع",
+                        "source_page_id": 10,
+                    },
+                    {
+                        "id": 2,
+                        "title": "المعادلة التربيعية",
+                        "content": "حل المعادلة واستخدام الجذر",
+                        "source_page_id": 11,
+                    },
+                ],
+                "worked_examples": [],
+                "source_pages": [
+                    {
+                        "id": 10,
+                        "source_code": "einstein",
+                        "scan_page": 6,
+                        "audit_status": "approved",
+                        "source_file": "einstein.pdf",
+                    },
+                    {
+                        "id": 11,
+                        "source_code": "muaser",
+                        "scan_page": 7,
+                        "audit_status": "approved",
+                        "source_file": "muaser.pdf",
+                    },
+                ],
+            },
+        )
+
+        rows = search_source_knowledge(
+            client,
+            "مساحة المثلث نصف القاعدة الارتفاع",
+            query_embedding=[0.01] * 768,
+            min_similarity=0.45,
+        )
+
+        self.assertEqual([row["record_id"] for row in rows[:2]], [1, 2])
+        self.assertGreater(rows[0]["_retrieval_score"], 0)
+        self.assertEqual(rows[1]["_retrieval_score"], 0)
+        self.assertEqual(rows[1]["_semantic_similarity"], 0.91)
+        self.assertEqual(
+            client.rpc_call[0],
+            "search_qudrat_rules_semantic_v1",
+        )
 
     def test_semantic_search_failure_preserves_lexical_results(self):
         class FailingSemanticClient:
