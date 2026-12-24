@@ -26,6 +26,7 @@ from bot_runtime import (
 from source_rag import (
     search_source_questions,
     load_source_images,
+    has_conflicting_source_answers,
     build_source_context,
     section_metadata_from_matches,
     is_passage_only_text,
@@ -528,7 +529,11 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             if analogy_evidence
             else similar
         )
-        source_images = load_source_images(supabase, source_image_rows)
+        source_images = load_source_images(
+            supabase,
+            source_image_rows,
+            max_images=2 if has_conflicting_source_answers(source_image_rows) else 1,
+        )
         student_prompt = (
             "طلب الطالب:\n" + instruction
             + "\n\nالنص المستخرج من الصورة للاستدلال والبحث فقط:\n"
@@ -717,7 +722,11 @@ def handle_text(message):
             if analogy_evidence
             else similar
         )
-        source_images = load_source_images(supabase, source_image_rows)
+        source_images = load_source_images(
+            supabase,
+            source_image_rows,
+            max_images=2 if has_conflicting_source_answers(source_image_rows) else 1,
+        )
         response_text = ask_gemini(
             user_prompt,
             similar_questions=source_context_rows,
