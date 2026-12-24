@@ -53,10 +53,9 @@ SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_SECRET = os.environ.get("SUPABASE_SECRET")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
-GEMINI_FALLBACK_MODEL = os.environ.get(
-    "GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"
-).strip()
+# User-approved production answer model: keep generation on Flash-Lite only.
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = GEMINI_MODEL
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
 BOT_ID = None
 PRIMARY_GROUP_USERNAME = "gadrat_990"
