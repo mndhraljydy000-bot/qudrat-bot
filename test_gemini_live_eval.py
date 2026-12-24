@@ -48,6 +48,16 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
             2,
         )
 
+    def test_detects_numeric_option_with_parenthesized_arabic_label(self):
+        options = ["130", "140", "125", "120"]
+        response = "120 (د) الشرح: العدد يقبل القسمة على 4 و5 و6."
+        self.assertEqual(detect_answer(response, options), 3)
+
+    def test_detects_parenthesized_label_after_explicit_answer_marker(self):
+        options = ["130", "140", "125", "120"]
+        response = "∴ الإجابة 120 (د)"
+        self.assertEqual(detect_answer(response, options), 3)
+
     def test_detects_option_text_at_response_start_before_calculation(self):
         options = [
             "القيمة الأولى أكبر",
