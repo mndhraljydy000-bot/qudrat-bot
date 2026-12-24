@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -498,6 +499,34 @@ def section_metadata_from_matches(
     return None
 
 
+_TRANSIENT_SOURCE_RPC_ERRORS = frozenset({
+    "ConnectError",
+    "ConnectTimeout",
+    "NetworkError",
+    "PoolTimeout",
+    "ReadError",
+    "ReadTimeout",
+    "RemoteProtocolError",
+    "TimeoutException",
+    "TransportError",
+    "WriteError",
+    "WriteTimeout",
+})
+_TRANSIENT_SOURCE_RPC_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504, 529})
+
+
+def _is_transient_source_rpc_error(exc: Exception) -> bool:
+    """Retry only transport/timeouts and explicitly transient HTTP statuses."""
+    if type(exc).__name__ in _TRANSIENT_SOURCE_RPC_ERRORS:
+        return True
+    response = getattr(exc, "response", None)
+    status_code = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    try:
+        return int(status_code) in _TRANSIENT_SOURCE_RPC_STATUS_CODES
+    except (TypeError, ValueError):
+        return False
+
+
 def _execute_source_search_rpc(
     supabase_client: Any,
     candidate: str,
@@ -505,15 +534,25 @@ def _execute_source_search_rpc(
     source_filters: List[str],
     match_count: int,
 ) -> Any:
-    """Execute one source search RPC; safe to schedule in the bounded pool."""
-    return supabase_client.rpc(
-        rpc_name,
-        {
-            "query_text": candidate,
-            "match_count": match_count,
-            "source_code_filters": source_filters,
-        },
-    ).execute()
+    """Execute one source RPC with one bounded retry for transient network failures."""
+    args = {
+        "query_text": candidate,
+        "match_count": match_count,
+        "source_code_filters": source_filters,
+    }
+    for attempt in range(2):
+        try:
+            return supabase_client.rpc(rpc_name, args).execute()
+        except Exception as exc:
+            if attempt or not _is_transient_source_rpc_error(exc):
+                raise
+            logger.warning(
+                "Source-aware %s RPC had transient %s; retrying once",
+                "passage" if "passages" in rpc_name else "question",
+                type(exc).__name__,
+            )
+            time.sleep(0.35)
+    raise RuntimeError("Source-aware search RPC retry loop exited unexpectedly")
 
 
 def search_source_questions(
@@ -534,14 +573,13 @@ def search_source_questions(
         # Preserve a low-cost direct search for ordinary text questions. Only
         # try a few short fragments if the complete question produces no hits.
         try:
-            response = supabase_client.rpc(
+            response = _execute_source_search_rpc(
+                supabase_client,
+                queries[0],
                 "search_qudrat_questions_for_sources_v2",
-                {
-                    "query_text": queries[0],
-                    "match_count": safe_count,
-                    "source_code_filters": list(SEARCH_SOURCE_CODES),
-                },
-            ).execute()
+                list(SEARCH_SOURCE_CODES),
+                safe_count,
+            )
             rows = getattr(response, "data", None)
             if isinstance(rows, list) and rows:
                 return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
@@ -551,14 +589,13 @@ def search_source_questions(
 
         for candidate in _fallback_search_queries(query_text):
             try:
-                response = supabase_client.rpc(
+                response = _execute_source_search_rpc(
+                    supabase_client,
+                    candidate,
                     "search_qudrat_questions_for_sources_v2",
-                    {
-                        "query_text": candidate,
-                        "match_count": safe_count,
-                        "source_code_filters": list(SEARCH_SOURCE_CODES),
-                    },
-                ).execute()
+                    list(SEARCH_SOURCE_CODES),
+                    safe_count,
+                )
                 rows = getattr(response, "data", None)
                 if isinstance(rows, list) and rows:
                     return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
