@@ -37,3 +37,5 @@ services:
           envVarKey: GEMINI_MODEL
       - key: GEMINI_FREE_TIER_CONFIRMED
         value: "false"
+      - key: EVALUATION_TRIGGER_TOKEN
+        sync: false
