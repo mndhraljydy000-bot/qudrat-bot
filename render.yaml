@@ -36,8 +36,8 @@ services:
           name: qudrat-bot
           envVarKey: GEMINI_MODEL
       - key: GEMINI_FREE_TIER_CONFIRMED
-        value: "false"
+        value: "true"
       - key: EVALUATION_MODE
-        value: "multiple_choice"
+        value: "open_answer"
       - key: EVALUATION_TRIGGER_TOKEN
         sync: false
