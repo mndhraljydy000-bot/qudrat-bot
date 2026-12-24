@@ -186,7 +186,10 @@ def _rank_retrieved_questions(
                 seen_in_candidate.add(candidate_index)
 
     ranked = sorted(
-        records.values(),
+        (
+            state for state in records.values()
+            if state["best_score"] >= 0.30
+        ),
         key=lambda state: (
             -(1 if state["full_query_score"] >= 0.98 else 0),
             -len(state["strong_candidates"]),
