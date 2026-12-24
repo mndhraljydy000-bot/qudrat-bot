@@ -17,6 +17,12 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+# Direct execution sets sys.path[0] to scripts/, not the repository root.
+# Add the repository root before importing the bot's top-level modules.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
 try:
     sys.stdout.reconfigure(line_buffering=True)
 except (AttributeError, OSError):
