@@ -145,12 +145,12 @@ def make_open_answer_prompt(row: dict[str, Any]) -> str:
     question = str(row.get("question_text") or "").strip()
     return (
         "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. "
-        "هذا سؤال كمي بإجابة مفتوحة ولا توجد له خيارات متعددة.\\n"
+        "هذا سؤال كمي بإجابة مفتوحة ولا توجد له خيارات متعددة.\n"
         "حل السؤال من المعطيات، ولا تخترع خيارات. اكتب الناتج النهائي أولاً "
         "في سطر مستقل بالصيغة: الإجابة النهائية: [الناتج]. "
         "بعدها اشرح باختصار كيف وصلت إليه. إذا كانت المعطيات ناقصة أو ملتبسة "
-        "فاذكر ذلك ولا تخمّن.\\n\\n"
-        f"السؤال:\\n{question}"
+        "فاذكر ذلك ولا تخمّن.\n\n"
+        f"السؤال:\n{question}"
     )
 
 
@@ -203,7 +203,9 @@ def classify_open_answer(response: str, expected: dict[str, Any]) -> str:
     if actual is None:
         return "unclear"
     if expected["kind"] == "number":
-        return "correct" if actual == expected["value"] else "wrong"
+        return "correct" if isinstance(actual, Fraction) and actual == expected["value"] else "wrong"
+    if not isinstance(actual, tuple):
+        return "unclear"
     expected_relation = (
         expected["variable"],
         expected["operator"],
@@ -271,7 +273,15 @@ def main() -> int:
             )
             context_rows = list(similar) + knowledge
             page = pages.get(row.get("source_page_id")) or {}
-            image_row = dict(page) if page.get("image_storage_path") and row.get("needs_image") else None
+            image_row = (
+                dict(page)
+                if page.get("image_storage_path")
+                and (row.get("needs_image") or requires_source_page_image(row, "einstein"))
+                else None
+            )
+            if image_row:
+                image_row["source_code"] = "einstein"
+                image_row["needs_image"] = True
             image_rows = ([image_row] if image_row else []) + list(similar)
             source_images = load_source_images(client, image_rows)
             answer = ask_gemini(
