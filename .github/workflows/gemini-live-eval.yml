@@ -2,6 +2,9 @@ name: Gemini live evaluation
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - test/gemini-live-eval-20261224
 
 permissions:
   contents: read
@@ -47,12 +50,12 @@ jobs:
           if (( ${#missing[@]} > 0 )); then
             echo "run_test=false" >> "$GITHUB_OUTPUT"
             echo "The live model test was safely skipped. Missing prerequisites:"
-            printf ' - %s\n' "${missing[@]}"
+            printf ' - %s\\n' "${missing[@]}"
             {
               echo "## Live Gemini test skipped"
               echo "No Gemini or Supabase request was made."
               echo "Missing prerequisites:"
-              printf -- '- %s\n' "${missing[@]}"
+              printf -- '- %s\\n' "${missing[@]}"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
