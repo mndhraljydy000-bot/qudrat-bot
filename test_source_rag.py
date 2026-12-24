@@ -14,6 +14,7 @@ from source_rag import (
     search_verbal_passage_sections,
     is_passage_only_text,
     _fallback_search_queries,
+    _execute_source_search_rpc,
 )
 
 
@@ -1231,6 +1232,61 @@ class SourceRagTests(unittest.TestCase):
 
     def test_context_empty_result_is_explicit(self):
         self.assertIn("لا توجد نتائج", build_source_context([]))
+
+
+    def test_direct_question_search_retries_one_transient_transport_failure(self):
+        class RemoteProtocolError(Exception):
+            pass
+
+        row = question("einstein", id=9180)
+
+        class FlakyClient:
+            def __init__(self):
+                self.calls = 0
+
+            def rpc(self, name, args):
+                self.name = name
+                self.args = args
+                return self
+
+            def execute(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RemoteProtocolError("connection closed before response")
+                return SimpleNamespace(data=[row])
+
+        client = FlakyClient()
+        rows = search_source_questions(client, "نص سؤال تجريبي", 5)
+
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(client.name, "search_qudrat_questions_for_sources_v2")
+        self.assertEqual(rows[0]["id"], 9180)
+
+    def test_source_rpc_does_not_retry_non_transient_errors(self):
+        class BadRequestError(Exception):
+            pass
+
+        class FailingClient:
+            def __init__(self):
+                self.calls = 0
+
+            def rpc(self, name, args):
+                return self
+
+            def execute(self):
+                self.calls += 1
+                raise BadRequestError("invalid query")
+
+        client = FailingClient()
+        with self.assertRaises(BadRequestError):
+            _execute_source_search_rpc(
+                client,
+                "نص السؤال",
+                "search_qudrat_questions_for_sources_v2",
+                ["einstein"],
+                5,
+            )
+        self.assertEqual(client.calls, 1)
 
 
 if __name__ == "__main__":
