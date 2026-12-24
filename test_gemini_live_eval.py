@@ -19,6 +19,20 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         )
         self.assertEqual(detect_answer(response, self.options), 2)
 
+    def test_detects_bold_markdown_answer_label(self):
+        response = (
+            "الإجابة الصحيحة هي: **ب) الإنسان** "
+            "الشرح: التصحيح السياقي هو الملك."
+        )
+        self.assertEqual(detect_answer(response, self.options), 1)
+
+    def test_detects_final_answer_line_after_explanation(self):
+        response = (
+            "بعد مراجعة الجملة والخيارات، يكون التصحيح هو الظلام.\\n"
+            "الإجابة النهائية: (ب)"
+        )
+        self.assertEqual(detect_answer(response, self.options), 1)
+
     def test_detects_arabic_answer_label_with_colon(self):
         self.assertEqual(
             detect_answer("الإجابة النهائية: ب) الخيار الثاني", self.options),
