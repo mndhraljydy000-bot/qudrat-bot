@@ -100,6 +100,29 @@ class PreparedSemanticMigrationTests(unittest.TestCase):
         self.assertIn("Embedding update count mismatch", self.sql)
         self.assertIn("jsonb_array_length(item.value->'embedding') <> 768", self.sql)
 
+
+    def test_bot_answer_model_is_locked_to_flash_lite(self):
+        import ast
+
+        bot_path = Path(__file__).parent / "bot.py"
+        tree = ast.parse(bot_path.read_text(encoding="utf-8"))
+        values = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id in {
+                        "GEMINI_MODEL",
+                        "GEMINI_FALLBACK_MODEL",
+                    }:
+                        values[target.id] = node.value
+
+        primary = values.get("GEMINI_MODEL")
+        fallback = values.get("GEMINI_FALLBACK_MODEL")
+        self.assertIsInstance(primary, ast.Constant)
+        self.assertEqual(primary.value, "gemini-3.5-flash-lite")
+        self.assertIsInstance(fallback, ast.Name)
+        self.assertEqual(fallback.id, "GEMINI_MODEL")
+
     def test_answer_and_source_tables_are_not_deleted_or_rewritten(self):
         self.assertNotRegex(self.sql, r"(?im)^\s*(DROP|TRUNCATE|DELETE)\s")
         self.assertIn("UPDATE public.questions AS target", self.sql)
