@@ -1505,9 +1505,9 @@ def has_conflicting_source_answers(
 def load_source_images(
     supabase_client: Any,
     similar_questions: Optional[Iterable[Dict[str, Any]]],
-    max_images: int = MAX_SOURCE_IMAGES,
+    max_images: int = 1,
 ) -> List[Dict[str, Any]]:
-    """Load at most one relevant private quantitative source-page image per request.
+    """Load one source image normally, or two for confirmed duplicate conflicts.
 
     The verbal source currently has no uploaded page-image paths, so it is
     intentionally excluded here. A student's own uploaded photo is still sent
