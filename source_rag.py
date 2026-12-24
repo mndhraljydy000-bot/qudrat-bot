@@ -703,7 +703,7 @@ def _search_exact_open_answer_question(
         not candidate
         or len(candidate) > 240
         or not re.search(r"[0-9٠-٩]", candidate)
-        or not re.search(r"[=<>+*/×÷^\\-]", candidate)
+        or not re.search(r"[-=<>+*/×÷^]", candidate)
     ):
         return []
 
@@ -863,6 +863,14 @@ def search_source_questions(
 
     safe_count = max(1, min(int(match_count or 5), 8))
     queries = [query_text.strip()]
+
+    exact_open_answers = _search_exact_open_answer_question(
+        supabase_client,
+        queries[0],
+        safe_count,
+    )
+    if exact_open_answers:
+        return exact_open_answers
     if expand_query:
         queries.extend(_fallback_search_queries(query_text))
     else:
