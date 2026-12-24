@@ -1,0 +1,79 @@
+name: Gemini live evaluation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gemini-live-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile without making API calls
+        run: |
+          python -m py_compile scripts/gemini_live_eval.py scripts/gemini_eval_service.py bot.py bot_runtime.py source_rag.py verbal_knowledge.py gemini_key_pool.py
+
+      - name: Check credentials and zero-cost authorization
+        id: preflight
+        env:
+          HAS_SUPABASE_URL: ${{ secrets.SUPABASE_URL != '' }}
+          HAS_SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET != '' }}
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY != '' || secrets.GEMINI_API_KEYS != '' }}
+          FREE_TIER_CONFIRMED: ${{ vars.GEMINI_FREE_TIER_CONFIRMED }}
+        shell: bash
+        run: |
+          missing=()
+          [[ "$HAS_SUPABASE_URL" == "true" ]] || missing+=("SUPABASE_URL")
+          [[ "$HAS_SUPABASE_SECRET" == "true" ]] || missing+=("SUPABASE_SECRET")
+          [[ "$HAS_GEMINI_KEY" == "true" ]] || missing+=("GEMINI_API_KEY or GEMINI_API_KEYS")
+          if [[ "$FREE_TIER_CONFIRMED" != "true" ]]; then
+            missing+=("repository variable GEMINI_FREE_TIER_CONFIRMED=true")
+          fi
+
+          if (( ${#missing[@]} > 0 )); then
+            echo "run_test=false" >> "$GITHUB_OUTPUT"
+            echo "The live model test was safely skipped. Missing prerequisites:"
+            printf ' - %s\\n' "${missing[@]}"
+            {
+              echo "## Live Gemini test skipped"
+              echo "No Gemini or Supabase request was made."
+              echo "Missing prerequisites:"
+              printf -- '- %s\\n' "${missing[@]}"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "run_test=true" >> "$GITHUB_OUTPUT"
+          echo "All prerequisites are present. Live test is authorized."
+
+      - name: Install bot dependencies
+        if: steps.preflight.outputs.run_test == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run 90-question live evaluation
+        if: steps.preflight.outputs.run_test == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          GEMINI_FALLBACK_MODEL: gemini-3.5-flash-lite
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/gemini_live_eval.py
