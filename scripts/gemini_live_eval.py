@@ -121,7 +121,7 @@ def normalize_choice_match(value: Any) -> str:
             current.clear()
 
     for char in text:
-        if char.isalnum() or "\u0600" <= char <= "\u06ff":
+        if char.isalnum() or ("\u0600" <= char <= "\u06ff" and unicodedata.category(char).startswith("L")):
             current.append(char)
         elif char in "+-*/^=":
             flush()
