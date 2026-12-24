@@ -6,6 +6,7 @@ bot.py as a module, so Telegram/webhook initialization cannot occur.
 """
 from __future__ import annotations
 
+import sys
 import ast
 import html
 import os
