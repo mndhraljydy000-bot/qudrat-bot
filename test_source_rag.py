@@ -210,6 +210,82 @@ class SourceRagTests(unittest.TestCase):
     def setUp(self):
         clear_source_image_cache()
 
+    def test_exact_open_answer_math_lookup_recovers_short_equation_before_broad_search(self):
+        question_row = {
+            "id": 317,
+            "question_text": "س / 2 = 12",
+            "options": [],
+            "stored_answer": "24",
+            "category": "quantitative",
+            "subcategory": "algebra",
+            "explanation": "∴ س = 2 × 12 = 24",
+            "verified": False,
+            "needs_image": False,
+            "source_file": "einstein_p050.json",
+            "source_page_id": 226,
+            "passage_id": None,
+            "section_id": None,
+            "question_order": None,
+            "item_kind": None,
+            "incomplete": False,
+            "incomplete_reason": None,
+            "answer_selection_method": None,
+        }
+        page_row = {
+            "id": 226,
+            "source_code": "einstein",
+            "scan_page": 50,
+            "printed_page_label": None,
+            "image_storage_path": "einstein/einstein_p050.png",
+            "audit_status": "needs_review",
+        }
+        client = FakeTableSupabase(
+            [],
+            {"questions": [question_row], "source_pages": [page_row]},
+        )
+
+        rows = search_source_questions(client, "س / 2 = 12", 5)
+
+        self.assertEqual([row["id"] for row in rows], [317])
+        self.assertEqual(rows[0]["stored_answer"], "24")
+        self.assertEqual(rows[0]["explanation"], "∴ س = 2 × 12 = 24")
+        self.assertEqual(rows[0]["source_code"], "einstein")
+        self.assertEqual(rows[0]["scan_page"], 50)
+        self.assertEqual(rows[0]["page_audit_status"], "needs_review")
+        self.assertEqual(rows[0]["match_origin"], "exact_question_text")
+        self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
+        self.assertIsNone(client.args)
+
+    def test_exact_open_answer_math_lookup_never_promotes_multiple_choice_records(self):
+        question_row = {
+            "id": 318,
+            "question_text": "س / 2 = 12",
+            "options": ["أ) 12", "ب) 24"],
+            "stored_answer": "ب",
+            "source_page_id": 226,
+            "incomplete": False,
+        }
+        page_row = {
+            "id": 226,
+            "source_code": "einstein",
+            "scan_page": 50,
+            "printed_page_label": None,
+            "image_storage_path": "einstein/einstein_p050.png",
+            "audit_status": "needs_review",
+        }
+        client = FakeTableSupabase(
+            [],
+            {"questions": [question_row], "source_pages": [page_row]},
+        )
+
+        rows = search_source_questions(client, "س / 2 = 12", 5)
+
+        self.assertEqual(rows, [])
+        self.assertEqual(
+            client.args[0],
+            "search_qudrat_questions_for_sources_v2",
+        )
+
     def test_text_search_adds_only_verbal_passages_from_the_exact_question_section(self):
         row = question(
             "ihab_verbal",
