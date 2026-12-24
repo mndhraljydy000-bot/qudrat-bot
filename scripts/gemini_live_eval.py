@@ -303,9 +303,18 @@ def _label_to_index(value: str) -> int | None:
     return ENGLISH_LETTERS.get(label.upper())
 
 
-def requires_source_page_image(row: dict[str, Any]) -> bool:
-    """Identify quantitative prompts whose wording explicitly depends on a diagram."""
+def requires_source_page_image(
+    row: dict[str, Any],
+    source_code: str | None = None,
+) -> bool:
+    """Identify questions that need their own source-page image in evaluation.
+
+    Einstein geometry rows historically do not set needs_image, while the real
+    bot still loads their source page. Mirror that production behavior here.
+    """
     if bool(row.get("needs_image")):
+        return True
+    if source_code == "einstein" and row.get("subcategory") == "geometry":
         return True
     question = str(row.get("question_text") or "")
     markers = (
@@ -557,7 +566,7 @@ def main() -> int:
                 source in {"einstein", "muaser"}
                 and exact_page
                 and exact_page.get("image_storage_path")
-                and requires_source_page_image(row)
+                and requires_source_page_image(row, source)
             ):
                 exact_image_row = dict(exact_page)
                 exact_image_row["source_code"] = source
