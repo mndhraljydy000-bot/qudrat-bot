@@ -154,7 +154,7 @@ def build_sample(questions: list[dict[str, Any]], pages: dict[int, dict[str, Any
     muaser_text = choose_plan(
         mg_text, {"algebra": 5, "arithmetic": 7, "data_analysis": 3, "geometry": 5}, SEED + 30
     )
-    muaser = sorted(muas er_images + muaser_text, key=lambda item: int(item["id"])) if False else sorted(
+    muaser = sorted(
         muaser_images + muaser_text, key=lambda item: int(item["id"])
     )
 
