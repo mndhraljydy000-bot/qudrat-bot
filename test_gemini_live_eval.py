@@ -24,6 +24,12 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
             1,
         )
 
+    def test_detects_answer_marker_with_copula_and_colon(self):
+        self.assertEqual(
+            detect_answer("الإجابة الصحيحة هي: ب) الخيار الثاني", self.options),
+            1,
+        )
+
     def test_detects_leading_arabic_choice_followed_by_explanation(self):
         self.assertEqual(
             detect_answer("ب) القيمة الثانية أكبر الشرح: لأن المقام أصغر.", self.options),
