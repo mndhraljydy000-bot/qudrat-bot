@@ -257,12 +257,12 @@ def search_similar_questions(query_text, expand_query=False):
 def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
     image_bytes=None, image_mime_type="image/jpeg",
-    verbal_evidence_context=None,
+    verbal_evidence_context=None, allow_deterministic=True,
 ):
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
     # without an LLM. Skip this path for student photos so image-dependent
     # details are never inferred from OCR text alone.
-    if image_bytes is None and not image_b64:
+    if allow_deterministic and image_bytes is None and not image_b64:
         deterministic_answer = solve_simple_numeric_comparison(user_text)
         if deterministic_answer:
             print("Exact numeric comparison solved deterministically; Gemini call skipped.")
