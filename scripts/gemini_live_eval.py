@@ -16,6 +16,11 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+except (AttributeError, OSError):
+    pass
+
 from google import genai
 from google.genai import errors, types
 from supabase import create_client
@@ -244,6 +249,14 @@ def label(index: int | None) -> str:
 
 
 def main() -> int:
+    if os.environ.get("GEMINI_FREE_TIER_CONFIRMED", "").strip().lower() != "true":
+        print(
+            "STOP: Gemini free-tier use has not been explicitly confirmed; "
+            "no Supabase or Gemini request was made.",
+            flush=True,
+        )
+        return 3
+
     url = os.environ.get("SUPABASE_URL", "").strip()
     secret = os.environ.get("SUPABASE_SECRET", "").strip()
     if not url or not secret:
