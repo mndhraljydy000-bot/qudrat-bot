@@ -32,6 +32,7 @@ from source_rag import (
     is_passage_only_text,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
+    merge_semantic_question_results,
 )
 
 from verbal_knowledge import (
@@ -42,6 +43,7 @@ from verbal_knowledge import (
     should_use_direct_analogy_answer,
 )
 from quantitative_verifier import solve_simple_numeric_comparison
+from semantic_embeddings import embed_query
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -60,6 +62,46 @@ BOT_ID = None
 PRIMARY_GROUP_USERNAME = "gadrat_990"
 TEST_GROUP_USERNAME = "m0m0mpoq"
 ALLOWED_GROUP_USERNAMES = frozenset({PRIMARY_GROUP_USERNAME, TEST_GROUP_USERNAME})
+SEMANTIC_RETRIEVAL_ENABLED = (
+    os.environ.get("SEMANTIC_RETRIEVAL_ENABLED", "false").strip().lower()
+    in {"1", "true", "yes", "on"}
+)
+try:
+    SEMANTIC_MIN_SIMILARITY = float(
+        os.environ.get("SEMANTIC_MIN_SIMILARITY", "0.45")
+    )
+except (TypeError, ValueError):
+    SEMANTIC_MIN_SIMILARITY = 0.45
+SEMANTIC_MIN_SIMILARITY = max(0.0, min(1.0, SEMANTIC_MIN_SIMILARITY))
+
+
+def maybe_embed_for_semantic_search(query_text, lexical_rows=None):
+    """Use semantic retrieval only when enabled and lexical evidence is not exact."""
+    if not SEMANTIC_RETRIEVAL_ENABLED:
+        return None
+    if not isinstance(query_text, str) or len(query_text.strip()) < 8:
+        return None
+    if any(
+        float(row.get("retrieval_match_score") or 0.0) >= 0.98
+        for row in (lexical_rows or [])
+        if isinstance(row, dict)
+    ):
+        return None
+
+    started = time.perf_counter()
+    try:
+        vector = embed_query(query_text, GEMINI_KEY_POOL)
+        print(
+            "Semantic query embedding completed in "
+            f"{time.perf_counter() - started:.3f}s."
+        )
+        return vector
+    except Exception as exc:
+        # Semantic retrieval is an optional second channel. A failed embedding
+        # request must never block the existing lexical/source-based answer path.
+        print("Semantic query embedding unavailable:", type(exc).__name__)
+        return None
+
 
 
 def is_private_chat(message):
@@ -487,6 +529,18 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 else []
             )
 
+        query_embedding = None
+        if not section_lookup and not (analogy_evidence and analogy_evidence.get("rows")):
+            query_embedding = maybe_embed_for_semantic_search(search_text, similar)
+            if query_embedding:
+                similar = merge_semantic_question_results(
+                    supabase,
+                    similar,
+                    query_embedding,
+                    match_count=8,
+                    min_similarity=SEMANTIC_MIN_SIMILARITY,
+                )
+
         if section_lookup:
             analogy_section = format_analogy_section_lookup(analogy_evidence)
             if analogy_section:
@@ -518,7 +572,12 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             return
 
         knowledge = (
-            search_source_knowledge(supabase, search_text)
+            search_source_knowledge(
+                supabase,
+                search_text,
+                query_embedding=query_embedding,
+                min_similarity=SEMANTIC_MIN_SIMILARITY,
+            )
             if not (analogy_evidence and analogy_evidence.get("rows"))
             and should_retrieve_quantitative_knowledge(search_text, similar)
             else []
@@ -684,6 +743,18 @@ def handle_text(message):
                 expand_query=section_lookup,
             )
 
+        query_embedding = None
+        if not section_lookup and not (analogy_evidence and analogy_evidence.get("rows")):
+            query_embedding = maybe_embed_for_semantic_search(search_text, similar)
+            if query_embedding:
+                similar = merge_semantic_question_results(
+                    supabase,
+                    similar,
+                    query_embedding,
+                    match_count=8,
+                    min_similarity=SEMANTIC_MIN_SIMILARITY,
+                )
+
         if section_lookup:
             analogy_section = format_analogy_section_lookup(analogy_evidence)
             if analogy_section:
@@ -711,7 +782,12 @@ def handle_text(message):
             return
 
         knowledge = (
-            search_source_knowledge(supabase, search_text)
+            search_source_knowledge(
+                supabase,
+                search_text,
+                query_embedding=query_embedding,
+                min_similarity=SEMANTIC_MIN_SIMILARITY,
+            )
             if not (analogy_evidence and analogy_evidence.get("rows"))
             and should_retrieve_quantitative_knowledge(search_text, similar)
             else []
