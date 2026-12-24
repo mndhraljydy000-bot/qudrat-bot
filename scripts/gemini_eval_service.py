@@ -20,8 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.gemini_live_eval import main as run_evaluation  # noqa: E402
-
 app = Flask(__name__)
 finished = threading.Event()
 finished.set()
@@ -32,6 +30,21 @@ run_state = {
     "exit_code": None,
     "error_type": None,
 }
+
+
+def select_evaluation_runner(mode: str | None = None):
+    selected = (mode or os.environ.get("EVALUATION_MODE", "multiple_choice")).strip().lower()
+    if selected == "multiple_choice":
+        from scripts.gemini_live_eval import main as runner
+        return runner
+    if selected == "open_answer":
+        from scripts.gemini_open_answer_eval import main as runner
+        return runner
+    raise ValueError("Unsupported evaluation mode")
+
+
+def run_evaluation():
+    return int(select_evaluation_runner()())
 
 
 @app.get("/health")
