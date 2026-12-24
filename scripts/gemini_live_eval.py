@@ -328,7 +328,7 @@ _ANSWER_LABEL_RE = re.compile(
     r"|(?:correct\s+answer|answer)\s*(?:is\s*)?(?:option\s*)?"
     r"(?P<english>[A-Da-d])(?=$|[\s).,:;!?])"
     r"|(?:الخيار|الاختيار)\s*(?:الصحيح|الصحيحة|النهائي|النهائية)\s*"
-    r"(?:هو|هي|[:=])?\s*[«\"'(\\[]?\s*(?P<option_label>[أإآاابجدد]|[A-Da-d])"
+    r"(?:(?:هو|هي)\s*)?[:=]?\s*[«\"'(\\[]?\s*(?P<option_label>[أإآاابجدد]|[A-Da-d])"
     r"(?=$|[\s)\]،,.:؛»\"'\-–—])"
     r")",
     re.IGNORECASE,

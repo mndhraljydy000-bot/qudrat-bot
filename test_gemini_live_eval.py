@@ -308,5 +308,45 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         )
 
 
+    def test_detects_option_label_after_copula_and_colon(self):
+        options = ["130", "140", "125", "120"]
+        self.assertEqual(
+            detect_answer("الخيار الصحيح هو: د) 120 الشرح: يقبل القسمة على 4 و5 و6.", options),
+            3,
+        )
+
+    def test_detects_unlabelled_comparison_option_at_response_start(self):
+        options = [
+            "القيمة الأولى أكبر",
+            "القيمة الثانية أكبر",
+            "القيمتان متساويتان",
+            "المعطيات غير كافية",
+        ]
+        self.assertEqual(
+            detect_answer("القيمتان متساويتان، لأن طول القاعدة يساوي ٨ سم.", options),
+            2,
+        )
+
+    def test_detects_arabic_letter_then_embedded_comparison_option(self):
+        options = [
+            "أ القيمة الأولى أكبر",
+            "ب القيمة الثانية أكبر",
+            "ج القيمتان متساويتان",
+            "د المعطيات غير كافية",
+        ]
+        self.assertEqual(
+            detect_answer("ب القيمة الثانية أكبر، لأن 0.05 م² أكبر من 49 سم².", options),
+            1,
+        )
+
+    def test_detects_arabic_letter_then_numeric_option_with_arabic_digits(self):
+        options = ["أ ٤", "ب ٥", "ج ٨", "د ١٠"]
+        self.assertEqual(
+            detect_answer("أ ٤، لأن الحجم = ٣ × ٤ × ٦ = ٧٢.", options),
+            0,
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
