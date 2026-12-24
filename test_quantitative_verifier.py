@@ -32,6 +32,29 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("القيمة الأولى = 0,2 × 0,2 × 0,002 = 0.00008", result)
         self.assertIn("القيمة الثانية = 0,000008 = 0.000008", result)
 
+    def test_negative_odd_power_vs_positive_even_power(self):
+        result = solve_simple_numeric_comparison(
+            self.question("(-6)^9", "(-5)^6")
+        )
+        self.assertIsNotNone(result)
+        self.assertIn("الإجابة الصحيحة: ب)", result)
+        self.assertIn("-10077696", result)
+        self.assertIn("15625", result)
+
+    def test_power_support_is_bounded(self):
+        self.assertIsNone(
+            solve_simple_numeric_comparison(
+                self.question("2^100", "3^100")
+            )
+        )
+
+    def test_non_integer_power_is_rejected(self):
+        self.assertIsNone(
+            solve_simple_numeric_comparison(
+                self.question("2^0,5", "1")
+            )
+        )
+
     def test_equal_decimal_values_choose_equal_option(self):
         text = self.question("0,1 + 0,2", "0,3")
         result = solve_simple_numeric_comparison(text)
