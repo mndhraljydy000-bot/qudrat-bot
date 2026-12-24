@@ -245,6 +245,8 @@ def generate_gemini_content(contents):
                 GEMINI_MODEL,
                 GEMINI_FALLBACK_MODEL,
                 errors.ServerError,
+                client_error_type=errors.ClientError,
+                on_primary_quota=lambda: GEMINI_KEY_POOL.cool_down(api_key, 60),
             )
             elapsed = time.perf_counter() - started
             if used_model == GEMINI_MODEL:
