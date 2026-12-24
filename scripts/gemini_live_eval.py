@@ -298,7 +298,7 @@ def make_retrieval_query(row: dict[str, Any]) -> str:
     seen = set()
     for option in options_of(row.get("options")):
         value = re.sub(
-            r"^\s*(?:[أإآاابجدد]|[A-Da-d])\s*[).:：\-]?\s*",
+            r"^\s*(?:[أإآاابجدد]|[A-Da-d])(?:\s*[).:：\-]\s*|\s+)",
             "",
             html.unescape(str(option or "")).strip(),
             count=1,
