@@ -188,7 +188,10 @@ def _rank_retrieved_questions(
     ranked = sorted(
         (
             state for state in records.values()
-            if state["best_score"] >= 0.30
+            if (
+                state["best_score"] >= 0.30
+                or state["row"].get("source_code") == "ihab_verbal"
+            )
         ),
         key=lambda state: (
             -(1 if state["full_query_score"] >= 0.98 else 0),
@@ -739,10 +742,32 @@ def search_source_questions(
                     type(exc).__name__,
                 )
 
-        ranked = _rank_retrieved_questions(
-            candidate_results, safe_count
-        )
-        return _attach_verbal_source_metadata(supabase_client, ranked) if ranked else []
+        # Attach same-page verbal passages before scoring. Some valid
+        # reading-comprehension rows store the passage only on the page or in
+        # the passages table, not on the question record itself.
+        candidate_rows = []
+        seen_row_keys = set()
+        for _, rows in candidate_results:
+            for row in rows:
+                row_key = (
+                    ("id", row.get("id"))
+                    if row.get("id") is not None
+                    else (
+                        "fallback",
+                        row.get("source_page_id"),
+                        row.get("question_text"),
+                        str(row.get("options")),
+                        row.get("stored_answer"),
+                    )
+                )
+                if row_key not in seen_row_keys:
+                    seen_row_keys.add(row_key)
+                    candidate_rows.append(row)
+        if candidate_rows:
+            _attach_verbal_source_metadata(supabase_client, candidate_rows)
+
+        ranked = _rank_retrieved_questions(candidate_results, safe_count)
+        return ranked
 
     # For image OCR, query all useful fragments and choose the section supported
     # by the most distinct fragments. This prevents a generic heading from
