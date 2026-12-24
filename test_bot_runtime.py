@@ -10,6 +10,7 @@ from bot_runtime import (
     verify_webhook_secret,
     is_valid_webhook_secret,
     generate_with_model_fallback,
+    telegram_error_summary,
 )
 
 ALLOWED = ("gadrat_990", "m0m0mpoq")
@@ -31,6 +32,30 @@ def message(
 
 
 class TelegramRuntimeTests(unittest.TestCase):
+    def test_telegram_error_summary_includes_api_code_and_short_description(self):
+        error = SimpleNamespace(
+            error_code=400,
+            description="Bad Request: can't parse entities",
+        )
+        summary = telegram_error_summary(error)
+        self.assertIn("code=400", summary)
+        self.assertIn("can't parse entities", summary)
+        self.assertLessEqual(len(summary), 220)
+
+    def test_telegram_error_summary_does_not_print_raw_exception_message(self):
+        error = RuntimeError("private student message should not be logged")
+        summary = telegram_error_summary(error)
+        self.assertEqual(summary, "RuntimeError")
+        self.assertNotIn("private student message", summary)
+
+    def test_telegram_error_summary_redacts_bot_token_shape(self):
+        token = "1234567890:" + ("A" * 35)
+        error = SimpleNamespace(error_code=401, description=f"bad token {token}")
+        summary = telegram_error_summary(error)
+        self.assertNotIn(token, summary)
+        self.assertIn("[redacted]", summary)
+
+
     def test_webhook_secret_requires_strong_url_safe_value(self):
         self.assertTrue(is_valid_webhook_secret("a" * 32))
         self.assertTrue(is_valid_webhook_secret("A_b-9" * 12))
