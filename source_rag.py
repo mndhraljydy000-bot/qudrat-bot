@@ -924,18 +924,32 @@ def _attach_verbal_question_classification(
             continue
 
         question_key = _normalize_arabic_search_text(row.get("question_text"))
-        if not question_key:
+        db_options = _normalize_option_signature(row.get("options"))
+
+        if question_key:
+            text_matches = [
+                item for item in raw_questions
+                if isinstance(item, dict)
+                and _normalize_arabic_search_text(item.get("question_text")) == question_key
+            ]
+        elif db_options:
+            # Some verbal items (especially odd-one-out sets) have no stem:
+            # their four choices are the complete question. Match those rows
+            # by the exact ordered option signature, and only against raw
+            # records whose question_text is also blank.
+            text_matches = [
+                item for item in raw_questions
+                if isinstance(item, dict)
+                and not _normalize_arabic_search_text(item.get("question_text"))
+                and _normalize_option_signature(item.get("options")) == db_options
+            ]
+        else:
             continue
-        text_matches = [
-            item for item in raw_questions
-            if isinstance(item, dict)
-            and _normalize_arabic_search_text(item.get("question_text")) == question_key
-        ]
+
         if not text_matches:
             continue
 
-        db_options = _normalize_option_signature(row.get("options"))
-        if db_options:
+        if question_key and db_options:
             option_matches = [
                 item for item in text_matches
                 if _normalize_option_signature(item.get("options")) == db_options
