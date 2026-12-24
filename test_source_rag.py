@@ -250,7 +250,7 @@ class SourceRagTests(unittest.TestCase):
         )
 
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["id"], row["id"])
+        self.assertEqual(rows[0]["section_name"], "البرق و فوائد الشجر")
         self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
         self.assertEqual(len(client.calls), 3)
         self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
