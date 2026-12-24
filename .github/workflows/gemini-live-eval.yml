@@ -37,7 +37,7 @@ jobs:
 
       - name: Compile without making API calls
         run: |
-          python -m py_compile scripts/gemini_live_eval.py bot.py bot_runtime.py source_rag.py verbal_knowledge.py gemini_key_pool.py
+          python -m py_compile scripts/gemini_live_eval.py scripts/gemini_eval_service.py bot.py bot_runtime.py source_rag.py verbal_knowledge.py gemini_key_pool.py
 
       - name: Check credentials and zero-cost authorization
         id: preflight
