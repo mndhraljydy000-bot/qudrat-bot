@@ -402,7 +402,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
                 normalized_candidate.startswith(value)
                 and len(normalized_candidate) > len(value)
                 and re.match(
-                    r"^(?:مساحة|لان|حيث|اذن|لذلك|وبالتالي|وذلك|السبب|الشرح|الحل|نحسب)(?:\\s|$)",
+                    r"^(?:مساحة|لان|حيث|اذن|لذلك|وبالتالي|وذلك|السبب|الشرح|الحل|نحسب)(?:\s|$)",
                     normalized_candidate[len(value):],
                 )
             )
@@ -462,7 +462,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     answer_region = before_explanation(plain)
     labelled_pairs = []
     for match in re.finditer(
-        r"(?<![\\w])(?P<label>[أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]\\s*(?P<choice>.+)",
+        r"(?<![\w])(?P<label>[أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*(?P<choice>.+)",
         answer_region,
         re.IGNORECASE,
     ):
