@@ -431,7 +431,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         r"(?:الخطأ\s+السياقي(?:\s+في\s+كلمة)?|الكلمة\s+(?:التي\s+تكسر\s+المعنى|الخاطئة|الخطأ|غير\s+المناسبة)|"
         r"المفردة\s+(?:الخاطئة|الشاذة))\s*(?:(?:هو|هي)\s*)?[:：\-]?\s*"
         r"(?P<choice>.+?)"
-        r"(?=\s+(?:التصحيح|الصواب|الشرح|التفسير|السبب)\s*[:：]|[.\n!?؟؛]|$)",
+        r"(?=\s+و?(?:التصحيح|الصواب|الشرح|التفسير|السبب)\s*[:：]|[.\n!?؟؛]|$)",
         plain,
         re.IGNORECASE,
     )
@@ -500,6 +500,8 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
             matching_options.append(label_index)
     if len(set(matching_options)) == 1:
         return matching_options[0]
+
+    answer_region = before_explanation(plain)
 
     # Accept a standalone labelled option even when a short heading comes
     # before it, but require the letter and option text to identify the same
