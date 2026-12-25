@@ -134,8 +134,8 @@ def build_open_answer_sample(
         else:
             groups["arithmetic_without_explanation"].append(item)
 
-    # Evaluate every eligible record, not a 24-question sample. The source
-    # currently contains 91 eligible Einstein open-answer records.
+    # Evaluate every eligible record, not a fixed-size sample. Eligibility
+    # requires a parseable stored answer and a complete empty-options record.
     sample = (
         groups["algebra"]
         + groups["arithmetic_with_explanation"]
@@ -164,7 +164,7 @@ def extract_response_value(
     response: str,
     expected: dict[str, Any],
 ) -> Fraction | tuple[str, str, Fraction] | None:
-    """Extract a conservative final numeric value or a variable relation."""
+    """Extract the explicit final answer before scanning any explanation."""
     text = html.unescape(re.sub(r"<[^>]+>", " ", str(response or "")))
     text = text.replace("\u200e", " ").replace("\u200f", " ")
     text = text.translate(ARABIC_DIGITS)
@@ -173,13 +173,37 @@ def extract_response_value(
     if not text:
         return None
 
+    # Accept common answer labels, including a recurring malformed variant
+    # seen in live output ("الجمعة النهائية") before its numeric answer.
+    answer_markers = list(re.finditer(
+        r"(?:الإجابة|الاجابة|الجمعة|الجواب|الناتج|النتيجة)\s*"
+        r"(?:(?:النهائية|النهائي)\s*)?[:：=]\s*",
+        text,
+    ))
+    if answer_markers:
+        search_region = text[answer_markers[-1].end():].splitlines()[0]
+        explanation_marker = re.search(
+            r"\s+(?:الشرح|شرح|التفسير|التوضيح|السبب|"
+            r"طريقة\s+الحل|الحل|خطوات\s+الحل)\s*[:：]",
+            search_region,
+        )
+        if explanation_marker:
+            search_region = search_region[:explanation_marker.start()]
+        search_region = search_region.strip()
+    else:
+        # No explicit answer label: retain the conservative last-line fallback.
+        search_region = "\n".join(
+            line for line in text.splitlines() if line.strip()
+        )[-300:]
+
     if expected["kind"] == "relation":
         variable = re.escape(expected["variable"])
         relation_pattern = re.compile(
             rf"{variable}\s*(>=|<=|≥|≤|=|>|<)\s*"
             r"([-+]?\d+(?:[.,]\d+)?(?:\s*/\s*[-+]?\d+(?:[.,]\d+)?)?)"
         )
-        matches = list(relation_pattern.finditer(text))
+        relation_source = search_region if answer_markers else text
+        matches = list(relation_pattern.finditer(relation_source))
         if matches:
             match = matches[-1]
             value = parse_fraction(match.group(2))
@@ -187,25 +211,16 @@ def extract_response_value(
             if value is not None:
                 return (expected["variable"], operator, value)
 
-    # Prefer an explicit final-answer field, otherwise inspect the last
-    # non-empty lines. The last numeric atom is only a fallback, not a guess.
-    answer_markers = list(re.finditer(
-        r"(?:الإجابة النهائية|الناتج النهائي|الإجابة|الناتج|النتيجة)\s*[:：=]\s*",
-        text,
-    ))
-    search_region = (
-        text[answer_markers[-1].end():].splitlines()[0]
-        if answer_markers else "\n".join(
-            line for line in text.splitlines() if line.strip()
-        )[-300:]
-    )
     candidates = list(VALUE_RE.finditer(search_region))
-    if not candidates:
+    if not candidates and not answer_markers:
         candidates = list(VALUE_RE.finditer(text))
     if not candidates:
         return None
-    return parse_fraction(candidates[-1].group(0))
 
+    # The first value after an explicit answer marker is the answer. Later
+    # numbers belong to method steps and must not override it.
+    selected = candidates[0] if answer_markers else candidates[-1]
+    return parse_fraction(selected.group(0))
 
 def classify_open_answer(response: str, expected: dict[str, Any]) -> str:
     actual = extract_response_value(response, expected)
