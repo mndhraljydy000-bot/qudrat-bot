@@ -443,11 +443,11 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     # letter but explicitly name the odd word later, e.g. "أ) نشاط ... والشاذة
     # هي اقتدار". The named word is more informative than that first label.
     odd_one_out = re.search(
-        r"(?:المفردة\\s+(?:الشاذة|المختلفة)|الكلمة\\s+(?:الشاذة|المختلفة)|"
-        r"الشاذة|المختلفة|غير\\s+المنتمية)\\s*"
-        r"(?:(?:هي|هو)\\s*)?[:：\\-]?\\s*"
+        r"(?:المفردة\s+(?:الشاذة|المختلفة)|الكلمة\s+(?:الشاذة|المختلفة)|"
+        r"الشاذة|المختلفة|غير\s+المنتمية)\s*"
+        r"(?:(?:هي|هو)\s*)?[:：\-]?\s*"
         r"(?P<choice>.+?)"
-        r"(?=[،,؛;.!؟?\\n)\\]]|$)",
+        r"(?=[،,؛;.!؟?\n)\]]|$)",
         plain,
         re.IGNORECASE,
     )
