@@ -152,6 +152,20 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         )
         self.assertEqual(detect_answer(response, options), 1)
 
+    def test_contextual_error_in_word_phrase_overrules_conflicting_letter(self):
+        options = ["دفعه", "الزمان", "شراء", "يحتاج"]
+        response = 'أ) دفعه الشرح: الخطأ السياقي في كلمة "شراء" والتصحيح هو "بيع".'
+        self.assertEqual(detect_answer(response, options), 2)
+
+    def test_explicit_odd_word_overrules_conflicting_leading_letter(self):
+        options = ["نشاط", "خمول", "هدوء", "اقتدار"]
+        response = (
+            "أ) نشاط (أو د - اقتدار بحسب المصدر، وتصحيحها بناءً على المعنى: "
+            "الكلمات خمول وهدوء ونشاط حالات مؤقتة، بينما اقتدار صفة ثابتة، "
+            "والشاذة هي اقتدار)."
+        )
+        self.assertEqual(detect_answer(response, options), 3)
+
     def test_detects_markdown_bold_arabic_answer_label(self):
         options = ["يتم", "الإنسان", "ينفع", "الوزراء"]
         response = (
