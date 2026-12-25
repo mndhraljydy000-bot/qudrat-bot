@@ -73,7 +73,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Run 24-question open-answer evaluation
+      - name: Run all eligible Einstein open-answer questions
         if: steps.preflight.outputs.run_test == 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
