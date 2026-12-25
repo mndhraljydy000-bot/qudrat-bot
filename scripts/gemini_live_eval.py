@@ -439,10 +439,10 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         # Contextual-error wording can be followed by a full sentence that
         # starts with an option word (e.g. "الإنسان الذي..."). Accept only
         # an exact named option here, not a sentence-prefix coincidence.
-        contextual_choice = normalize_choice_match(contextual.group("choice"))
+        contextual_choice = normalize(contextual.group("choice"))
         contextual_matches = [
             index for index, option in enumerate(options)
-            if contextual_choice and contextual_choice == normalize_choice_match(option)
+            if contextual_choice and contextual_choice == normalize(option)
         ]
         if len(contextual_matches) == 1:
             return contextual_matches[0]
@@ -490,7 +490,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     matching_options = []
     for match in re.finditer(
         r"(?<![\w])(?P<label>[أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*"
-        r"(?P<choice>.+?)\s*[\(（]\s*يطابق\s*[\)）]",
+        r"(?P<choice>(?:(?!\s+[أإآاابجدد]\s*[).:：\-]).)+?)\s*[\(（]\s*يطابق\s*[\)）]",
         plain,
         re.IGNORECASE,
     ):
