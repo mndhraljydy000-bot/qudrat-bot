@@ -320,7 +320,7 @@ def make_retrieval_query(row: dict[str, Any]) -> str:
 
 _ANSWER_LABEL_RE = re.compile(
     r"(?:"
-    r"(?:الإجابة|الجواب)\s*(?:(?:الصحيحة?|النهائية?)\s*)?"
+    r"(?:الإجابة|الاجابة|الجواب)\s*(?:(?:الصحيحة?|النهائية?)\s*)?"
     r"(?:(?:هي|هو|تكون)\s*)?(?:[:=]\s*)?"
     r"(?:(?:الخيار|الاختيار)\s*)?"
     r"[«\"'(\\[]?\s*(?P<arabic>[أإآاابجدد])"
@@ -398,9 +398,18 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         matches = []
         for index, option in enumerate(options):
             value = normalize_choice_match(option)
+            glued_explanation = (
+                normalized_candidate.startswith(value)
+                and len(normalized_candidate) > len(value)
+                and re.match(
+                    r"^(?:مساحة|لان|حيث|اذن|لذلك|وبالتالي|وذلك|السبب|الشرح|الحل|نحسب)(?:\\s|$)",
+                    normalized_candidate[len(value):],
+                )
+            )
             if value and (
                 normalized_candidate == value
                 or normalized_candidate.startswith(value + " ")
+                or glued_explanation
             ):
                 matches.append((len(value), index))
         if not matches:
@@ -446,6 +455,28 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         detected = match_option_prefix(contextual.group("choice"))
         if detected is not None:
             return detected
+
+    # Accept a standalone labelled option even when a short heading comes
+    # before it, but require the letter and option text to identify the same
+    # choice. A conflict such as "ج) المياه" must remain unclear.
+    answer_region = before_explanation(plain)
+    labelled_pairs = []
+    for match in re.finditer(
+        r"(?<![\\w])(?P<label>[أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]\\s*(?P<choice>.+)",
+        answer_region,
+        re.IGNORECASE,
+    ):
+        label_index = _label_to_index(match.group("label"))
+        text_index = match_option_prefix(match.group("choice"))
+        if label_index is not None and text_index is not None:
+            labelled_pairs.append((label_index, text_index))
+    if labelled_pairs:
+        if len(labelled_pairs) == 1:
+            label_index, text_index = labelled_pairs[0]
+            return label_index if label_index == text_index else None
+        # Several labelled options without an explicit final-answer marker
+        # do not identify which one was selected.
+        return None
 
     # Parenthesized labels are accepted only when attached to an explicit
     # answer/result marker, not when they occur in arbitrary explanation text.
