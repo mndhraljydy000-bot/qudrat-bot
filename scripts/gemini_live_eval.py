@@ -487,12 +487,11 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     # In option-by-option explanations, trust a uniquely marked "(يطابق)"
     # only when its label and the named option text agree. "(لا يطابق)" is
     # deliberately excluded by this exact marker.
-    answer_region = before_explanation(plain)
     matching_options = []
     for match in re.finditer(
-        r"(?<![\\w])(?P<label>[أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]\\s*"
-        r"(?P<choice>.+?)\\s*[\\(（]\\s*يطابق\\s*[\\)）]",
-        answer_region,
+        r"(?<![\w])(?P<label>[أإآاابجدد]|[A-Da-d])\s*[).:：\\-]\s*"
+        r"(?P<choice>.+?)\s*[\(（]\s*يطابق\s*[\)）]",
+        plain,
         re.IGNORECASE,
     ):
         label_index = _label_to_index(match.group("label"))
