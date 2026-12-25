@@ -436,9 +436,16 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         re.IGNORECASE,
     )
     if contextual:
-        detected = match_option_prefix(contextual.group("choice"))
-        if detected is not None:
-            return detected
+        # Contextual-error wording can be followed by a full sentence that
+        # starts with an option word (e.g. "الإنسان الذي..."). Accept only
+        # an exact named option here, not a sentence-prefix coincidence.
+        contextual_choice = normalize_choice_match(contextual.group("choice"))
+        contextual_matches = [
+            index for index, option in enumerate(options)
+            if contextual_choice and contextual_choice == normalize_choice_match(option)
+        ]
+        if len(contextual_matches) == 1:
+            return contextual_matches[0]
 
     # In odd-one-out explanations, the model may print a conflicting leading
     # letter but explicitly name the odd word later, e.g. "أ) نشاط ... والشاذة
@@ -477,10 +484,27 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
                 return None
             return detected
 
+    # In option-by-option explanations, trust a uniquely marked "(يطابق)"
+    # only when its label and the named option text agree. "(لا يطابق)" is
+    # deliberately excluded by this exact marker.
+    answer_region = before_explanation(plain)
+    matching_options = []
+    for match in re.finditer(
+        r"(?<![\\w])(?P<label>[أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]\\s*"
+        r"(?P<choice>.+?)\\s*[\\(（]\\s*يطابق\\s*[\\)）]",
+        answer_region,
+        re.IGNORECASE,
+    ):
+        label_index = _label_to_index(match.group("label"))
+        text_index = match_option_prefix(match.group("choice"))
+        if label_index is not None and text_index == label_index:
+            matching_options.append(label_index)
+    if len(set(matching_options)) == 1:
+        return matching_options[0]
+
     # Accept a standalone labelled option even when a short heading comes
     # before it, but require the letter and option text to identify the same
     # choice. A conflict such as "ج) المياه" must remain unclear.
-    answer_region = before_explanation(plain)
     labelled_pairs = []
     for match in re.finditer(
         r"(?<![\w])(?P<label>[أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*(?P<choice>.+)",
