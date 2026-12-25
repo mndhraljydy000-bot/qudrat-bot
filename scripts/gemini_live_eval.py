@@ -489,7 +489,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     # deliberately excluded by this exact marker.
     matching_options = []
     for match in re.finditer(
-        r"(?<![\w])(?P<label>[أإآاابجدد]|[A-Da-d])\s*[).:：\\-]\s*"
+        r"(?<![\w])(?P<label>[أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*"
         r"(?P<choice>.+?)\s*[\(（]\s*يطابق\s*[\)）]",
         plain,
         re.IGNORECASE,
