@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: gemini-live-evaluation
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   evaluate:
