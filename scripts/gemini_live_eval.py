@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Isolated live Gemini evaluation using the bot's real RAG path.
+Latest parser regression checks are included in this branch.
 
 Only SELECT/RPC/storage downloads are performed. This script never imports
 bot.py as a module, so Telegram/webhook initialization cannot occur.
