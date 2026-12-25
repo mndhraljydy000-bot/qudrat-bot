@@ -109,6 +109,41 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
             with self.subTest(response=response[:45]):
                 self.assertEqual(detect_answer(response, options), expected_index)
 
+    def test_detects_choice_before_inline_relationship_or_option_explanation(self):
+        cases = [
+            (
+                ["إشارة مرور : مخالفة", "تذكرة سفر : مطار", "رخصة قيادة : قيادة", "حجز فندق : سفر"],
+                "ج) رخصة قيادة : قيادة - العلاقة: شرط أساسي للقبول والدخول.",
+                2,
+            ),
+            (
+                ["تجربة : حكم", "ثقافة : إطلاع", "انتصار : عزم", "اعتماد : اتكال"],
+                "أ) تجربة : حكم العلاقة: ضروري لصحة النتيجة.",
+                0,
+            ),
+            (
+                ["مرض : حيوان", "كوكب : شمس", "سطوع : نجم", "اجتهاد : لعب"],
+                "أ) مرض : حيوان شرح الخيارات: يحدث للحيوان.",
+                0,
+            ),
+        ]
+        for options, response, expected_index in cases:
+            with self.subTest(response=response):
+                self.assertEqual(detect_answer(response, options), expected_index)
+
+    def test_contextual_error_word_overrules_conflicting_letter(self):
+        options = ["من", "همته", "طال", "همه"]
+        response = (
+            'الإجابة الصحيحة هي: أ) من المقولة غير صحيحة سياقياً، '
+            'والصواب "من علت همته صغر همه"؛ لذا الكلمة التي تكسر المعنى هي "طال".'
+        )
+        self.assertEqual(detect_answer(response, options), 2)
+
+    def test_rejects_answer_letter_that_conflicts_with_named_option_text(self):
+        options = ["نطفة", "علقة", "رضيعة", "مضغة"]
+        response = "الإجابة: د) رضيعة الشرح: هذه مرحلة لاحقة بعد الولادة."
+        self.assertIsNone(detect_answer(response, options))
+
     def test_detects_contextual_error_word_before_its_correction(self):
         options = ["الإنسان", "النور", "بحاجة", "مصباح"]
         response = (

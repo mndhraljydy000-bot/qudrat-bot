@@ -49,6 +49,7 @@ SOURCES = ("einstein", "muaser", "ihab_verbal")
 KNOWN_SOURCE_KEY_CONFLICTS = {
     ("einstein", 641): "Five favorable cards out of 15 means 1/3 (option A), not 5/12 (stored B).",
     ("muaser", 2187): "Option A has exactly one solution; option B reduces to 5 = -4.",
+    ("einstein", 872): "Stored answer text selects option C (6√2), while the stored explanation ends with (A); original source-page review is still required.",
 }
 LETTERS = ("أ", "ب", "ج", "د")
 ARABIC_LETTERS = {"أ": 0, "ا": 0, "إ": 0, "آ": 0, "ب": 1, "ج": 2, "د": 3}
@@ -420,14 +421,30 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
 
     def before_explanation(value: str) -> str:
         marker = re.search(
-            r"\s+(?:الشرح|شرح|التفسير|التوضيح|السبب|خطوات الحل)\s*[:：]",
+            r"\s+(?:[-–—]\s*)?(?:الشرح|شرح(?:\s+الخيارات)?|شرح\s+الاختيارات|التفسير|التوضيح|السبب|العلاقة|خطوات الحل)\s*[:：]",
             value,
             re.IGNORECASE,
         )
         return value[:marker.start()].strip() if marker else value.strip()
 
-    # Prefer a direct answer label. This regex intentionally does not treat a
-    # plain mention such as "الخيار د" as a final answer.
+    # Some replies explicitly name the erroneous word in contextual-error
+    # questions, then explain its replacement: "الخطأ السياقي: النور
+    # التصحيح: الظلام". Match only the word before the correction marker.
+    contextual = re.search(
+        r"(?:الخطأ\s+السياقي|الكلمة\s+(?:التي\s+تكسر\s+المعنى|الخاطئة|الخطأ|غير\s+المناسبة)|"
+        r"المفردة\s+(?:الخاطئة|الشاذة))\s*(?:(?:هو|هي)\s*)?[:：\-]?\s*"
+        r"(?P<choice>.+?)"
+        r"(?=\s+(?:التصحيح|الصواب|الشرح|التفسير|السبب)\s*[:：]|[.\n!?؟؛]|$)",
+        plain,
+        re.IGNORECASE,
+    )
+    if contextual:
+        detected = match_option_prefix(contextual.group("choice"))
+        if detected is not None:
+            return detected
+
+    # Otherwise prefer a direct answer label. If the response also names an
+    # option immediately after the letter, reject a letter/text contradiction.
     explicit = list(_ANSWER_LABEL_RE.finditer(plain))
     if explicit:
         match = explicit[-1]
@@ -438,22 +455,12 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
         )
         detected = _label_to_index(label)
         if detected is not None:
-            return detected
-
-    # Some replies explicitly name the erroneous word in contextual-error
-    # questions, then explain its replacement: "الخطأ السياقي: النور
-    # التصحيح: الظلام". Match only the word before the correction marker.
-    contextual = re.search(
-        r"(?:الخطأ\s+السياقي|الكلمة\s+(?:الخاطئة|الخطأ|غير\s+المناسبة)|"
-        r"المفردة\s+(?:الخاطئة|الشاذة))\s*(?:(?:هو|هي)\s*)?[:：\-]?\s*"
-        r"(?P<choice>.+?)"
-        r"(?=\s+(?:التصحيح|الصواب|الشرح|التفسير|السبب)\s*[:：]|[.\n!?؟؛]|$)",
-        plain,
-        re.IGNORECASE,
-    )
-    if contextual:
-        detected = match_option_prefix(contextual.group("choice"))
-        if detected is not None:
+            stated_option = plain[match.end():]
+            stated_option = re.sub(r"^[\s)）\]»:'""\-–—]+", "", stated_option)
+            stated_option = before_explanation(stated_option)
+            text_index = match_option_prefix(stated_option)
+            if text_index is not None and text_index != detected:
+                return None
             return detected
 
     # Accept a standalone labelled option even when a short heading comes

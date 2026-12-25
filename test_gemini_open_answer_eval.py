@@ -80,6 +80,28 @@ class GeminiOpenAnswerEvaluationTests(unittest.TestCase):
         response = "الإجابة النهائية: ٤\nالشرح: المثال السابق كان ١٢ ثم ٣ ثم ٤"
         self.assertEqual(extract_response_value(response, expected), Fraction(4))
 
+    def test_explicit_final_answer_precedes_later_result_in_working(self):
+        expected = {"kind": "number", "value": Fraction(36100)}
+        response = (
+            "الإجابة النهائية: ٣٦١٠٠\n"
+            "الشرح: مجموع الأعداد = ١٩٠\n"
+            "الناتج = ١٩٠ قبل التربيع"
+        )
+        self.assertEqual(
+            extract_response_value(response, expected),
+            Fraction(36100),
+        )
+
+    def test_numeric_final_value_answers_expected_equality_relation(self):
+        expected = {
+            "kind": "relation",
+            "variable": "س",
+            "operator": "=",
+            "value": Fraction(10),
+        }
+        response = "الإجابة النهائية: ١٠\nالشرح: إذن س = ١٠"
+        self.assertEqual(classify_open_answer(response, expected), "correct")
+
     def test_extracts_matching_variable_relation(self):
         expected = {
             "kind": "relation",

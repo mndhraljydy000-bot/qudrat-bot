@@ -176,12 +176,24 @@ def extract_response_value(
     # Accept common answer labels, including a recurring malformed variant
     # seen in live output ("الجمعة النهائية") before its numeric answer.
     answer_markers = list(re.finditer(
-        r"(?:الإجابة|الاجابة|الجمعة|الجواب|الناتج|النتيجة)\s*"
+        r"(?:الإجابة|الاجابة|الجمعة|الجواب)\s*"
         r"(?:(?:النهائية|النهائي)\s*)?[:：=]\s*",
         text,
     ))
-    if answer_markers:
-        search_region = text[answer_markers[-1].end():].splitlines()[0]
+    result_markers = list(re.finditer(
+        r"(?:الناتج|النتيجة)\s*"
+        r"(?:(?:النهائية|النهائي)\s*)?[:：=]\s*",
+        text,
+    ))
+    # The prompt asks for the final answer first. Prefer that explicit answer
+    # marker; a later "الناتج =" can be an intermediate calculation.
+    preferred_marker = (
+        answer_markers[0] if answer_markers
+        else result_markers[0] if result_markers
+        else None
+    )
+    if preferred_marker:
+        search_region = text[preferred_marker.end():].splitlines()[0]
         explanation_marker = re.search(
             r"\s+(?:الشرح|شرح|التفسير|التوضيح|السبب|"
             r"طريقة\s+الحل|الحل|خطوات\s+الحل)\s*[:：]",
@@ -210,6 +222,12 @@ def extract_response_value(
             operator = {">=": "≥", "<=": "≤"}.get(match.group(1), match.group(1))
             if value is not None:
                 return (expected["variable"], operator, value)
+        if expected["operator"] == "=":
+            numeric_candidates = list(VALUE_RE.finditer(search_region))
+            if numeric_candidates:
+                value = parse_fraction(numeric_candidates[0].group(0))
+                if value is not None:
+                    return (expected["variable"], "=", value)
 
     candidates = list(VALUE_RE.finditer(search_region))
     if not candidates and not answer_markers:
@@ -314,6 +332,7 @@ def main() -> int:
                 source_images=source_images,
                 allow_deterministic=False,
             )
+            actual = extract_response_value(answer, row["_expected_open"])
             status = (
                 "model_error"
                 if normalize(answer).startswith(normalize("عذراً"))
@@ -329,6 +348,7 @@ def main() -> int:
                 "group": group,
                 "expected": str(row.get("stored_answer") or ""),
                 "status": status,
+                "parsed": repr(actual),
                 "rag_hit": any(int(item.get("id") or -1) == int(row["id"]) for item in similar),
                 "context_rows": len(context_rows),
                 "images": len(source_images),
@@ -348,6 +368,7 @@ def main() -> int:
                 "group": group,
                 "expected": str(row.get("stored_answer") or ""),
                 "status": "exception_" + type(exc).__name__,
+                "parsed": "exception",
                 "rag_hit": False,
                 "context_rows": 0,
                 "images": 0,
@@ -360,7 +381,7 @@ def main() -> int:
             f"status={result['status']} rag_hit={int(result['rag_hit'])} "
             f"context={result['context_rows']} images={result['images']} "
             f"latency={result['latency']}s"
-            + (f" preview={result['preview']}" if result["status"] != "correct" else "")
+            + (f" parsed={result.get('parsed', '?')} preview={result['preview']}" if result["status"] != "correct" else "")
         )
         if index < len(sample):
             time.sleep(PAUSE_SECONDS)
