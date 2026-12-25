@@ -166,6 +166,21 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
         )
         self.assertEqual(detect_answer(response, options), 3)
 
+    def test_contextual_error_sentence_prefix_does_not_override_label(self):
+        options = ["الإنسان", "النور", "بحاجة", "مصباح"]
+        response = "ب) النور الخطأ السياقي: الإنسان الذي يبحث عن الظلام ليس بحاجة إلى مصباح."
+        self.assertEqual(detect_answer(response, options), 1)
+
+    def test_unique_matching_analogy_option_is_detected(self):
+        options = ["سلف : قرض", "إهتمام : رعاية", "بذل : عطاء", "محبة : طاعة"]
+        response = (
+            "العلاقة: يؤدي أ) سلف : قرض: ترادف (لا يطابق) "
+            "ب) إهتمام : رعاية: ترادف (لا يطابق) "
+            "ج) بذل : عطاء: ترادف (لا يطابق) "
+            "د) محبة : طاعة: يؤدي إلى (يطابق) د) محبة : طاعة"
+        )
+        self.assertEqual(detect_answer(response, options), 3)
+
     def test_detects_markdown_bold_arabic_answer_label(self):
         options = ["يتم", "الإنسان", "ينفع", "الوزراء"]
         response = (
