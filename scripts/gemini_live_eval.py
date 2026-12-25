@@ -43,14 +43,10 @@ from quantitative_verifier import solve_simple_numeric_comparison
 
 SOURCES = ("einstein", "muaser", "ihab_verbal")
 
-# These sample records have an independently demonstrated conflict between
-# their stored answer and the question/options/explanation. Keep them out of
-# the model-accuracy denominator until the source owner reviews the gold key.
-KNOWN_SOURCE_KEY_CONFLICTS = {
-    ("einstein", 641): "Five favorable cards out of 15 means 1/3 (option A), not 5/12 (stored B).",
-    ("muaser", 2187): "Option A has exactly one solution; option B reduces to 5 = -4.",
-    ("einstein", 872): "Stored answer text selects option C (6√2), while the stored explanation ends with (A); original source-page review is still required.",
-}
+# The previously flagged source-key conflicts (641, 872, 2187) were
+# checked and corrected in the database; no known conflicts remain in this
+# fixed live-evaluation sample.
+KNOWN_SOURCE_KEY_CONFLICTS = {}
 LETTERS = ("أ", "ب", "ج", "د")
 ARABIC_LETTERS = {"أ": 0, "ا": 0, "إ": 0, "آ": 0, "ب": 1, "ج": 2, "د": 3}
 ENGLISH_LETTERS = {"A": 0, "B": 1, "C": 2, "D": 3}
@@ -431,7 +427,7 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     # questions, then explain its replacement: "الخطأ السياقي: النور
     # التصحيح: الظلام". Match only the word before the correction marker.
     contextual = re.search(
-        r"(?:الخطأ\s+السياقي|الكلمة\s+(?:التي\s+تكسر\s+المعنى|الخاطئة|الخطأ|غير\s+المناسبة)|"
+        r"(?:الخطأ\s+السياقي(?:\s+في\s+كلمة)?|الكلمة\s+(?:التي\s+تكسر\s+المعنى|الخاطئة|الخطأ|غير\s+المناسبة)|"
         r"المفردة\s+(?:الخاطئة|الشاذة))\s*(?:(?:هو|هي)\s*)?[:：\-]?\s*"
         r"(?P<choice>.+?)"
         r"(?=\s+(?:التصحيح|الصواب|الشرح|التفسير|السبب)\s*[:：]|[.\n!?؟؛]|$)",
@@ -440,6 +436,23 @@ def detect_answer(answer: str, options: list[str]) -> int | None:
     )
     if contextual:
         detected = match_option_prefix(contextual.group("choice"))
+        if detected is not None:
+            return detected
+
+    # In odd-one-out explanations, the model may print a conflicting leading
+    # letter but explicitly name the odd word later, e.g. "أ) نشاط ... والشاذة
+    # هي اقتدار". The named word is more informative than that first label.
+    odd_one_out = re.search(
+        r"(?:المفردة\\s+(?:الشاذة|المختلفة)|الكلمة\\s+(?:الشاذة|المختلفة)|"
+        r"الشاذة|المختلفة|غير\\s+المنتمية)\\s*"
+        r"(?:(?:هي|هو)\\s*)?[:：\\-]?\\s*"
+        r"(?P<choice>.+?)"
+        r"(?=[،,؛;.!؟?\\n)\\]]|$)",
+        plain,
+        re.IGNORECASE,
+    )
+    if odd_one_out:
+        detected = match_option_prefix(odd_one_out.group("choice"))
         if detected is not None:
             return detected
 
