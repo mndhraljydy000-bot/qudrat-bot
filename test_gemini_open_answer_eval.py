@@ -173,5 +173,29 @@ class GeminiOpenAnswerEvaluationTests(unittest.TestCase):
 
 
 
+    def test_decimal_answer_with_malformed_final_marker_is_extracted(self):
+        expected = parse_expected_open_answer("٩٩٩,٩٩٩٩")
+        response = (
+            "الجمعة النهائية: ٩٩٩,٩٩٩٩ "
+            "الشرح: ١٠٠٠,٠٠٠٠ - ٠,٠٠٠١ = ٩٩٩,٩٩٩٩"
+        )
+        self.assertEqual(classify_open_answer(response, expected), "correct")
+
+    def test_variable_answer_marker_ignores_later_intermediate_equation(self):
+        expected = parse_expected_open_answer("س = 4")
+        response = (
+            "الإجابة النهائية: س = 4 طريقة الحل: "
+            "5س - 2س = 9 + 3؛ 3س = 12؛ س = 12 ÷ 3 = 4"
+        )
+        self.assertEqual(classify_open_answer(response, expected), "correct")
+
+    def test_numeric_answer_marker_ignores_later_same_line_calculation(self):
+        expected = parse_expected_open_answer("4")
+        response = (
+            "الإجابة النهائية: 4 طريقة الحل: "
+            "4 ÷ 2 = 2؛ 2^2 = 4؛ ولا نأخذ حالة س + ص = 2"
+        )
+        self.assertEqual(classify_open_answer(response, expected), "correct")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
