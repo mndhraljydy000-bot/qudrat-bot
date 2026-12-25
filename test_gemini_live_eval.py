@@ -348,5 +348,43 @@ class GeminiLiveEvaluationTests(unittest.TestCase):
 
 
 
+    def test_detects_glued_explanation_after_comparison_option(self):
+        options = [
+            "القيمة الأولى أكبر",
+            "القيمة الثانية أكبر",
+            "القيمتان متساويتان",
+            "المعطيات غير كافية",
+        ]
+        response = "القيمتان متساويتانمساحة المثلث = (طول القاعدة × الارتفاع) / ٢"
+        self.assertEqual(detect_answer(response, options), 2)
+
+    def test_detects_labelled_option_after_section_heading(self):
+        options = [
+            "بداية القرن الرابع الميلادي",
+            "نهاية القرن الرابع الميلادي",
+            "بداية القرن الخامس الميلادي",
+            "نهاية القرن الخامس الميلادي",
+        ]
+        response = (
+            "الصفدي والتقاويم (رقم 38) ج) بداية القرن الخامس الميلادي "
+            "الشرح: النص يذكر سنة 412 ميلادية."
+        )
+        self.assertEqual(detect_answer(response, options), 2)
+
+    def test_rejects_label_that_conflicts_with_option_text(self):
+        options = ["أعاصير", "الأعماق", "جزر", "المياه"]
+        self.assertIsNone(detect_answer("ج) المياه", options))
+
+    def test_detects_final_answer_marker_without_hamza(self):
+        options = ["سلف : قرض", "إهتمام : رعاية", "بذل : عطاء", "محبة : طاعة"]
+        response = (
+            "أ) سلف : قرض: ترادف (لا يطابق) ب) إهتمام : رعاية "
+            "ج) بذل : عطاء (لا يطابق) د) محبة : طاعة "
+            "الاجابة الصحيحة: د) محبة : طاعة "
+            "الشرح: الإدخار يؤدي إلى الغنى، والمحبة تؤدي إلى الطاعة."
+        )
+        self.assertEqual(detect_answer(response, options), 3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
