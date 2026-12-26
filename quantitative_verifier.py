@@ -449,39 +449,44 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
     for step_number, (numerator_name, denominator_name, factor) in enumerate(
         factor_relationships, start=1
     ):
-        source_numerator = str(factor.numerator)
-        source_denominator = str(factor.denominator)
+        source_numerator = Fraction(factor.numerator)
+        source_denominator = Fraction(factor.denominator)
         source_equation = None
         for left_var, right_var, left_coefficient, right_coefficient in equations:
             if left_var == numerator_name and right_var == denominator_name:
-                source_numerator = _format_fraction(right_coefficient)
-                source_denominator = _format_fraction(left_coefficient)
+                source_numerator = right_coefficient
+                source_denominator = left_coefficient
                 source_equation = (
                     f"{_format_fraction(left_coefficient)}{left_var} = "
                     f"{_format_fraction(right_coefficient)}{right_var}"
                 )
                 break
             if left_var == denominator_name and right_var == numerator_name:
-                source_numerator = _format_fraction(left_coefficient)
-                source_denominator = _format_fraction(right_coefficient)
+                source_numerator = left_coefficient
+                source_denominator = right_coefficient
                 source_equation = (
                     f"{_format_fraction(left_coefficient)}{left_var} = "
                     f"{_format_fraction(right_coefficient)}{right_var}"
                 )
                 break
 
+        if source_denominator == 0 or source_numerator / source_denominator != factor:
+            return None
+
+        def ratio_cell(value: Fraction) -> str:
+            if value.denominator == 1:
+                return str(value.numerator)
+            return _format_fraction(value)
+
         fractions = [
             (numerator_name, denominator_name),
-            (source_numerator, source_denominator),
+            (ratio_cell(source_numerator), ratio_cell(source_denominator)),
         ]
-        if (
-            Fraction(Decimal(source_numerator)) / Fraction(Decimal(source_denominator))
-            != factor
-        ):
-            return None
-        if (
-            source_numerator != str(factor.numerator)
-            or source_denominator != str(factor.denominator)
+        if source_numerator / source_denominator != factor:
+            fractions.append((str(factor.numerator), str(factor.denominator)))
+        elif (
+            source_numerator != factor.numerator
+            or source_denominator != factor.denominator
         ):
             fractions.append((str(factor.numerator), str(factor.denominator)))
 
@@ -498,31 +503,24 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
             )
         )
 
-    expression_block = _stacked_fraction_chain(
-        [
-            ("(ك × ن)", "(ل × م)"),
-            (numerator_variables[0], denominator_variables[1]),
-            (numerator_variables[1], denominator_variables[0]),
-        ],
-        [" = ", " × "],
-    ) if (
-        len(numerator_variables) == 2
-        and len(denominator_variables) == 2
-        and numerator_variables[0] == "ك"
-        and numerator_variables[1] == "ن"
-        and denominator_variables[0] == "ل"
-        and denominator_variables[1] == "م"
-    ) else _stacked_fraction_chain(
-        [
-            (" × ".join(numerator_variables), " × ".join(denominator_variables)),
-            (numerator_variables[0], denominator_variables[-1]),
-            (numerator_variables[-1], denominator_variables[0]),
-        ],
-        [" = ", " × "],
-    ) if (
-        len(numerator_variables) == 2
-        and len(denominator_variables) == 2
-    ) else f"{ratio_display}"
+    ratio_display = (
+        f"({' × '.join(numerator_variables)}) ÷ "
+        f"({' × '.join(denominator_variables)})"
+    )
+    expression_fractions = [
+        (" × ".join(numerator_variables), " × ".join(denominator_variables))
+    ] + [
+        (numerator_name, denominator_name)
+        for numerator_name, denominator_name, _ in factor_relationships
+    ]
+    expression_block = (
+        _stacked_fraction_chain(
+            expression_fractions,
+            [" = "] + [" × "] * (len(expression_fractions) - 2),
+        )
+        if len(factor_relationships) >= 2
+        else ratio_display
+    )
 
     product_block = _stacked_fraction_chain(
         [
