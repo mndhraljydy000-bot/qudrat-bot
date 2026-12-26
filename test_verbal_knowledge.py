@@ -177,10 +177,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_each_verbal_option_uses_its_own_source_stem_relationship(self):
         query = (
-            "كان : صار\\n"
-            "أ) سيارة : طيارة\\n"
-            "ب) طباعة : تأليف\\n"
-            "ج) نحو : كتابة\\n"
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
             "د) حدث : زمان"
         )
         original = row(
