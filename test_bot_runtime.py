@@ -50,6 +50,7 @@ class TelegramRuntimeTests(unittest.TestCase):
         triangle = build_quantitative_focus_ocr_prompt("triangle_similarity")
         self.assertIn("رؤوسه بالترتيب", triangle)
         self.assertIn("الأضلاع المتناظرة", triangle)
+        self.assertIn("مطابقة طرفي الضلع", triangle)
         self.assertIn("لا ترتب الأضلاع حسب أطوالها", triangle)
         self.assertIn("لا تحلها", triangle)
         algebra = build_quantitative_focus_ocr_prompt("algebraic_chain_ratio")
