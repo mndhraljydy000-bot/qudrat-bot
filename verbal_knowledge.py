@@ -706,13 +706,21 @@ def search_verbal_analogy_evidence(
         int(row.get("id") or 0),
     ))
     exact_ids = {row.get("id") for row in exact_rows}
-    option_stem_rows = [
-        row for row in scored
-        if row.get("id") not in exact_ids
-        and not row["analogy_evidence"]["exact_stem_match"]
-        and row["analogy_evidence"].get("option_stem_match_indexes")
-    ]
-    priority_ids = exact_ids | {row.get("id") for row in option_stem_rows}
+    option_stem_rows = []
+    option_priority_ids = set(exact_ids)
+    # Keep a small, balanced sample for each option so one frequently repeated
+    # pair cannot crowd the other choices out of the evidence context.
+    for option_index in range(len(option_pairs)):
+        matches = [
+            row for row in scored
+            if row.get("id") not in option_priority_ids
+            and not row["analogy_evidence"]["exact_stem_match"]
+            and option_index in row["analogy_evidence"].get("option_stem_match_indexes", [])
+        ]
+        for row in matches[:3]:
+            option_stem_rows.append(row)
+            option_priority_ids.add(row.get("id"))
+    priority_ids = exact_ids | option_priority_ids
     selected = exact_rows + option_stem_rows + [
         row for row in scored
         if row.get("id") not in priority_ids
