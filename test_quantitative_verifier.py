@@ -248,8 +248,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("أب ↔ أج", result)
         self.assertIn("أج ↔ جد", result)
         self.assertIn("بج ↔ أد", result)
-        self.assertIn("<pre>", result)
-        self.assertIn("س = 30 × 2 ÷ 3 = 20 سم", result)
+        self.assertNotIn("<pre>", result)
+        self.assertIn("16/24 = 24/36 = 2/3", result)
+        self.assertIn("س/30 = 2/3", result)
+        self.assertIn("س = 30 × 2/3 = 20 سم", result)
         self.assertNotIn("28.8", result)
 
     def test_triangle_similarity_rejects_inconsistent_known_side_ratios(self):
@@ -273,41 +275,25 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
         self.assertIn("الإجابة الصحيحة: أ) 1", result)
-        self.assertIn("<pre>", result)
+        self.assertNotIn("<pre>", result)
         self.assertIn("ك", result)
         self.assertIn("ن", result)
-        self.assertIn("(ك × ن) ÷ (ل × م)", result)
-        # Multiplication signs now belong on the fraction-bar row only.
-        fraction_blocks = re.findall(r"<pre>(.*?)</pre>", result, flags=re.DOTALL)
-        self.assertIn("×", fraction_blocks[2].splitlines()[1])
-        self.assertIn("×", fraction_blocks[3].splitlines()[1])
-        self.assertIn("1) من المعادلة ك = 2م نستنتج:", result)
-        self.assertIn("2) من المعادلة 4ل = 8ن نستنتج:", result)
-        self.assertIn("3) نعيد ترتيب التعبير المطلوب: (ك × ن) ÷ (ل × م)", result)
-        self.assertIn("4) نعوض بالنسب المستخرجة:", result)
+        self.assertIn("1) من المعادلة ك = 2م: ك ÷ م = 2 ÷ 1 = 2.", result)
+        self.assertIn("2) من المعادلة 4ل = 8ن: ن ÷ ل = 4 ÷ 8 = 1/2.", result)
+        self.assertIn("3) (ك × ن) ÷ (ل × م) = (ك ÷ م) × (ن ÷ ل).", result)
+        self.assertIn("4) نعوّض: 2 × 1/2 = 1.", result)
         self.assertNotIn(r"\n", result)
-        self.assertIn("3) نعيد ترتيب التعبير المطلوب: (ك × ن) ÷ (ل × م)\n<pre>", result)
-        self.assertIn("4) نعوض بالنسب المستخرجة:\n<pre>", result)
 
-    def test_stacked_fraction_operators_are_between_fraction_bars_only(self):
+    def test_separate_ratio_explanation_uses_plain_linear_math(self):
         question = (
             "إذا كان ك = 2م، و4ل = 8ن، أوجد قيمة "
             "(ك × ن) ÷ (ل × م). الخيارات: أ) 1 ب) 2 ج) 4 د) 8"
         )
         result = solve_algebraic_chain_ratio(question)
-        blocks = re.findall(r"<pre>(.*?)</pre>", result, flags=re.DOTALL)
-        self.assertEqual(len(blocks), 4)
-        for block in blocks:
-            rows = block.splitlines()
-            self.assertEqual(len(rows), 3)
-            self.assertNotIn("=", rows[0])
-            self.assertNotIn("=", rows[2])
-        self.assertIn("=", blocks[0].splitlines()[1])
-        self.assertIn("=", blocks[1].splitlines()[1])
-        self.assertIn("×", blocks[2].splitlines()[1])
-        self.assertIn("×", blocks[3].splitlines()[1])
-        self.assertNotIn("ك = 2", blocks[0])
-        self.assertNotIn("م = 1", blocks[0])
+        self.assertIsNotNone(result)
+        self.assertNotIn("<pre>", result)
+        self.assertIn("2 × 1/2 = 1", result)
+        self.assertIn("(ك ÷ م) × (ن ÷ ل)", result)
 
 
     def test_triangle_similarity_supports_contiguous_latin_vertex_labels(self):
