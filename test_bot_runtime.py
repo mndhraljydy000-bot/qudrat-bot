@@ -290,8 +290,8 @@ class FakeGeminiModels:
         self.outcomes = list(outcomes)
         self.calls = []
 
-    def generate_content(self, *, model, contents):
-        self.calls.append((model, contents))
+    def generate_content(self, *, model, contents, config=None):
+        self.calls.append((model, contents, config))
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -299,6 +299,24 @@ class FakeGeminiModels:
 
 
 class GeminiModelFallbackTests(unittest.TestCase):
+    def test_generation_config_is_passed_to_primary_and_fallback(self):
+        expected = object()
+        config = object()
+        models = FakeGeminiModels([FakeGeminiServerError(503), expected])
+
+        response, used_model = generate_with_model_fallback(
+            models,
+            "prompt",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash-lite-fallback",
+            FakeGeminiServerError,
+            generation_config=config,
+        )
+
+        self.assertIs(response, expected)
+        self.assertEqual(used_model, "gemini-3.5-flash-lite-fallback")
+        self.assertEqual([call[2] for call in models.calls], [config, config])
+
     def test_primary_success_does_not_call_fallback(self):
         expected = object()
         models = FakeGeminiModels([expected])
