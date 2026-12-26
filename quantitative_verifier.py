@@ -368,6 +368,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
     remaining_denominators = list(denominator_variables)
     factor_steps = []
     factor_values = []
+    factor_relationships = []
     for numerator_name in numerator_variables:
         matches = [
             name for name in remaining_denominators
@@ -378,8 +379,16 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         denominator_name = matches[0]
         remaining_denominators.remove(denominator_name)
         factor = scales[numerator_name] / scales[denominator_name]
+        exact_factor = (
+            str(factor.numerator)
+            if factor.denominator == 1
+            else f"{factor.numerator}/{factor.denominator}"
+        )
         factor_steps.append(f"({numerator_name} ÷ {denominator_name})")
-        factor_values.append(_format_fraction(factor))
+        factor_values.append(exact_factor)
+        factor_relationships.append(
+            f"{numerator_name} ÷ {denominator_name} = {exact_factor}"
+        )
     if remaining_denominators:
         return None
 
@@ -417,6 +426,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         f"{answer_prefix}\n"
         "نحوّل كل معادلة إلى نسبة بين المتغيرين:\n"
         f"{'؛ '.join(equation_steps)}.\n"
+        f"النسب المستخدمة في التعبير: {'؛ '.join(factor_relationships)}.\n"
         f"ثم نعيد ترتيب التعبير: {ratio_display} = {factor_expression} "
         f"= {factor_values_text} = {answer}."
     )
