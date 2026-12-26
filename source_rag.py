@@ -196,7 +196,7 @@ def _rank_retrieved_questions(
         (
             state for state in records.values()
             if (
-                state["best_score"] >= 0.40
+                state["best_score"] >= 0.30
             )
         ),
         key=lambda state: (
