@@ -1633,5 +1633,64 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(client.calls, 1)
 
 
+    def test_geometry_similarity_activates_rule_retrieval(self):
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "المثلثان متشابهان أوجد طول ب ج"
+        ))
+
+    def test_variable_equality_chain_activates_quantitative_knowledge(self):
+        self.assertTrue(should_retrieve_quantitative_knowledge(
+            "إذا كان ك=٢م=٤ل=٨ن أوجد قيمة ك ن على ل م"
+        ))
+
+    def test_similarity_question_retrieves_triangle_similarity_rule(self):
+        rule = {
+            "id": 189,
+            "title": "قاعدة (14): التشابه في المثلثات",
+            "content": "حالات تشابه مثلثين وتناسب للأضلاع المتناظرة.",
+            "source_file": "einstein_p117.json",
+            "source_page_id": 771,
+        }
+        client = FakeTableSupabase(
+            [],
+            {
+                "rules": [rule],
+                "worked_examples": [],
+                "source_pages": [{
+                    "id": 771, "source_code": "einstein",
+                    "scan_page": 117, "audit_status": "pending",
+                    "source_file": "einstein_p117.json",
+                }],
+            },
+        )
+        rows = search_source_knowledge(
+            client, "إذا كان المثلثان متشابهان فأوجد طول ب ج"
+        )
+        self.assertTrue(any(row.get("record_id") == 189 for row in rows))
+
+    def test_unclassified_verbal_analogy_shape_is_inferred_only_when_pairs_are_clear(self):
+        from source_rag import _infer_verbal_subcategory
+        self.assertEqual(
+            _infer_verbal_subcategory(
+                "كان : صار",
+                ["سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"],
+            ),
+            "analogy",
+        )
+        self.assertIsNone(
+            _infer_verbal_subcategory(
+                "سؤال عام",
+                ["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+            )
+        )
+
+    def test_verbal_source_labels_map_unambiguous_rare_variants(self):
+        from source_rag import _verbal_subcategory_from_type
+        self.assertEqual(_verbal_subcategory_from_type("اختلاف فردي / الباقي ترادف"), "odd_one_out")
+        self.assertEqual(_verbal_subcategory_from_type("تناظلفكري"), "analogy")
+        self.assertEqual(_verbal_subcategory_from_type("تصحيح خطأ"), "contextual_error")
+        self.assertIsNone(_verbal_subcategory_from_type("إكمال جمل / مفردة شاذة"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
