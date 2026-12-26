@@ -131,6 +131,29 @@ def _format_fraction(value: Fraction) -> str:
     return f"{value.numerator}/{value.denominator}"
 
 
+def _stacked_fraction_block(
+    fractions: list[tuple[str, str]],
+    separator: str = " = ",
+) -> str:
+    """Render aligned numerator/bar/denominator rows inside Telegram monospace."""
+    if not fractions:
+        return "<pre></pre>"
+    widths = [
+        max(3, len(str(numerator)), len(str(denominator)))
+        for numerator, denominator in fractions
+    ]
+    top = separator.join(
+        str(numerator).center(width)
+        for (numerator, _), width in zip(fractions, widths)
+    )
+    bars = separator.join("─" * width for width in widths)
+    bottom = separator.join(
+        str(denominator).center(width)
+        for (_, denominator), width in zip(fractions, widths)
+    )
+    return f"<pre>{top}\n{bars}\n{bottom}</pre>"
+
+
 def _relation_for_option(option_text: str) -> str | None:
     normalized = _normalize_option_text(option_text)
     if "القيمتان متساويتان" in normalized or "القيمتين متساويتين" in normalized:
@@ -368,7 +391,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
     remaining_denominators = list(denominator_variables)
     factor_steps = []
     factor_values = []
-    factor_relationships = []
+    factor_relationships: list[tuple[str, str, Fraction]] = []
     for numerator_name in numerator_variables:
         matches = [
             name for name in remaining_denominators
@@ -387,7 +410,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         factor_steps.append(f"({numerator_name} ÷ {denominator_name})")
         factor_values.append(exact_factor)
         factor_relationships.append(
-            f"{numerator_name} ÷ {denominator_name} = {exact_factor}"
+            (numerator_name, denominator_name, factor)
         )
     if remaining_denominators:
         return None
@@ -421,14 +444,25 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         f"({' × '.join(denominator_variables)})"
     )
     factor_expression = " × ".join(factor_steps)
-    factor_values_text = " × ".join(factor_values)
+    factor_blocks = [
+        _stacked_fraction_block([
+            (numerator_name, denominator_name),
+            (str(factor.numerator), str(factor.denominator)),
+        ])
+        for numerator_name, denominator_name, factor in factor_relationships
+    ]
+    product_block = _stacked_fraction_block([
+        (str(factor.numerator), str(factor.denominator))
+        for _, _, factor in factor_relationships
+    ], separator=" × ")
     return (
         f"{answer_prefix}\n"
-        "نحوّل كل معادلة إلى نسبة بين المتغيرين:\n"
-        f"{'؛ '.join(equation_steps)}.\n"
-        f"النسب المستخدمة في التعبير: {'؛ '.join(factor_relationships)}.\n"
-        f"ثم نعيد ترتيب التعبير: {ratio_display} = {factor_expression} "
-        f"= {factor_values_text} = {answer}."
+        "1) النسب المستخرجة من المعادلات (كل كسر معروض بسطًا ومقامًا):\n"
+        + "\n".join(factor_blocks)
+        + "\n2) نعيد ترتيب التعبير المطلوب:\n"
+        + f"{ratio_display} = {factor_expression}.\n"
+        + "3) نضرب النسب بعد التعويض:\n"
+        + f"{product_block} = {answer}."
     )
 
 
