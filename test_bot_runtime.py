@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from bot_runtime import (
@@ -35,6 +36,18 @@ def message(
 
 
 class TelegramRuntimeTests(unittest.TestCase):
+    def test_render_http_port_starts_before_telegram_webhook_setup(self):
+        source = Path(__file__).with_name("bot.py").read_text(encoding="utf-8")
+        startup = source.split('if __name__ == "__main__":', 1)[1]
+
+        self.assertIn("apihelper.CONNECT_TIMEOUT = 10", source)
+        self.assertIn("apihelper.READ_TIMEOUT = 15", source)
+        self.assertIn("def configure_telegram_webhook():", source)
+        self.assertIn("target=configure_telegram_webhook", startup)
+        self.assertLess(startup.index("threading.Thread"), startup.index("serve(app"))
+        self.assertNotIn("bot.get_me()", startup)
+        self.assertNotIn("bot.remove_webhook()", source)
+
     def test_question_ocr_prompt_preserves_geometry_labels_without_solving(self):
         prompt = build_question_ocr_prompt("حل السؤال")
         self.assertIn("وصف معطيات الرسم", prompt)
