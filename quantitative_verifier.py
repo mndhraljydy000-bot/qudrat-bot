@@ -506,7 +506,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
             else f"من العلاقة بين {numerator_name} و{denominator_name} نستنتج:"
         )
         ratio_steps.append(
-            f"{step_number}) {equation_label}\\n"
+            f"{step_number}) {equation_label}\n"
             + _stacked_fraction_chain(
                 fractions,
                 [" = "] * (len(fractions) - 1),
@@ -544,13 +544,13 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
     )
 
     return (
-        f"{answer_prefix}\\n"
-        + "\\n".join(ratio_steps)
-        + f"\\n3) نعيد ترتيب التعبير المطلوب: {ratio_display}"
+        f"{answer_prefix}\n"
+        + "\n".join(ratio_steps)
+        + f"\n3) نعيد ترتيب التعبير المطلوب: {ratio_display}\n"
         + expression_block
-        + "\\n4) نعوض بالنسب المستخرجة:"
+        + "\n4) نعوض بالنسب المستخرجة:\n"
         + product_block
-        + f" = {answer}."
+        + f"\n= {answer}."
     )
 
 

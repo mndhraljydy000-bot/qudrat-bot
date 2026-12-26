@@ -282,6 +282,9 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("2) من المعادلة 4ل = 8ن نستنتج:", result)
         self.assertIn("3) نعيد ترتيب التعبير المطلوب: (ك × ن) ÷ (ل × م)", result)
         self.assertIn("4) نعوض بالنسب المستخرجة:", result)
+        self.assertNotIn(r"\n", result)
+        self.assertIn("3) نعيد ترتيب التعبير المطلوب: (ك × ن) ÷ (ل × م)\n<pre>", result)
+        self.assertIn("4) نعوض بالنسب المستخرجة:\n<pre>", result)
 
     def test_triangle_similarity_supports_contiguous_latin_vertex_labels(self):
         question = (

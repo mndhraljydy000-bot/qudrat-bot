@@ -45,6 +45,7 @@ from verbal_knowledge import (
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
     guard_verbal_answer_consistency,
+    format_verbal_answer_with_database_relations,
 )
 from quantitative_verifier import (
     solve_simple_numeric_comparison,
@@ -386,7 +387,8 @@ def search_similar_questions(query_text, expand_query=False):
 def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
     image_bytes=None, image_mime_type="image/jpeg",
-    verbal_evidence_context=None, allow_deterministic=True,
+    verbal_evidence_context=None, verbal_evidence=None,
+    allow_deterministic=True,
 ):
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
     # without an LLM. Skip this path for student photos so image-dependent
@@ -456,14 +458,14 @@ def ask_gemini(
     )
     if verbal_evidence_context:
         prompt += (
-            "\\n\\nتعليمات ملزمة لتحليل علاقات خيارات التناظر:\\n"
-            "1. علاقة الزوج الأصلي تؤخذ من السجل المباشر المطابق له.\\n"
-            "2. علاقة كل خيار تؤخذ فقط من سجل في قاعدة البيانات يكون فيه زوج الخيار نفسه نص السؤال الأصلي لذلك السجل؛ لا تعتبر ظهوره كخيار في سؤال آخر دليلاً على علاقته.\\n"
-            "3. اذكر لكل خيار العلاقة التي سجلها المصدر، ثم قارنها بعلاقة الزوج الأصلي.\\n"
-            "4. إذا لم يوجد سجل مباشر لزوج خيار، قل صراحة: لا توجد علاقة محفوظة مباشرة لهذا الزوج؛ ولا تنشئ له علاقة من معرفتك أو من التخمين.\\n"
-            "5. إذا اختلفت السجلات المباشرة على علاقة الزوج، اذكر التعارض ولا تختَر وصفاً واحداً بالتخمين.\\n"
-            "6. لا تستخدم علاقة مثل (تتابع مرحلي) أو (وسائل نقل) إلا إذا كانت مستندة إلى سجل المصدر أو شرح واضح محفوظ فيه.\\n"
-            "\\nأدلة التناظر المستخرجة من قاعدة البيانات:\\n"
+            "\n\nتعليمات ملزمة لتحليل علاقات خيارات التناظر:\n"
+            "1. ابدأ بالزوج الأصلي، ثم اذكر علاقته كما وردت في قاعدة البيانات.\n"
+            "2. بعد ذلك اذكر العلاقة المحفوظة لكل خيار من سجل يكون فيه زوج الخيار نفسه نص السؤال الأصلي؛ لا تعتبر ظهوره كخيار في سؤال آخر دليلاً على علاقته.\n"
+            "3. إذا لم يوجد سجل مباشر لزوج خيار، قل إن علاقته غير محفوظة مباشرة، ولا تنشئ علاقة من معرفتك أو من التخمين.\n"
+            "4. إذا اختلفت السجلات المباشرة على علاقة الزوج، اذكر التعارض ولا تختَر وصفاً واحداً بالتخمين.\n"
+            "5. لا تخترع علاقة مثل (تتابع مرحلي) أو (وسائل نقل) إلا إذا وردت في المصدر.\n"
+            "6. ضع الإجابة النهائية بعد عرض علاقات الخيارات كلها.\n"
+            "\nأدلة التناظر المستخرجة من قاعدة البيانات:\n"
             + verbal_evidence_context
         )
     prompt += f"\nسؤال الطالب:\n{user_text}\n\nاكتب الحل الآن:"
@@ -497,6 +499,10 @@ def ask_gemini(
             if guarded_text != answer_text:
                 print("Verbal answer consistency guard withheld a choice marked as non-matching.")
             answer_text = guarded_text
+            if verbal_evidence:
+                answer_text = format_verbal_answer_with_database_relations(
+                    answer_text, verbal_evidence
+                )
         return sanitize_telegram_html(
             normalize_math_output_for_telegram(answer_text)
         )
@@ -805,6 +811,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 image_bytes=image_bytes,
                 image_mime_type="image/jpeg",
                 verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
+                verbal_evidence=analogy_evidence,
             )
             answer_engine = GEMINI_MODEL
         sent_message = reply_safely(reply_message, response_text)
@@ -1031,6 +1038,7 @@ def handle_text(message):
             similar_questions=source_context_rows,
             source_images=source_images,
             verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
+            verbal_evidence=analogy_evidence,
         )
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(

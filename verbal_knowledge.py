@@ -318,121 +318,194 @@ def should_use_direct_analogy_answer(instruction: Any) -> bool:
     return True
 
 
+def _source_relation_for_stem(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Return a majority source relation for the original pair, without model inference."""
+    counts = Counter()
+    displays = {}
+    for row in rows or []:
+        relation = row.get("analogy_evidence", {}).get("relation_hint") or _relation_hint(row)
+        if not relation:
+            continue
+        normalized = normalize_phrase(relation)
+        counts[normalized] += 1
+        displays.setdefault(normalized, str(relation).strip())
+    ranked = counts.most_common()
+    if not ranked:
+        return {"relation": None, "conflict": False}
+    if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
+        return {"relation": None, "conflict": True}
+    return {"relation": displays[ranked[0][0]], "conflict": False}
+
+
+def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]) -> Optional[int]:
+    """Read a model-selected option label only when it maps to the current option list."""
+    text = str(answer_text or "")
+    patterns = [
+        re.compile(
+            r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
+            r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
+            r"[^\n]{0,100}?([أإآاابجدد])\s*[).:：]"
+        ),
+        re.compile(r"^\s*([أإآاابجدد])\s*[).:：]\s*(.+)$", re.MULTILINE),
+    ]
+    for pattern_index, pattern in enumerate(patterns):
+        matches = list(pattern.finditer(text))
+        if not matches:
+            continue
+        # A named final-answer line is authoritative; otherwise the first
+        # labelled pair is the leading answer, not a later options breakdown.
+        label = matches[-1 if pattern_index == 0 else 0].group(1)
+        normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+        try:
+            index = _LETTERS.index(normalized)
+        except ValueError:
+            continue
+        if index < len(options):
+            return index
+    return None
+
+
+def format_verbal_answer_with_database_relations(
+    answer_text: Any, result: Optional[Dict[str, Any]]
+) -> str:
+    """Rebuild verbal analogy output in the required order using source records only."""
+    if not result or not result.get("stem") or not result.get("options"):
+        return str(answer_text or "")
+
+    stem = result["stem"]
+    options = result["options"]
+    exact_rows = result.get("exact_rows") or []
+    stem_evidence = _source_relation_for_stem(exact_rows)
+    decision = build_direct_analogy_decision(result)
+
+    selected_index = None
+    selection_source = None
+    if decision and decision.get("status") == "supported":
+        selected_index = int(decision["option_index"])
+        selection_source = "سجل السؤال المطابق"
+    elif decision and decision.get("status") == "conflict":
+        selection_source = "توجد إجابات متعارضة في سجلات السؤال المطابقة"
+    else:
+        # A unique source relation match across the original pair and choice-pair
+        # records is stronger than a model's unsupported guess.
+        relation = stem_evidence.get("relation")
+        candidates = []
+        if relation:
+            for evidence in result.get("option_relation_evidence") or []:
+                option_relation = evidence.get("relation")
+                if evidence.get("conflict") or not option_relation:
+                    continue
+                exact_relation_match = (
+                    normalize_phrase(option_relation) == normalize_phrase(relation)
+                )
+                category_match = (
+                    _is_category_relation(relation)
+                    and _is_category_relation(option_relation)
+                )
+                if exact_relation_match or category_match:
+                    candidates.append(int(evidence["option_index"]))
+        if len(candidates) == 1:
+            selected_index = candidates[0]
+            selection_source = "تطابق العلاقة المسجلة في سجلات الأزواج"
+
+    if selected_index is None and not selection_source:
+        selected_index = _selected_option_from_answer(answer_text, options)
+        selection_source = "تحليل النموذج" if selected_index is not None else None
+
+    lines = [f"الزوج الأصلي: {stem['display']}."]
+    if stem_evidence.get("conflict"):
+        lines.append("العلاقة المسجلة للزوج الأصلي: توجد تسميات مصدرية متعارضة.")
+    elif stem_evidence.get("relation"):
+        lines.append(f"العلاقة المسجلة للزوج الأصلي: {stem_evidence['relation']}.")
+    elif exact_rows:
+        lines.append("وجدت سجلًا مباشرًا للزوج الأصلي، لكنه لا يحتوي تسمية واضحة للعلاقة.")
+        source_explanation = next(
+            (str(row.get("explanation") or "").strip() for row in exact_rows
+             if row.get("explanation")),
+            None,
+        )
+        if source_explanation:
+            lines.append(f"شرح المصدر: {source_explanation}")
+    else:
+        lines.append("لم أعثر على سجل مباشر يحفظ علاقة الزوج الأصلي؛ لن أضع له علاقة من التخمين.")
+
+    lines.append("علاقات الخيارات حسب سجلات قاعدة البيانات:")
+    option_evidence = result.get("option_relation_evidence") or []
+    for index, option in enumerate(options):
+        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        evidence = next(
+            (item for item in option_evidence if item.get("option_index") == index),
+            None,
+        )
+        if evidence and evidence.get("conflict"):
+            lines.append(f"{label}) {option['display']}: توجد علاقات مصدرية متعارضة.")
+            for record in evidence.get("records", [])[:2]:
+                if record.get("relation"):
+                    lines.append(f"العلاقة في السجل: {record['relation']}.")
+                if record.get("explanation"):
+                    lines.append(f"شرح المصدر: {record['explanation']}")
+        elif evidence and evidence.get("relation"):
+            lines.append(f"{label}) {option['display']}: {evidence['relation']}.")
+            explanation = next(
+                (record.get("explanation") for record in evidence.get("records", [])
+                 if record.get("explanation")),
+                None,
+            )
+            if explanation:
+                lines.append(f"شرح المصدر: {explanation}")
+        elif evidence and evidence.get("records"):
+            lines.append(
+                f"{label}) {option['display']}: يوجد سجل مباشر، لكن العلاقة غير مسماة فيه بوضوح."
+            )
+            explanation = next(
+                (record.get("explanation") for record in evidence.get("records", [])
+                 if record.get("explanation")),
+                None,
+            )
+            if explanation:
+                lines.append(f"شرح المصدر: {explanation}")
+        else:
+            lines.append(
+                f"{label}) {option['display']}: لا توجد علاقة مباشرة محفوظة لهذا الزوج في قاعدة البيانات."
+            )
+
+    if decision and decision.get("status") == "conflict":
+        lines.append("الإجابة النهائية: لم أحسم الاختيار؛ سجلات السؤال المطابقة متعارضة.")
+    elif selected_index is not None:
+        option = options[selected_index]
+        label = _LETTERS[selected_index] if selected_index < len(_LETTERS) else str(selected_index + 1)
+        if selection_source == "سجل السؤال المطابق":
+            lines.append(f"الإجابة المسجلة في المصدر: {label}) {option['display']}.")
+        elif selection_source == "تطابق العلاقة المسجلة في سجلات الأزواج":
+            lines.append(f"الإجابة المدعومة بتطابق العلاقات المسجلة: {label}) {option['display']}.")
+        else:
+            lines.append(f"الإجابة التي اقترحها التحليل: {label}) {option['display']}.")
+            lines.append(
+                "تنبيه: لم أجد سجلًا مباشرًا للسؤال مع مجموعة الخيارات نفسها يحسم هذه الإجابة."
+            )
+    else:
+        lines.append("الإجابة النهائية: لم أتمكن من تحديد خيار دون تخمين.")
+    return "\n".join(lines)
+
+
 def format_direct_analogy_answer(
     result: Optional[Dict[str, Any]],
 ) -> Optional[str]:
-    """Return a source-locked answer, or an explicit notice for tied exact records."""
+    """Format a decisive database answer with original relation and per-option evidence."""
     decision = build_direct_analogy_decision(result)
     if not decision:
         return None
     if decision.get("status") == "conflict":
-        return (
-            "لم أحدد إجابة نهائية: توجد سجلات مباشرة متعارضة للسؤال ومجموعة الخيارات نفسها "
-            "ولا يوجد ترجيح واضح بينها. لن أختار بالتخمين؛ أحتاج صورة صفحة المصدر لحسم النسخة."
-        )
+        return format_verbal_answer_with_database_relations("", result)
     if decision.get("status") != "supported":
         return None
-
     index = int(decision["option_index"])
     pair = decision["option"]
     label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
-    stem = result["stem"]
-    relation_hint = decision.get("relation_hint")
-
-    if not _is_category_relation(relation_hint):
-        relation = relation_hint or "لم تُسجّل تسمية صريحة للعلاقة في المصدر"
-        lines = [
-            f"العلاقة المسجلة في المصدر: {relation}.",
-            f"الإجابة من السجل المطابق: {label}) {pair['display']}.",
-        ]
-        for explanation in decision.get("supporting_explanations") or []:
-            if explanation:
-                lines.append(f"شرح المصدر: {explanation}")
-        lines.append(
-            f"عدد السجلات المباشرة المؤيدة: {decision['support_count']}."
-        )
-        _append_option_relation_lines(lines, result, index)
-        return "\n".join(lines)
-
-    is_kan_sara = (
-        normalize_phrase(stem.get("left")) == "كان"
-        and normalize_phrase(stem.get("right")) == "صار"
+    return format_verbal_answer_with_database_relations(
+        f"الإجابة الصحيحة: {label}) {pair['display']}",
+        result,
     )
-    if is_kan_sara:
-        reason = (
-            "السبب: «كان» و«صار» من الأفعال الناسخة، والسيارة والطائرة من وسائل النقل؛ "
-            "فالزوجان يشتركان في علاقة الفئة."
-        )
-    else:
-        reason = (
-            f"السبب: العلاقة المسجلة هي انتماء طرفَي الزوج الأصلي ({stem['display']}) "
-            f"إلى فئة واحدة؛ والزوج المختار ({pair['display']}) يطابق علاقة التصنيف نفسها."
-        )
-    lines = [
-        "العلاقة: فئة واحدة (اشتراك الطرفين في تصنيف واحد)، وليست تطورًا أو مرحلة زمنية.",
-        f"الإجابة المدعومة بالسجلات المطابقة: {label}) {pair['display']}.",
-        reason,
-        f"عدد السجلات الداعمة: {decision['support_count']}؛ وهي سجلات تحمل الزوج الأصلي ومجموعة الخيارات نفسها.",
-    ]
-    for explanation in decision.get("supporting_explanations") or []:
-        if explanation and explanation not in {"فئة", "العلاقة: فئة"}:
-            lines.append(f"شرح المصدر: {explanation}")
-    _append_option_relation_lines(lines, result, index)
-    return "\n".join(lines)
-
-
-
-def _append_option_relation_lines(
-    lines: List[str], result: Dict[str, Any], selected_index: int
-) -> None:
-    """Append database-backed relation labels for each option without inventing missing ones."""
-    lines.append("العلاقة المسجلة لكل خيار في قاعدة البيانات:")
-    evidence_items = result.get("option_relation_evidence") or []
-    for index, pair in enumerate(result.get("options") or []):
-        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
-        evidence = next(
-            (item for item in evidence_items if item.get("option_index") == index),
-            None,
-        )
-        if evidence and evidence.get("conflict"):
-            status = "توجد سجلات مباشرة متعارضة على علاقة هذا الزوج؛ لا أجزم بعلاقة واحدة."
-            lines.append(f"{label}) {pair['display']} — {status}")
-            for record in evidence.get("records", [])[:2]:
-                if record.get("relation"):
-                    lines.append(f"العلاقة في سجل المصدر: {record['relation']}.")
-                if record.get("explanation"):
-                    lines.append(f"شرح المصدر: {record['explanation']}")
-        elif evidence and evidence.get("relation"):
-            lines.append(
-                f"{label}) {pair['display']} — العلاقة المسجلة: {evidence['relation']}."
-            )
-            first_explanation = next(
-                (record.get("explanation") for record in evidence.get("records", [])
-                 if record.get("explanation")),
-                None,
-            )
-            if first_explanation:
-                lines.append(f"شرح المصدر: {first_explanation}")
-        elif evidence and evidence.get("records"):
-            lines.append(
-                f"{label}) {pair['display']} — يوجد سجل مباشر، لكن لا توجد تسمية واضحة للعلاقة فيه."
-            )
-            first_explanation = next(
-                (record.get("explanation") for record in evidence.get("records", [])
-                 if record.get("explanation")),
-                None,
-            )
-            if first_explanation:
-                lines.append(f"شرح المصدر: {first_explanation}")
-        else:
-            lines.append(
-                f"{label}) {pair['display']} — لم أعثر على سجل مباشر لهذا الزوج في قاعدة البيانات؛ لن أخترع له علاقة."
-            )
-
-        if index == selected_index:
-            lines.append("الحكم: يطابق علاقة الزوج الأصلي وفق الإجابة المسجلة للسؤال المطابق.")
-        else:
-            lines.append("الحكم: لا يطابق الإجابة المسجلة للسؤال المطابق.")
 
 
 def guard_verbal_answer_consistency(answer_text: Any) -> str:
