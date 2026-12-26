@@ -2,17 +2,6 @@ name: Gemini live evaluation
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - test/gemini-live-eval-20261224
-    paths-ignore:
-      - '.github/workflows/gemini-live-eval.yml'
-      - '.github/workflows/open-answer-live-eval.yml'
-      - 'scripts/gemini_open_answer_eval.py'
-      - '.github/workflows/source-rag-tests.yml'
-      - 'bot.py'
-      - 'source_rag.py'
-      - 'test_*.py'
 
 permissions:
   contents: read
