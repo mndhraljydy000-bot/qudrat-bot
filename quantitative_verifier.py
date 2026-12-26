@@ -145,9 +145,9 @@ def _stacked_fraction_chain(
         for numerator, denominator in fractions
     ]
 
-    def join_cells(cells: list[str], separator: str) -> str:
+    def join_cells(cells: list[str], cell_separators: list[str]) -> str:
         output = cells[0]
-        for cell in cells[1:]:
+        for separator, cell in zip(cell_separators, cells[1:]):
             output += separator + cell
         return output
 
@@ -163,10 +163,10 @@ def _stacked_fraction_chain(
 
     # Operators belong between the fraction bars, never beside numerators
     # or denominators. Blank separators above/below keep the columns aligned.
-    blank_separator = " " * len(separators[0]) if separators else ""
-    top = join_cells(top_cells, blank_separator)
-    bars = join_cells(bar_cells, separators[0]) if separators else bar_cells[0]
-    bottom = join_cells(bottom_cells, blank_separator)
+    blank_separators = [" " * len(separator) for separator in separators]
+    top = join_cells(top_cells, blank_separators)
+    bars = join_cells(bar_cells, separators)
+    bottom = join_cells(bottom_cells, blank_separators)
     return f"<pre>{top}\n{bars}\n{bottom}</pre>"
 
 
