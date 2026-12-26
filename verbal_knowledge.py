@@ -32,7 +32,10 @@ def normalize_phrase(value: Any) -> str:
             kept.append(char)
         else:
             kept.append(" ")
-    return re.sub(r"\s+", " ", "".join(kept)).strip()
+    normalized = re.sub(r"\s+", " ", "".join(kept)).strip()
+    # Common OCR/spelling variant: "طيارة" and "طائرة" denote the same word.
+    normalized = re.sub(r"(?<!\S)طيارة(?!\S)", "طائرة", normalized)
+    return normalized
 
 
 def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
