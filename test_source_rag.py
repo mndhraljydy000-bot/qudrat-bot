@@ -1342,6 +1342,14 @@ class SourceRagTests(unittest.TestCase):
         )
         self.assertFalse(is_passage_only_text(text))
 
+    def test_generic_source_context_does_not_expose_internal_record_ids(self):
+        source_question = question()
+        source_question.update({"id": 146, "record_id": 146, "question_order": 2})
+        context = build_source_context([source_question])
+        self.assertNotIn("معرّف سجل المصدر الداخلي", context)
+        self.assertNotIn("146", context)
+        self.assertNotIn("ترتيب السؤال في الصفحة بحسب المصدر", context)
+
     def test_context_surfaces_relationship_note_from_question_text_or_explanation(self):
         source_question = question(
             question_text="نجاح : اجتهاد العلاقة يحتاج إلى",
@@ -1518,7 +1526,7 @@ class SourceRagTests(unittest.TestCase):
         context = build_source_context(rows)
         self.assertEqual(context.count(passage), 1)
 
-    def test_context_includes_internal_id_and_question_order_for_disambiguation(self):
+    def test_context_hides_internal_id_and_question_order_from_model(self):
         row = question(
             "einstein",
             id=683,
@@ -1531,8 +1539,9 @@ class SourceRagTests(unittest.TestCase):
             explanation="شرح السؤال الرابع في الصفحة.",
         )
         context = build_source_context([row])
-        self.assertIn("معرّف سجل المصدر الداخلي: 683", context)
-        self.assertIn("ترتيب السؤال في الصفحة بحسب المصدر: 4", context)
+        self.assertNotIn("683", context)
+        self.assertNotIn("معرّف سجل المصدر الداخلي", context)
+        self.assertNotIn("ترتيب السؤال في الصفحة بحسب المصدر", context)
         self.assertIn("شرح السؤال الرابع في الصفحة", context)
 
     def test_context_labels_quantitative_sources(self):

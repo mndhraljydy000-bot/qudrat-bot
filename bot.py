@@ -46,11 +46,13 @@ from verbal_knowledge import (
     should_use_direct_analogy_answer,
     guard_verbal_answer_consistency,
     format_verbal_answer_with_database_relations,
+    is_verbal_analogy_question,
 )
 from quantitative_verifier import (
     solve_simple_numeric_comparison,
     solve_algebraic_chain_ratio,
     solve_triangle_similarity_from_text,
+    format_quantitative_explanation,
     is_triangle_similarity_question,
     is_algebraic_chain_ratio_question,
 )
@@ -405,6 +407,11 @@ def ask_gemini(
                 normalize_math_output_for_telegram(deterministic_answer)
             )
 
+    quantitative_response = (
+        not verbal_evidence
+        and not is_verbal_analogy_question(user_text)
+        and should_retrieve_quantitative_knowledge(user_text, similar_questions)
+    )
     prompt = (
         "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. أجب بالعربية الفصحى المبسطة.\n"
         "قواعد الإجابة:\n"
@@ -494,15 +501,17 @@ def ask_gemini(
             thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
         )
         answer_text = fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+        if quantitative_response:
+            answer_text = format_quantitative_explanation(answer_text)
         if verbal_evidence_context:
             guarded_text = guard_verbal_answer_consistency(answer_text)
             if guarded_text != answer_text:
                 print("Verbal answer consistency guard withheld a choice marked as non-matching.")
             answer_text = guarded_text
-            if verbal_evidence:
-                answer_text = format_verbal_answer_with_database_relations(
-                    answer_text, verbal_evidence
-                )
+        if verbal_evidence:
+            answer_text = format_verbal_answer_with_database_relations(
+                answer_text, verbal_evidence
+            )
         return sanitize_telegram_html(
             normalize_math_output_for_telegram(answer_text)
         )
@@ -709,7 +718,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 f"exact_ids={exact_ids}, "
                 f"decision={decision.get('status') if decision else 'unresolved'}."
             )
-        if analogy_evidence and analogy_evidence.get("rows"):
+        if analogy_evidence:
             similar = []
         else:
             similar = (
@@ -762,7 +771,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
 
         knowledge = (
             search_source_knowledge(supabase, search_text)
-            if not (analogy_evidence and analogy_evidence.get("rows"))
+            if not analogy_evidence
             and should_retrieve_quantitative_knowledge(search_text, similar)
             else []
         )
@@ -960,7 +969,7 @@ def handle_text(message):
                 f"exact_ids={exact_ids}, "
                 f"decision={decision.get('status') if decision else 'unresolved'}."
             )
-        if analogy_evidence and analogy_evidence.get("rows"):
+        if analogy_evidence:
             similar = []
         else:
             similar = search_similar_questions(
@@ -1012,7 +1021,7 @@ def handle_text(message):
 
         knowledge = (
             search_source_knowledge(supabase, search_text)
-            if not (analogy_evidence and analogy_evidence.get("rows"))
+            if not analogy_evidence
             and should_retrieve_quantitative_knowledge(search_text, similar)
             else []
         )

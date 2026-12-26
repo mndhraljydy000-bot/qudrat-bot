@@ -7,6 +7,7 @@ from quantitative_verifier import (
     solve_simple_numeric_comparison,
     solve_algebraic_chain_ratio,
     solve_triangle_similarity_from_text,
+    format_quantitative_explanation,
     is_triangle_similarity_question,
     is_algebraic_chain_ratio_question,
 )
@@ -228,6 +229,23 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIsNone(
             solve_algebraic_chain_ratio("إذا كان ك=٢م=٤ل، أوجد قيمة ك ÷ ل")
         )
+
+    def test_quantitative_fallback_is_answer_first_and_numbers_each_step(self):
+        raw = (
+            "الإجابة: ج (٢٠)\n"
+            "مطابقة الرؤوس: (ب، أ، ج) ↔ (أ، ج، د)\n"
+            "نسبة التشابه: أ ب / أ ج = أ ج / ج د = 16 / 24 = 24 / 36 = 2 / 3\n"
+            "ب ج / 30 = 2 / 3\n"
+            "طول ب ج = (2 / 3) × 30 = 20 سم"
+        )
+        formatted = format_quantitative_explanation(raw)
+        lines = formatted.splitlines()
+        self.assertEqual(lines[0], "الإجابة الصحيحة: ج (٢٠)")
+        self.assertTrue(lines[1].startswith("1) مطابقة الرؤوس:"))
+        self.assertTrue(lines[2].startswith("2) نسبة التشابه:"))
+        self.assertTrue(lines[3].startswith("3) ب ج / 30"))
+        self.assertTrue(lines[4].startswith("4) طول ب ج"))
+        self.assertEqual(len(lines), 5)
 
     def test_triangle_similarity_matches_vertices_by_equal_angles_not_side_order(self):
         from quantitative_verifier import solve_triangle_similarity_from_text

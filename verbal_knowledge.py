@@ -967,7 +967,7 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
                 matched.append(f"مطابقة معكوسة الاتجاه: {options[index]['display']}")
         lines.extend([
             f"سجل دليل {number} — {relation}.",
-            f"معرّف السجل: {row.get('id', 'غير متاح')}; القسم: {section}.",
+            f"القسم: {section}.",
             f"سؤال ذلك السجل: {row.get('question_text') or 'غير متاح'}.",
             (
                 "تنبيه: عُكس ترتيب طرفَي الزوج في هذا السجل، وقُبلت المطابقة فقط لأن العلاقة المسجلة فئة متناظرة."
@@ -978,7 +978,6 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
             f"نص الخيار الذي تشير إليه الإجابة المسجلة: {_resolved_stored_answer(row) or 'لم يمكن ربط الإجابة بخيار نصي'}.",
             f"ملاحظة العلاقة في ذلك السجل: {evidence.get('relation_hint') or 'لا توجد ملاحظة محفوظة'}.",
             f"شرح المصدر: {row.get('explanation') or 'لا يوجد شرح محفوظ'}.",
-            f"معلومة إدارية داخلية: verified={bool(row.get('verified'))}؛ تدقيق الصفحة={row.get('page_audit_status') or 'غير محدد'}؛ هذه العلامات لا تنتقص من اعتماد المصدر الذي زوّد به المستخدم.",
         ])
         if matched:
             lines.append("الأزواج التي ربطت هذا السجل بالسؤال الحالي: " + "؛ ".join(matched) + ".")
