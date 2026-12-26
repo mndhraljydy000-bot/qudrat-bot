@@ -184,12 +184,13 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "conflict")
-        self.assertIsNone(format_direct_analogy_answer(result))
+        self.assertIn("إجابات مختلفة", format_direct_analogy_answer(result))
 
-    def test_direct_answer_is_used_for_challenges_but_not_detailed_explanations(self):
+    def test_direct_source_answer_is_kept_for_detailed_explanations(self):
         self.assertTrue(should_use_direct_analogy_answer("متأكد؟"))
         self.assertTrue(should_use_direct_analogy_answer("راجع إجابتك"))
-        self.assertFalse(should_use_direct_analogy_answer("اشرح بالتفصيل لماذا"))
+        self.assertTrue(should_use_direct_analogy_answer("اشرح بالتفصيل لماذا"))
+        self.assertTrue(should_use_direct_analogy_answer("قارن بين جميع الخيارات"))
 
     def test_generic_category_answer_uses_the_actual_stem_not_kan_sara_text(self):
         query = "نحاس : معدن\nأ) ذهب : معدن\nب) سمك : ماء"
