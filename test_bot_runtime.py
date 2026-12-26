@@ -49,6 +49,9 @@ class TelegramRuntimeTests(unittest.TestCase):
     def test_focused_ocr_prompts_request_structure_without_answering(self):
         triangle = build_quantitative_focus_ocr_prompt("triangle_similarity")
         self.assertIn("رؤوسه بالترتيب", triangle)
+        self.assertIn("الأضلاع المتناظرة", triangle)
+        self.assertIn("مطابقة طرفي الضلع", triangle)
+        self.assertIn("لا ترتب الأضلاع حسب أطوالها", triangle)
         self.assertIn("لا تحلها", triangle)
         algebra = build_quantitative_focus_ocr_prompt("algebraic_chain_ratio")
         self.assertIn("سلسلة المساواة", algebra)
@@ -271,6 +274,13 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("(٨) ÷ (٨)", result)
         self.assertNotIn(r"\frac", result)
         self.assertNotIn("$", result)
+
+    def test_pre_fraction_columns_keep_spacing_and_line_breaks(self):
+        source = "النسب:\n<pre> 16     24\n──── = ────\n 24     36</pre>\nانتهى."
+        result = normalize_math_output_for_telegram(source)
+        self.assertIn("<pre> 16     24\n──── = ────\n 24     36</pre>", result)
+        self.assertIn("النسب:", result)
+        self.assertIn("انتهى.", result)
 
     def test_latex_text_and_bold_wrappers_are_unwrapped(self):
         result = normalize_math_output_for_telegram(

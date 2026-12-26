@@ -388,6 +388,47 @@ def format_direct_analogy_answer(
 
 
 
+def guard_verbal_answer_consistency(answer_text: Any) -> str:
+    """Reject a final choice that the same generated explanation labels as non-matching."""
+    text = str(answer_text or "")
+    nonmatching_labels = set()
+    for line in text.splitlines():
+        option_match = re.match(
+            r"^\s*([أإآاابجدد])\s*[).:：\-]\s*(.+)$",
+            line,
+        )
+        if not option_match:
+            continue
+        label, description = option_match.groups()
+        if re.search(
+            r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق)",
+            description,
+        ):
+            normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+            nonmatching_labels.add(normalized_label)
+
+    answer_pattern = re.compile(
+        r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?"
+        r"|الخيار\s+الأقرب(?:\s+أو\s+المعتمد)?"
+        r"|الخيار\s+المعتمد|الاختيار\s+(?:الصحيح|المعتمد))"
+        r"[^\n]{0,100}?([أإآاابجدد])\s*[).:：]"
+    )
+    selected = list(answer_pattern.finditer(text))
+    if not selected:
+        return text
+
+    label = selected[-1].group(1)
+    normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+    if normalized_label not in nonmatching_labels:
+        return text
+
+    return (
+        f"لا أستطيع اعتماد الخيار {normalized_label})؛ لأن الشرح نفسه صنّفه بأنه لا يطابق العلاقة. "
+        "لذلك لا توجد إجابة صحيحة مثبتة في هذا التحليل، ولن أختار الخيار الأقرب بالتخمين. "
+        "يجب إعادة فحص علاقة الزوج الأصلي ومقارنتها بالخيارات أو الرجوع إلى نسخة السؤال في المصدر."
+    )
+
+
 def _query_exact_stem_rows(
     client: Any, stem_text: str, match_count: int
 ) -> List[Dict[str, Any]]:
