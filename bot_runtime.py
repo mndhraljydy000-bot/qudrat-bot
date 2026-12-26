@@ -166,6 +166,102 @@ def strip_bot_mention(value: Any, bot_username: Optional[str]) -> str:
     return text.strip(" \t\r\n,،:：-–—")
 
 
+def _read_math_braced_group(value: str, start: int) -> tuple[str, int] | None:
+    index = start
+    while index < len(value) and value[index].isspace():
+        index += 1
+    if index >= len(value) or value[index] != "{":
+        return None
+    depth = 0
+    begin = index + 1
+    for cursor in range(index, len(value)):
+        if value[cursor] == "{":
+            depth += 1
+        elif value[cursor] == "}":
+            depth -= 1
+            if depth == 0:
+                return value[begin:cursor], cursor + 1
+    return None
+
+
+def _normalize_math_inner(value: str) -> str:
+    result = str(value or "")
+    wrapper = re.compile(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{([^{}]*)\}")
+    for _ in range(6):
+        updated = wrapper.sub(r"\1", result)
+        if updated == result:
+            break
+        result = updated
+    result = result.replace(r"\times", " × ").replace(r"\cdot", " × ")
+    result = result.replace(r"\div", " ÷ ")
+    result = result.replace(r"\left", "").replace(r"\right", "")
+    result = result.replace("{", "(").replace("}", ")")
+    return re.sub(r"\s+", " ", result).strip()
+
+
+def normalize_math_output_for_telegram(value: Any) -> str:
+    """Convert common LaTeX math into readable plain text for Telegram."""
+    result = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    result = result.replace(r"\\", "\n")
+
+    wrapper = re.compile(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{")
+    for _ in range(8):
+        match = wrapper.search(result)
+        if not match:
+            break
+        group = _read_math_braced_group(result, match.end() - 1)
+        if not group:
+            break
+        body, end = group
+        result = result[:match.start()] + body + result[end:]
+
+    for _ in range(12):
+        match = re.search(r"\\(?:d?frac)\s*", result)
+        if not match:
+            break
+        first = _read_math_braced_group(result, match.end())
+        if not first:
+            break
+        numerator, next_index = first
+        second = _read_math_braced_group(result, next_index)
+        if not second:
+            break
+        denominator, end = second
+        replacement = (
+            f"({_normalize_math_inner(numerator)}) ÷ "
+            f"({_normalize_math_inner(denominator)})"
+        )
+        result = result[:match.start()] + replacement + result[end:]
+
+    for _ in range(8):
+        match = re.search(r"\\sqrt\s*\{", result)
+        if not match:
+            break
+        group = _read_math_braced_group(result, match.end() - 1)
+        if not group:
+            break
+        body, end = group
+        result = result[:match.start()] + f"√({body})" + result[end:]
+
+    replacements = {
+        r"\times": " × ", r"\cdot": " × ", r"\div": " ÷ ",
+        r"\pm": " ± ", r"\neq": " ≠ ", r"\leq": " ≤ ",
+        r"\geq": " ≥ ", r"\approx": " ≈ ", r"\pi": "π",
+        r"\infty": "∞", r"\left": "", r"\right": "",
+        r"\displaystyle": "", r"\,": " ", r"\;": " ",
+        r"\!": "", r"\quad": " ", r"\qquad": " ",
+    }
+    for source, target in replacements.items():
+        result = result.replace(source, target)
+
+    result = result.replace("$", "").replace("$", "")
+    result = re.sub(r"\^\s*\{([^{}]+)\}", r"^\1", result)
+    result = re.sub(r"\\([A-Za-z]+)", r"\1", result)
+    result = re.sub(r"[ \t]+", " ", result)
+    result = re.sub(r" *\n *", "\n", result)
+    return result.strip()
+
+
 def sanitize_telegram_html(value: Any, max_utf16_units: int = 3900) -> str:
     """Sanitize model output for Telegram HTML and keep it below message limits."""
     parser = _SafeTelegramHTML(max_utf16_units=max_utf16_units)

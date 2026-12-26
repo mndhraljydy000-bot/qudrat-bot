@@ -1224,32 +1224,89 @@ def _attach_verbal_page_passages(
 
 
 def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
-    """Map only unambiguous source labels to the bot's known verbal types."""
+    """Map source labels only when they unambiguously name one question family."""
     original = str(value or "").strip()
     if not original:
         return None
+    normalized = _normalize_arabic_search_text(original).replace(" ", "")
 
-    # Composite labels can describe more than one question family. Do not
-    # collapse them into the first keyword that happens to appear.
+    # A known composite in the extraction set is a reliable odd-one-out label.
+    if normalized in {"اختلاففرديالباقيترادف"}:
+        return "odd_one_out"
     if re.search(r"[/|،؛;]", original) or re.search(r"\b(?:أو|او|or)\b", original, flags=re.IGNORECASE):
         return None
 
-    normalized = _normalize_arabic_search_text(original).replace(" ", "")
-    if any(marker in normalized for marker in ("استيعاب", "استعاب", "readingcomprehension")):
+    if normalized in {
+        "استيعابمقروء", "استيعابالمقروء", "استيعابمقروء", "استعابمقروء",
+        "استعابالمقروء", "readingcomprehension",
+    } or "استيعاب" in normalized or "استعاب" in normalized:
         return "reading_comprehension"
-    if any(marker in normalized for marker in ("تناظر", "ترادف", "مرادفات", "analogy", "ارتباطدلالي")):
+    if normalized in {
+        "تناظرللفظي", "تناظري", "تناظريلفظي", "تناظلفظي", "تناظلفكري",
+        "ارتباطدلالي", "ترادف", "مرادفات", "analogy",
+    } or "تناظر" in normalized or "ارتباطدلالي" in normalized:
         return "analogy"
-    if any(marker in normalized for marker in ("اكمال", "completion")):
+    if normalized in {
+        "اكمالالجمل", "اكمالجمل", "اكمالفراغات", "completion",
+    } or "اكمال" in normalized:
         return "sentence_completion"
-    if any(marker in normalized for marker in ("خطا", "تصحيح", "errorcorrection")):
+    if normalized in {
+        "خطاسياقي", "الخطاسياقي", "تصحيحخطا", "تصحيحخطاسياقي",
+        "errorcorrection",
+    } or "خطاسياقي" in normalized:
         return "contextual_error"
-    if (
-        any(marker in normalized for marker in ("شاذ", "تصنيف", "استبعاد", "oddoneout"))
-        or normalized in ("اختلاف", "اختلاففرد", "اختلاففردي", "اختلافلفظي")
-    ):
+    if normalized in {
+        "مفردةشاذة", "المفردةالشاذة", "شاذة", "تصنيف", "استبعاد",
+        "اختلاف", "اختلاففرد", "اختلاففردي", "اختلافلفظي",
+        "كلمةشاذة", "oddoneout",
+    } or any(marker in normalized for marker in ("مفردةشاذة", "اختلاففرد", "اختلافلفظي")):
         return "odd_one_out"
-    if any(marker in normalized for marker in ("معانيالكلمات", "معانيالمفردات", "معانيمفردات")):
+    if normalized in {
+        "معانيالكلمات", "معانيالمفردات", "معانيمفردات", "معانيالمفردات",
+    }:
         return "vocabulary_candidate"
+    return None
+
+def _infer_verbal_subcategory(question_text: Any, options: Any) -> Optional[str]:
+    """Infer only unmistakable verbal item shapes when source type is absent."""
+    raw_question = str(question_text or "").strip()
+    question = _normalize_arabic_search_text(raw_question)
+    raw_options = []
+    if isinstance(options, list):
+        for item in options:
+            value = (
+                item.get("text") or item.get("value") or item.get("label")
+                if isinstance(item, dict) else item
+            )
+            if value is not None:
+                raw_options.append(str(value).strip())
+
+    if any(marker in question for marker in (
+        "اختر المفرده الشاذه", "المفرده الشاذه", "اي الكلمات لا تنتمي",
+        "الكلمه المختلفه", "اختر المختلف", "المختلفه عن البقيه",
+    )):
+        return "odd_one_out"
+    if any(marker in question for marker in (
+        "الخطا السياقي", "حدد الكلمه التي لا تتناسب", "الكلمه التي تفسد المعني",
+    )):
+        return "contextual_error"
+    if any(marker in question for marker in (
+        "يفهم من النص", "وفقا للنص", "حسب النص", "في القطعه", "من القطعه",
+        "ما المقصود في النص", "انسب عنوان للنص",
+    )):
+        return "reading_comprehension"
+    if any(marker in question for marker in (
+        "اكمل الجمله", "اكمل الفراغ", "اكمل العباره",
+    )) or re.search(r"(?:\.{3,}|…+)", raw_question):
+        return "sentence_completion"
+
+    pair_pattern = re.compile(r"^[\u0600-\u06FF0-9 ]+[:：][\u0600-\u06FF0-9 ]+$")
+    if (
+        pair_pattern.fullmatch(raw_question)
+        and len(raw_options) >= 2
+        and all(pair_pattern.fullmatch(option) for option in raw_options)
+    ):
+        return "analogy"
     return None
 
 
@@ -1377,6 +1434,14 @@ def _attach_verbal_question_classification(
             subcategory = next(iter(mapped))
             row["subcategory"] = row.get("subcategory") or subcategory
             row["verbal_type"] = row.get("verbal_type") or next(iter(raw_types))
+        elif not mapped:
+            inferred = _infer_verbal_subcategory(
+                row.get("question_text"),
+                row.get("options"),
+            )
+            if inferred:
+                row["subcategory"] = row.get("subcategory") or inferred
+                row["classification_origin"] = "high_confidence_question_shape"
 
     return rows
 
@@ -1387,6 +1452,21 @@ def _attach_verbal_source_metadata(
 ) -> List[Dict[str, Any]]:
     """Attach exact-page passages and source-derived verbal classification."""
     classified = _attach_verbal_question_classification(supabase_client, rows)
+    # Final conservative fallback does not depend on successfully reading the
+    # raw page extraction. It applies only to explicit, unambiguous shapes.
+    for row in classified:
+        if not isinstance(row, dict) or row.get("source_code") != "ihab_verbal":
+            continue
+        if not row.get("category"):
+            row["category"] = "verbal"
+        if not row.get("subcategory"):
+            inferred = _infer_verbal_subcategory(
+                row.get("question_text"),
+                row.get("options"),
+            )
+            if inferred:
+                row["subcategory"] = inferred
+                row["classification_origin"] = "high_confidence_question_shape"
     return _attach_verbal_page_passages(supabase_client, classified)
 
 
@@ -1557,11 +1637,14 @@ def should_retrieve_quantitative_knowledge(
         "معادله", "جذر", "زاويه", "نسبه مئويه", "نسبه", "عدد الاعداد",
         "الاعداد الزوجيه", "الاعداد الفرديه", "ناتج", "باقي القسمه",
         "سرعه", "مسافه", "زمن", "مضاعف", "قاسم", "كسر",
+        "مثلث", "تشابه", "متشابه", "تناسب", "ضلع", "مناظر", "متناظر",
+        "بيانات", "جدول", "رسم بياني", "احصاء",
     )
     if any(cue in normalized for cue in cues):
         return True
+    if re.search(r"[ء-ي]\s*=\s*[0-9٠-٩]+\s*[ء-ي]", str(query_text or "")):
+        return True
     return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
-
 
 def search_source_knowledge(
     supabase_client: Any,
@@ -1577,6 +1660,19 @@ def search_source_knowledge(
         return []
 
     candidates = [query_text.strip(), *_fallback_search_queries(query_text, max_candidates=5)]
+    normalized_query = _normalize_arabic_search_text(query_text)
+    if re.search(r"(?:تشابه|متشابه|مثلث)", normalized_query):
+        candidates.extend([
+            "تشابه مثلثين",
+            "حالات تشابه مثلثين",
+            "تناسب أضلاع المثلثات المتناظرة",
+        ])
+    if re.search(r"(?:جدول|رسم بياني|متوسط|وسيط|منوال|احتمال)", normalized_query):
+        candidates.extend([
+            "قراءة الجداول والرسوم البيانية",
+            "المتوسط الحسابي والوسيط والمنوال",
+        ])
+    candidates = list(dict.fromkeys(candidates))
     ranked: Dict[Any, Dict[str, Any]] = {}
     for candidate in candidates:
         query_terms = set(_informative_tokens(candidate))

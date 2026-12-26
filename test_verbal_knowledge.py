@@ -216,5 +216,71 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("كان» و«صار", formatted)
 
 
+    def test_direct_analogy_answer_lists_every_current_option(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        first = row(3993, "كان : صار",
+                    ["سيارة : ناقلة", "نحو : كتابة", "نسخ : قراءة", "حدث : زمان"],
+                    "سيارة : ناقلة", "العلاقة: فئة")
+        second = row(5019, "كان : صار",
+                     ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+                     "سيارة : طيارة", None)
+        third = row(5045, "كان : صار",
+                    ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+                    "طيارة : سيارة", "فئة")
+        responses = {
+            query: [first, second, third],
+            "كان صار": [first, second, third],
+            "سيارة طيارة": [first, second, third],
+            "طباعة تأليف": [first, second, third],
+            "نحو كتابة": [first, second, third],
+            "حدث زمان": [first, second, third],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        formatted = format_direct_analogy_answer(result)
+        self.assertIn("فحص بقية الخيارات", formatted)
+        for option in ("سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"):
+            self.assertIn(option, formatted)
+
+
+    def test_text_handler_uses_direct_source_decision_for_analogy(self):
+        import ast
+        from pathlib import Path
+
+        tree = ast.parse(Path("bot.py").read_text(encoding="utf-8"))
+        handler = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "handle_text"
+        )
+        called = {
+            node.func.id
+            for node in ast.walk(handler)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        self.assertIn("search_verbal_analogy_evidence", called)
+        self.assertIn("format_direct_analogy_answer", called)
+        self.assertIn("should_use_direct_analogy_answer", called)
+
+    def test_generation_model_is_pinned_to_flash_lite(self):
+        import ast
+        from pathlib import Path
+
+        tree = ast.parse(Path("bot.py").read_text(encoding="utf-8"))
+        assignments = {
+            target.id: node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        self.assertEqual(assignments.get("GEMINI_MODEL"), "gemini-3.5-flash-lite")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

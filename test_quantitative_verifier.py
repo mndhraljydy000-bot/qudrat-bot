@@ -2,7 +2,12 @@ import ast
 import unittest
 from pathlib import Path
 
-from quantitative_verifier import solve_simple_numeric_comparison
+from quantitative_verifier import (
+    solve_simple_numeric_comparison,
+    solve_algebraic_chain_ratio,
+    solve_triangle_similarity_from_text,
+)
+from bot_runtime import normalize_math_output_for_telegram
 
 
 class NumericComparisonVerifierTests(unittest.TestCase):
@@ -158,6 +163,9 @@ class NumericComparisonVerifierTests(unittest.TestCase):
 
         namespace = {
             "solve_simple_numeric_comparison": solve_simple_numeric_comparison,
+            "solve_algebraic_chain_ratio": solve_algebraic_chain_ratio,
+            "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
+            "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
@@ -178,6 +186,57 @@ class NumericComparisonVerifierTests(unittest.TestCase):
                 self.question("__import__('os').system('id')", "1")
             )
         )
+
+
+    def test_algebraic_equality_chain_ratio_is_solved_and_readable(self):
+        from quantitative_verifier import solve_algebraic_chain_ratio
+
+        question = (
+            "إذا كان ك=٢م=٤ل=٨ن، أوجد قيمة: "
+            r"\frac{\text{ك ن}}{\text{ل م}}"
+        )
+        result = solve_algebraic_chain_ratio(question)
+        self.assertIsNotNone(result)
+        self.assertIn("الإجابة: 1", result)
+        self.assertIn("م = س ÷ 2", result)
+        self.assertNotIn(r"\frac", result)
+        self.assertNotIn("$", result)
+
+    def test_algebraic_chain_ratio_rejects_uncancelled_common_parameter(self):
+        from quantitative_verifier import solve_algebraic_chain_ratio
+
+        self.assertIsNone(
+            solve_algebraic_chain_ratio("إذا كان ك=٢م=٤ل، أوجد قيمة ك ÷ ل")
+        )
+
+    def test_triangle_similarity_matches_vertices_by_equal_angles_not_side_order(self):
+        from quantitative_verifier import solve_triangle_similarity_from_text
+
+        question = (
+            "إذا كان المثلثان متشابهان، أوجد طول ب ج. "
+            "في المثلث أ ب ج: الزاوية ب = س، الزاوية أ ج ب = ص، "
+            "وطول أ ب = 16 سم، والضلع المشترك أ ج = 24 سم؛ "
+            "وفي المثلث أ ج د: الزاوية ج أ د = س، الزاوية د = ص، "
+            "وطول أ د = 30 سم، وطول ج د = 36 سم. "
+            "الخيارات: أ: 15 | ب: 16 | ج: 20 | د: 30"
+        )
+        result = solve_triangle_similarity_from_text(question)
+        self.assertIsNotNone(result)
+        self.assertIn("الإجابة الصحيحة: ج) 20 سم", result)
+        self.assertIn("ب ↔ أ", result)
+        self.assertIn("ج ↔ د", result)
+        self.assertNotIn("28.8", result)
+
+    def test_triangle_similarity_rejects_inconsistent_known_side_ratios(self):
+        from quantitative_verifier import solve_triangle_similarity_from_text
+
+        question = (
+            "في المثلث أ ب ج: الزاوية ب = س، الزاوية أ ج ب = ص، "
+            "وطول أ ب = 16 سم، وطول أ ج = 24 سم؛ "
+            "وفي المثلث أ ج د: الزاوية ج أ د = س، الزاوية د = ص، "
+            "وطول أ د = 30 سم، وطول ج د = 30 سم. أوجد طول ب ج."
+        )
+        self.assertIsNone(solve_triangle_similarity_from_text(question))
 
 
 if __name__ == "__main__":
