@@ -816,8 +816,8 @@ def format_quantitative_explanation(value: Any) -> str:
     This is a presentation-only pass: it preserves the model's mathematical wording
     and values, but does not alter or validate the calculation itself.
     """
-    raw = str(value or "").replace("\\r\\n", "\\n").replace("\\r", "\\n")
-    lines = [line.strip() for line in raw.split("\\n") if line.strip()]
+    raw = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in raw.split("\n") if line.strip()]
     if not lines:
         return ""
 
@@ -827,12 +827,12 @@ def format_quantitative_explanation(value: Any) -> str:
     answer_indexes = [
         index
         for index, line in enumerate(lines)
-        if re.match(r"^(?:الإجابة|الجواب)(?:\\s+(?:الصحيحة|النهائية|المعتمدة))?\\s*[:：]", plain_text(line))
+        if re.match(r"^(?:الإجابة|الجواب)(?:\s+(?:الصحيحة|النهائية|المعتمدة))?\s*[:：]", plain_text(line))
     ]
     if answer_indexes:
         answer = plain_text(lines.pop(answer_indexes[-1]))
         answer = re.sub(
-            r"^(?:الإجابة|الجواب)\\s*[:：]",
+            r"^(?:الإجابة|الجواب)\s*[:：]",
             "الإجابة الصحيحة:",
             answer,
         )
@@ -854,7 +854,7 @@ def format_quantitative_explanation(value: Any) -> str:
     for line in lines[1:]:
         step = plain_text(line)
         step = re.sub(
-            r"^\\s*(?:(?:[0-9٠-٩]+)\\s*[).:：\\-]\\s*|[-*•]\\s*)",
+            r"^\s*(?:(?:[0-9٠-٩]+)\s*[).:：\-]\s*|[-*•]\s*)",
             "",
             step,
         ).strip()
@@ -862,4 +862,4 @@ def format_quantitative_explanation(value: Any) -> str:
             continue
         output.append(f"{len(output)}) {step}")
 
-    return "\\n".join(output)
+    return "\n".join(output)
