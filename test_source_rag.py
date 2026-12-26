@@ -1487,7 +1487,7 @@ class SourceRagTests(unittest.TestCase):
         context = build_source_context([row])
         self.assertIn("غير مكتمل", context)
         self.assertIn("جزء من السؤال غير ظاهر", context)
-        self.assertIn("غير موثقة", context)
+        self.assertNotIn("غير موثقة", context)
         self.assertIn("نوع العنصر غير محدد", context)
 
     def test_unverified_verbal_answer_is_a_source_clue_not_automatically_rejected(self):
@@ -1501,8 +1501,8 @@ class SourceRagTests(unittest.TestCase):
             match_origin="question_or_options",
         )
         context = build_source_context([row])
-        self.assertIn("غير موثقة بشكل مستقل", context)
-        self.assertIn("عند تطابق السؤال والخيارات الحالية", context)
+        self.assertIn("من مصدر اعتمده المستخدم", context)
+        self.assertIn("استخدمهما مرجعًا أساسيًا", context)
         self.assertIn("الإجابة المسجلة في المصدر: اقتدار", context)
         self.assertNotIn("لا تعتمد عليها كحقيقة", context)
 
