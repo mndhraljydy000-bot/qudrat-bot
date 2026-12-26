@@ -258,6 +258,33 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIsNone(solve_triangle_similarity_from_text(question))
 
 
+    def test_algebraic_ratio_supports_two_separate_equalities_and_explains_them(self):
+        question = (
+            "إذا كان ك = 2م، و4ل = 8ن، أوجد قيمة "
+            "(ك × ن) ÷ (ل × م). الخيارات: أ) 1 ب) 2 ج) 4 د) 8"
+        )
+        self.assertTrue(is_algebraic_chain_ratio_question(question))
+        result = solve_algebraic_chain_ratio(question)
+        self.assertIsNotNone(result)
+        self.assertIn("الإجابة الصحيحة: أ) 1", result)
+        self.assertIn("ك ÷ م = 2", result)
+        self.assertIn("ن ÷ ل = 1/2", result)
+        self.assertIn("(ك × ن) ÷ (ل × م)", result)
+
+    def test_triangle_similarity_supports_contiguous_latin_vertex_labels(self):
+        question = (
+            "في المثلث ABC: الزاوية B = س، والزاوية ACB = ص، "
+            "AB = 16، AC = 24. "
+            "وفي المثلث ACD: الزاوية CAD = س، والزاوية D = ص، "
+            "AD = 30، CD = 36. أوجد طول BC. "
+            "الخيارات: أ) 15 ب) 16 ج) 20 د) 30"
+        )
+        result = solve_triangle_similarity_from_text(question)
+        self.assertIsNotNone(result)
+        self.assertIn("الإجابة الصحيحة: ج) 20 سم", result)
+        self.assertIn("B ↔ A", result)
+        self.assertIn("C ↔ D", result)
+
     def test_protected_question_detectors_cover_the_two_failure_patterns(self):
         triangle = (
             "إذا كان المثلثان متشابهان، أوجد طول ب ج. "
