@@ -1,0 +1,81 @@
+name: Einstein open-answer live evaluation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Share the same queue as the 90-question test so Gemini requests never overlap.
+concurrency:
+  group: gemini-live-evaluation
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile without making API calls
+        run: |
+          python -m py_compile scripts/gemini_open_answer_eval.py scripts/gemini_live_eval.py
+
+      - name: Check credentials and zero-cost authorization
+        id: preflight
+        env:
+          HAS_SUPABASE_URL: ${{ secrets.SUPABASE_URL != '' }}
+          HAS_SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET != '' }}
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY != '' || secrets.GEMINI_API_KEYS != '' }}
+          FREE_TIER_CONFIRMED: ${{ vars.GEMINI_FREE_TIER_CONFIRMED }}
+        shell: bash
+        run: |
+          missing=()
+          [[ "$HAS_SUPABASE_URL" == "true" ]] || missing+=("SUPABASE_URL")
+          [[ "$HAS_SUPABASE_SECRET" == "true" ]] || missing+=("SUPABASE_SECRET")
+          [[ "$HAS_GEMINI_KEY" == "true" ]] || missing+=("GEMINI_API_KEY or GEMINI_API_KEYS")
+          if [[ "$FREE_TIER_CONFIRMED" != "true" ]]; then
+            missing+=("repository variable GEMINI_FREE_TIER_CONFIRMED=true")
+          fi
+
+          if (( ${#missing[@]} > 0 )); then
+            echo "run_test=false" >> "$GITHUB_OUTPUT"
+            echo "The open-answer live test was safely skipped. Missing prerequisites:"
+            printf ' - %s\\n' "${missing[@]}"
+            {
+              echo "## Open-answer live test skipped"
+              echo "No Gemini or Supabase request was made."
+              echo "Missing prerequisites:"
+              printf -- '- %s\\n' "${missing[@]}"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "run_test=true" >> "$GITHUB_OUTPUT"
+          echo "All prerequisites are present. Open-answer test is authorized."
+
+      - name: Install bot dependencies
+        if: steps.preflight.outputs.run_test == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run all eligible Einstein open-answer questions
+        if: steps.preflight.outputs.run_test == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET: ${{ secrets.SUPABASE_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
+          GEMINI_FALLBACK_MODEL: gemini-3.5-flash-lite
+          GEMINI_FREE_TIER_CONFIRMED: "true"
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/gemini_open_answer_eval.py

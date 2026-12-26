@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -14,8 +15,8 @@ logger = logging.getLogger(__name__)
 BUCKET_NAME = "qudrat-source-pages"
 SEARCH_SOURCE_CODES = ("muaser", "einstein", "ihab_verbal")
 IMAGE_SOURCE_CODES = ("muaser", "einstein")
-MAX_SOURCE_IMAGES = 1
-_IMAGE_CACHE_LIMIT = 1
+MAX_SOURCE_IMAGES = 2
+_IMAGE_CACHE_LIMIT = 2
 _IMAGE_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
 _IMAGE_CACHE_LOCK = threading.RLock()
 _PASSAGE_CACHE: Optional[List[Dict[str, Any]]] = None
@@ -93,6 +94,137 @@ def _candidate_similarity(candidate: str, row: Dict[str, Any]) -> float:
     row_tokens = set(_informative_tokens(row_text))
     matched = sum(1 for token in tokens if token in row_tokens)
     return matched / len(tokens)
+
+
+def _question_candidate_similarity(candidate: str, row: Dict[str, Any]) -> float:
+    """Score query-token coverage against a question and its choices, not its reading passage."""
+    candidate_text = _normalize_arabic_search_text(candidate)
+    if not candidate_text:
+        return 0.0
+
+    option_values: List[str] = []
+    raw_options = row.get("options")
+    if isinstance(raw_options, list):
+        for option in raw_options:
+            if isinstance(option, dict):
+                value = option.get("text") or option.get("value") or option.get("label")
+            else:
+                value = option
+            if value is not None:
+                option_values.append(str(value))
+
+    row_text = _normalize_arabic_search_text(
+        " ".join(
+            [str(row.get("question_text") or ""), *option_values]
+        )
+    )
+    if not row_text:
+        return 0.0
+    if f" {candidate_text} " in f" {row_text} ":
+        return 1.0
+
+    tokens = set(_informative_tokens(candidate))
+    if len(tokens) < 2:
+        return 0.0
+    row_tokens = set(_informative_tokens(row_text))
+    return sum(token in row_tokens for token in tokens) / len(tokens)
+
+
+def _rank_retrieved_questions(
+    candidate_results: List[Tuple[str, List[Dict[str, Any]]]],
+    limit: int,
+) -> List[Dict[str, Any]]:
+    """Merge fallback searches and rank each record by independent textual evidence."""
+    records: Dict[Any, Dict[str, Any]] = {}
+    sequence = 0
+
+    for candidate_index, (candidate, rows) in enumerate(candidate_results):
+        candidate_tokens = _informative_tokens(candidate)
+        candidate_weight = min(1.5, 0.75 + len(candidate_tokens) / 12.0)
+        seen_in_candidate = set()
+
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            row_id = row.get("id")
+            record_kind = (
+                "passage"
+                if row.get("item_kind") == "passage" or row.get("record_type") == "passage"
+                else "question"
+            )
+            key = (
+                ("record", row.get("source_code"), record_kind, row_id)
+                if row_id is not None
+                else (
+                    "fallback",
+                    row.get("source_code"),
+                    record_kind,
+                    row.get("source_page_id"),
+                    row.get("question_text"),
+                    str(row.get("options")),
+                    row.get("stored_answer"),
+                )
+            )
+            state = records.get(key)
+            if state is None:
+                state = {
+                    "row": row,
+                    "first_seen": sequence,
+                    "full_query_score": 0.0,
+                    "best_score": 0.0,
+                    "weighted_score": 0.0,
+                    "strong_candidates": set(),
+                }
+                records[key] = state
+                sequence += 1
+
+            score = (
+                _candidate_similarity(candidate, row)
+                if row.get("source_code") == "ihab_verbal"
+                else _question_candidate_similarity(candidate, row)
+            )
+            state["best_score"] = max(state["best_score"], score)
+            if candidate_index == 0:
+                state["full_query_score"] = max(state["full_query_score"], score)
+            if score >= 0.35 and candidate_index not in seen_in_candidate:
+                state["weighted_score"] += score * candidate_weight
+                if score >= 0.55:
+                    state["strong_candidates"].add(candidate_index)
+                seen_in_candidate.add(candidate_index)
+
+    ranked = sorted(
+        (
+            state for state in records.values()
+            if (
+                state["best_score"] >= 0.30
+                or state["row"].get("source_code") == "ihab_verbal"
+            )
+        ),
+        key=lambda state: (
+            -(1 if state["full_query_score"] >= 0.98 else 0),
+            -len(state["strong_candidates"]),
+            -state["weighted_score"],
+            -state["full_query_score"],
+            -state["best_score"],
+            state["first_seen"],
+        ),
+    )
+    output = []
+    for state in ranked[:max(1, int(limit))]:
+        row = dict(state["row"])
+        row["retrieval_match_score"] = round(
+            max(state["full_query_score"], state["best_score"]), 3
+        )
+        row["retrieval_evidence_count"] = len(state["strong_candidates"])
+        output.append(row)
+
+    verbal_rows = [row for row in output if row.get("source_code") == "ihab_verbal"]
+    if verbal_rows:
+        best_verbal = _keep_best_verbal_section(verbal_rows)
+        other_rows = [row for row in output if row.get("source_code") != "ihab_verbal"]
+        output = best_verbal + other_rows
+
+    return output[:max(1, int(limit))]
 
 
 def is_passage_only_text(text: str) -> bool:
@@ -498,6 +630,34 @@ def section_metadata_from_matches(
     return None
 
 
+_TRANSIENT_SOURCE_RPC_ERRORS = frozenset({
+    "ConnectError",
+    "ConnectTimeout",
+    "NetworkError",
+    "PoolTimeout",
+    "ReadError",
+    "ReadTimeout",
+    "RemoteProtocolError",
+    "TimeoutException",
+    "TransportError",
+    "WriteError",
+    "WriteTimeout",
+})
+_TRANSIENT_SOURCE_RPC_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504, 529})
+
+
+def _is_transient_source_rpc_error(exc: Exception) -> bool:
+    """Retry only transport/timeouts and explicitly transient HTTP statuses."""
+    if type(exc).__name__ in _TRANSIENT_SOURCE_RPC_ERRORS:
+        return True
+    response = getattr(exc, "response", None)
+    status_code = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+    try:
+        return int(status_code) in _TRANSIENT_SOURCE_RPC_STATUS_CODES
+    except (TypeError, ValueError):
+        return False
+
+
 def _execute_source_search_rpc(
     supabase_client: Any,
     candidate: str,
@@ -505,15 +665,190 @@ def _execute_source_search_rpc(
     source_filters: List[str],
     match_count: int,
 ) -> Any:
-    """Execute one source search RPC; safe to schedule in the bounded pool."""
-    return supabase_client.rpc(
-        rpc_name,
-        {
-            "query_text": candidate,
-            "match_count": match_count,
-            "source_code_filters": source_filters,
-        },
-    ).execute()
+    """Execute one source RPC with one bounded retry for transient network failures."""
+    args = {
+        "query_text": candidate,
+        "match_count": match_count,
+        "source_code_filters": source_filters,
+    }
+    for attempt in range(2):
+        try:
+            return supabase_client.rpc(rpc_name, args).execute()
+        except Exception as exc:
+            if attempt or not _is_transient_source_rpc_error(exc):
+                raise
+            logger.warning(
+                "Source-aware %s RPC had transient %s; retrying once",
+                "passage" if "passages" in rpc_name else "question",
+                type(exc).__name__,
+            )
+            time.sleep(0.35)
+    raise RuntimeError("Source-aware search RPC retry loop exited unexpectedly")
+
+
+def _search_exact_open_answer_question(
+    supabase_client: Any,
+    query_text: str,
+    match_count: int,
+) -> List[Dict[str, Any]]:
+    """Retrieve exact stored open-answer math items before broad full-text ranking.
+
+    Short numeric/algebraic stems can rank below unrelated records because they
+    contain very few distinctive words. This conservative path only activates
+    for numeric expressions, requires an exact question_text match, and accepts
+    empty-option records only. It never promotes a multiple-choice answer.
+    """
+    candidate = str(query_text or "").strip()
+    if (
+        not candidate
+        or len(candidate) > 240
+        or not re.search(r"[0-9٠-٩]", candidate)
+        or not re.search(r"[-=<>+*/×÷^]", candidate)
+    ):
+        return []
+
+    safe_count = max(1, min(int(match_count or 5), 8))
+    try:
+        response = (
+            supabase_client.table("questions")
+            .select(
+                "id,question_text,options,stored_answer,category,subcategory,"
+                "explanation,verified,needs_image,source_file,source_page_id,"
+                "passage_id,section_id,question_order,item_kind,incomplete,"
+                "incomplete_reason,answer_selection_method"
+            )
+            .eq("question_text", candidate)
+            .limit(safe_count)
+            .execute()
+        )
+        raw_rows = getattr(response, "data", None)
+        exact_rows = [
+            dict(row)
+            for row in (raw_rows or [])
+            if (
+                isinstance(row, dict)
+                and row.get("id") is not None
+                and isinstance(row.get("options"), list)
+                and not row.get("options")
+                and not bool(row.get("incomplete"))
+                and row.get("source_page_id") is not None
+            )
+        ] if isinstance(raw_rows, list) else []
+        if not exact_rows:
+            return []
+
+        page_ids = list(dict.fromkeys(row["source_page_id"] for row in exact_rows))
+        page_response = (
+            supabase_client.table("source_pages")
+            .select(
+                "id,source_code,scan_page,printed_page_label,"
+                "image_storage_path,audit_status"
+            )
+            .in_("id", page_ids)
+            .execute()
+        )
+        page_rows = getattr(page_response, "data", None)
+        pages = {
+            row["id"]: row
+            for row in (page_rows or [])
+            if isinstance(row, dict) and row.get("id") is not None
+        } if isinstance(page_rows, list) else {}
+
+        results = []
+        for row in exact_rows:
+            page = pages.get(row.get("source_page_id"))
+            if not page or page.get("source_code") not in SEARCH_SOURCE_CODES:
+                continue
+            merged = dict(row)
+            merged.update({
+                "source_code": page.get("source_code"),
+                "scan_page": page.get("scan_page"),
+                "printed_page_label": page.get("printed_page_label"),
+                "image_storage_path": page.get("image_storage_path"),
+                "page_audit_status": page.get("audit_status"),
+                "match_origin": "exact_question_text",
+                "retrieval_match_score": 1.0,
+                "retrieval_evidence_count": 1,
+            })
+            results.append(merged)
+
+        return results[:safe_count]
+    except Exception as exc:
+        logger.warning(
+            "Exact open-answer source lookup unavailable (%s)",
+            type(exc).__name__,
+        )
+        return []
+
+
+def _attach_missing_verbal_section_passages(
+    supabase_client: Any,
+    query_text: str,
+    rows: List[Dict[str, Any]],
+    match_count: int,
+) -> List[Dict[str, Any]]:
+    """Add passage-only context when it maps to a question's exact source section."""
+    if not rows or not query_text.strip():
+        return rows
+
+    missing_groups = {
+        _verbal_group_key(row)
+        for row in rows
+        if (
+            isinstance(row, dict)
+            and row.get("source_code") == "ihab_verbal"
+            and row.get("subcategory") == "reading_comprehension"
+            and not row.get("passage_text")
+            and _verbal_group_key(row) is not None
+        )
+    }
+    if not missing_groups:
+        return rows
+
+    try:
+        passage_candidates = search_verbal_passage_sections(
+            supabase_client,
+            query_text,
+            match_count=max(match_count, 8),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Section-matched verbal passage recovery failed (%s)",
+            type(exc).__name__,
+        )
+        return rows
+
+    same_section_passages = [
+        row for row in passage_candidates
+        if _verbal_group_key(row) in missing_groups
+    ]
+    if not same_section_passages:
+        return rows
+
+    limit = max(1, min(int(match_count or 5), 8))
+    seen_ids = {
+        row.get("passage_id")
+        for row in rows
+        if isinstance(row, dict) and row.get("passage_id") is not None
+    }
+    selected_passages = []
+    for passage in same_section_passages:
+        passage_id = passage.get("passage_id")
+        if passage_id is not None and passage_id in seen_ids:
+            continue
+        selected_passages.append(passage)
+        if passage_id is not None:
+            seen_ids.add(passage_id)
+        if len(selected_passages) >= 2:
+            break
+
+    if not selected_passages:
+        return rows[:limit]
+
+    # Reserve one or two context slots so the passage is not silently cut off
+    # when the question RPC already fills the entire result limit.
+    question_slots = max(1, limit - len(selected_passages))
+    return rows[:question_slots] + selected_passages[: limit - min(question_slots, len(rows))]
 
 
 def search_source_questions(
@@ -528,43 +863,112 @@ def search_source_questions(
 
     safe_count = max(1, min(int(match_count or 5), 8))
     queries = [query_text.strip()]
+
+    exact_open_answers = _search_exact_open_answer_question(
+        supabase_client,
+        queries[0],
+        safe_count,
+    )
+    if exact_open_answers:
+        return exact_open_answers
     if expand_query:
         queries.extend(_fallback_search_queries(query_text))
     else:
-        # Preserve a low-cost direct search for ordinary text questions. Only
-        # try a few short fragments if the complete question produces no hits.
+        # Exact full-question retrieval remains first. If its candidates do not
+        # closely match the question/options, use a few distinct fragments and
+        # merge their evidence instead of accepting the first weak hit.
+        candidate_results: List[Tuple[str, List[Dict[str, Any]]]] = []
         try:
-            response = supabase_client.rpc(
+            response = _execute_source_search_rpc(
+                supabase_client,
+                queries[0],
                 "search_qudrat_questions_for_sources_v2",
-                {
-                    "query_text": queries[0],
-                    "match_count": safe_count,
-                    "source_code_filters": list(SEARCH_SOURCE_CODES),
-                },
-            ).execute()
-            rows = getattr(response, "data", None)
-            if isinstance(rows, list) and rows:
-                return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
+                list(SEARCH_SOURCE_CODES),
+                safe_count,
+            )
+            direct_rows = getattr(response, "data", None)
+            if isinstance(direct_rows, list) and direct_rows:
+                candidate_results.append((queries[0], direct_rows))
+                direct_ranked = _rank_retrieved_questions(
+                    candidate_results, safe_count
+                )
+                if direct_ranked and float(
+                    direct_ranked[0].get("retrieval_match_score") or 0
+                ) >= 0.98:
+                    attached = _attach_verbal_source_metadata(
+                        supabase_client, direct_ranked
+                    )
+                    return _attach_missing_verbal_section_passages(
+                        supabase_client,
+                        query_text,
+                        attached,
+                        safe_count,
+                    )
         except Exception as exc:
-            logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
-            rows = []
+            logger.warning(
+                "Source-aware question search failed (%s)", type(exc).__name__
+            )
 
-        for candidate in _fallback_search_queries(query_text):
-            try:
-                response = supabase_client.rpc(
+        fallback_queries = _fallback_search_queries(query_text, max_candidates=4)
+        # Run only the low-confidence fallback fragments concurrently. The pool
+        # is bounded at four workers for the small Render free instance.
+        fallback_tasks = [
+            (
+                candidate,
+                _SEARCH_RPC_EXECUTOR.submit(
+                    _execute_source_search_rpc,
+                    supabase_client,
+                    candidate,
                     "search_qudrat_questions_for_sources_v2",
-                    {
-                        "query_text": candidate,
-                        "match_count": safe_count,
-                        "source_code_filters": list(SEARCH_SOURCE_CODES),
-                    },
-                ).execute()
+                    list(SEARCH_SOURCE_CODES),
+                    safe_count,
+                ),
+            )
+            for candidate in fallback_queries
+        ]
+        for candidate, future in fallback_tasks:
+            try:
+                response = future.result()
                 rows = getattr(response, "data", None)
                 if isinstance(rows, list) and rows:
-                    return _attach_verbal_source_metadata(supabase_client, _keep_best_verbal_section(rows))
+                    candidate_results.append((candidate, rows))
             except Exception as exc:
-                logger.warning("Source-aware question search failed (%s)", type(exc).__name__)
-        return []
+                logger.warning(
+                    "Source-aware question fallback failed (%s)",
+                    type(exc).__name__,
+                )
+
+        # Attach same-page verbal passages before scoring. Some valid
+        # reading-comprehension rows store the passage only on the page or in
+        # the passages table, not on the question record itself.
+        candidate_rows = []
+        seen_row_keys = set()
+        for _, rows in candidate_results:
+            for row in rows:
+                row_key = (
+                    ("id", row.get("id"))
+                    if row.get("id") is not None
+                    else (
+                        "fallback",
+                        row.get("source_page_id"),
+                        row.get("question_text"),
+                        str(row.get("options")),
+                        row.get("stored_answer"),
+                    )
+                )
+                if row_key not in seen_row_keys:
+                    seen_row_keys.add(row_key)
+                    candidate_rows.append(row)
+        if candidate_rows:
+            _attach_verbal_source_metadata(supabase_client, candidate_rows)
+
+        ranked = _rank_retrieved_questions(candidate_results, safe_count)
+        return _attach_missing_verbal_section_passages(
+            supabase_client,
+            query_text,
+            ranked,
+            safe_count,
+        )
 
     # For image OCR, query all useful fragments and choose the section supported
     # by the most distinct fragments. This prevents a generic heading from
@@ -1208,14 +1612,21 @@ def search_source_knowledge(
     for record_type, limit in per_type.items():
         matches = sorted(
             (item for item in ranked.values() if item.get("record_type") == record_type),
-            key=lambda item: (-item["_retrieval_score"], int(item.get("record_id") or 0)),
+            key=lambda item: (
+                -item["_retrieval_score"],
+                int(item.get("record_id") or 0),
+            ),
         )
         selected.extend([
             item for item in matches
             if len(item.get("_matched_terms") or []) >= 1
         ][:limit])
     selected.sort(
-        key=lambda item: (-item["_retrieval_score"], item.get("record_type", ""), int(item.get("record_id") or 0))
+        key=lambda item: (
+            -item["_retrieval_score"],
+            item.get("record_type", ""),
+            int(item.get("record_id") or 0),
+        )
     )
     safe_count = max(1, min(int(match_count or 6), 8))
     return selected[:safe_count]
@@ -1245,12 +1656,56 @@ def _get_cached_or_download(supabase_client: Any, path: str) -> Optional[bytes]:
         return None
 
 
+def has_conflicting_source_answers(
+    similar_questions: Optional[Iterable[Dict[str, Any]]],
+) -> bool:
+    """Detect same-stem/same-choice quant records whose stored answers disagree."""
+    grouped: Dict[Any, Dict[str, Any]] = {}
+    for row in similar_questions or []:
+        if not isinstance(row, dict) or row.get("source_code") not in IMAGE_SOURCE_CODES:
+            continue
+        question_text = _normalize_arabic_search_text(row.get("question_text"))
+        options = row.get("options")
+        if not question_text or not isinstance(options, list) or len(options) < 2:
+            continue
+
+        option_texts = []
+        for option in options:
+            if isinstance(option, dict):
+                value = option.get("text") or option.get("value") or option.get("label")
+            else:
+                value = option
+            normalized = _normalize_arabic_search_text(value)
+            if normalized:
+                option_texts.append(normalized)
+        if len(option_texts) < 2:
+            continue
+
+        answer = _option_text_for_letter_answer(row.get("stored_answer"), options)
+        answer_key = _normalize_arabic_search_text(
+            answer if answer is not None else row.get("stored_answer")
+        )
+        path = row.get("image_storage_path")
+        if not answer_key or not isinstance(path, str) or not _VALID_PATH.fullmatch(path):
+            continue
+
+        key = (row.get("source_code"), question_text, tuple(sorted(option_texts)))
+        state = grouped.setdefault(key, {"answers": set(), "paths": set()})
+        state["answers"].add(answer_key)
+        state["paths"].add(path)
+
+    return any(
+        len(state["answers"]) > 1 and len(state["paths"]) > 1
+        for state in grouped.values()
+    )
+
+
 def load_source_images(
     supabase_client: Any,
     similar_questions: Optional[Iterable[Dict[str, Any]]],
-    max_images: int = MAX_SOURCE_IMAGES,
+    max_images: int = 1,
 ) -> List[Dict[str, Any]]:
-    """Load at most one relevant private quantitative source-page image per request.
+    """Load one source image normally, or two for confirmed duplicate conflicts.
 
     The verbal source currently has no uploaded page-image paths, so it is
     intentionally excluded here. A student's own uploaded photo is still sent
@@ -1398,7 +1853,11 @@ def build_source_context(
             "worked_example_question": "سؤال ضمن مثال محلول",
             "answer_only": "إجابة فقط",
             "unknown": "نوع العنصر غير محدد في المصدر",
-            "passage": "قطعة مستقلة لا يرتبط بها سؤال مسجل",
+            "passage": (
+                "قطعة مرشحة للقسم نفسه دون ربط مباشر بهذا السؤال"
+                if question.get("match_origin") == "preceding_section_header"
+                else "قطعة مستقلة لا يرتبط بها سؤال مسجل"
+            ),
         }.get(item_kind, str(item_kind))
 
         answer = question.get("stored_answer")
@@ -1436,7 +1895,7 @@ def build_source_context(
             else (
                 "حالة الإجابة: موثقة."
                 if verified
-                else "حالة الإجابة: غير موثقة؛ لا تعتمد عليها كحقيقة، بل تحقق منها."
+                else "حالة الإجابة: غير موثقة بشكل مستقل. عند تطابق السؤال والخيارات الحالية، استخدم الإجابة والشرح قرينة مصدرية قوية وافحص اتساقهما؛ لا ترفضهما لمجرد أن verified=false، ولا تنقلهما إلى سؤال مشابه."
             )
         )
         page_audit_line = f"حالة تدقيق صورة الصفحة: {audit_status}."
@@ -1445,6 +1904,16 @@ def build_source_context(
 
         lines = [
             f"نتيجة مسترجعة {index}:",
+            *(
+                [f"معرّف سجل المصدر الداخلي: {question.get('id') or question.get('record_id')}."]
+                if question.get("id") is not None or question.get("record_id") is not None
+                else []
+            ),
+            *(
+                [f"ترتيب السؤال في الصفحة بحسب المصدر: {question.get('question_order')}."]
+                if question.get("question_order") is not None
+                else []
+            ),
             f"المصدر: {book_name}.",
             f"الموقع: {location}.",
             f"القسم: {section_label}.",
@@ -1496,7 +1965,9 @@ def build_source_context(
             if passage_key not in seen_passages:
                 seen_passages.add(passage_key)
                 passage_title = question.get("passage_title") or section_name or "عنوان غير مسجل"
-                if item_kind == "passage":
+                if item_kind == "passage" and match_origin == "preceding_section_header":
+                    passage_label = f"نص قطعة مرشحة للقسم نفسه دون ربط مباشر بالسؤال ({passage_title}):"
+                elif item_kind == "passage":
                     passage_label = f"نص القطعة المستقلة ({passage_title}):"
                 elif match_origin in ("same_source_page_passage", "source_page_raw_passage"):
                     passage_label = f"نص القطعة/القطع المستخرج من صفحة السؤال ({passage_title}):"

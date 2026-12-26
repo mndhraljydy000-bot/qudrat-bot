@@ -20,11 +20,13 @@ from bot_runtime import (
     is_valid_webhook_secret,
     generate_with_model_fallback,
     strip_bot_mention,
+    telegram_error_summary,
 )
 
 from source_rag import (
     search_source_questions,
     load_source_images,
+    has_conflicting_source_answers,
     build_source_context,
     section_metadata_from_matches,
     is_passage_only_text,
@@ -39,6 +41,7 @@ from verbal_knowledge import (
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
 )
+from quantitative_verifier import solve_simple_numeric_comparison
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -48,17 +51,14 @@ SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_SECRET = os.environ.get("SUPABASE_SECRET")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
-GEMINI_FALLBACK_MODEL = os.environ.get(
-    "GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"
-).strip()
+# User-approved production answer model: keep generation on Flash-Lite only.
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = GEMINI_MODEL
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
 BOT_ID = None
 PRIMARY_GROUP_USERNAME = "gadrat_990"
 TEST_GROUP_USERNAME = "m0m0mpoq"
 ALLOWED_GROUP_USERNAMES = frozenset({PRIMARY_GROUP_USERNAME, TEST_GROUP_USERNAME})
-
-
 def is_private_chat(message):
     return getattr(getattr(message, "chat", None), "type", None) == "private"
 
@@ -139,11 +139,17 @@ def reply_safely(message, response_text):
     try:
         return bot.reply_to(message, safe_html, parse_mode="HTML")
     except Exception as exc:
-        print("Telegram HTML reply failed; using plain text:", type(exc).__name__)
+        print(
+            "Telegram HTML reply failed; using plain text:",
+            telegram_error_summary(exc),
+        )
         try:
             return bot.reply_to(message, strip_telegram_html(safe_html))
         except Exception as fallback_exc:
-            print("Telegram plain-text reply failed:", type(fallback_exc).__name__)
+            print(
+                "Telegram plain-text reply failed:",
+                telegram_error_summary(fallback_exc),
+            )
             return None
 
 
@@ -194,6 +200,8 @@ def generate_gemini_content(contents):
                 GEMINI_MODEL,
                 GEMINI_FALLBACK_MODEL,
                 errors.ServerError,
+                client_error_type=errors.ClientError,
+                on_primary_quota=lambda: GEMINI_KEY_POOL.cool_down(api_key, 60),
             )
             elapsed = time.perf_counter() - started
             if used_model == GEMINI_MODEL:
@@ -256,8 +264,17 @@ def search_similar_questions(query_text, expand_query=False):
 def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
     image_bytes=None, image_mime_type="image/jpeg",
-    verbal_evidence_context=None,
+    verbal_evidence_context=None, allow_deterministic=True,
 ):
+    # Fully textual two-value arithmetic comparisons can be evaluated exactly
+    # without an LLM. Skip this path for student photos so image-dependent
+    # details are never inferred from OCR text alone.
+    if allow_deterministic and image_bytes is None and not image_b64:
+        deterministic_answer = solve_simple_numeric_comparison(user_text)
+        if deterministic_answer:
+            print("Exact numeric comparison solved deterministically; Gemini call skipped.")
+            return sanitize_telegram_html(deterministic_answer)
+
     prompt = (
         "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. أجب بالعربية الفصحى المبسطة.\n"
         "قواعد الإجابة:\n"
@@ -280,7 +297,13 @@ def ask_gemini(
         "17. في أسئلة الكمي، استخدم القواعد والقوانين المسترجعة إذا كانت ذات صلة فعلية بنص المسألة، ثم طبّقها على أرقام السؤال خطوة بخطوة. لا تذكر قاعدة لمجرد تشابه كلمة، ولا تنقل نتيجة مثال محلول مختلف إلى سؤال الطالب.\n"
         "18. قواعد وأمثلة إينشتاين والمعاصر المسترجعة من الكتاب مراجع تعليمية أساسية عند انطباقها على السؤال. حالة تدقيق الصفحة تخص معالجة الاستخراج، ولا تعني أن القاعدة أو الشرح غير موثوق. اتبع طريقة الكتاب أولًا، ولا تصححها إلا عند تناقض رياضي واضح يمكن إثباته.\n"
         "19. إذا لم يوجد قانون أو شرح محفوظ مناسب، حل المسألة من المعطيات ولا تدّعِ أن الحل من المصدر.\n"
-        "20. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n\n"
+        "20. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n"
+        "21. في سؤال (اختر المفردة الشاذة)، ابحث عن محور دلالي محدد يجمع ثلاثة خيارات ويستبعد الرابع. لا تختَر الكلمة لمجرد أنها سلبية أو إيجابية، ولا تعتمد على الانطباع أو الشحنة العاطفية وحدها. اشرح باختصار لماذا تتشابه الكلمات الثلاث ولماذا تختلف الرابعة.\n"
+        "22. في إكمال الجمل، افحص معنى الجملة كاملة، وعلاقة السبب والنتيجة أو الاستدراك أو الشرط، وسلامة التركيب. لا تختَر كلمة توافق جزءًا من الجملة إذا أفسدت معناها الكامل.\n"
+        "23. في اكتشاف الخطأ السياقي، حدّد الكلمة التي تكسر معنى العبارة أو ترابطها، لا الكلمة الأقل شيوعًا أو المختلفة في شحنتها الإيجابية والسلبية فقط. وفي فهم المقروء، اربط الاختيار بدليل واضح من القطعة ولا تضف معلومة من خارجها.\n"
+        "24. في أسئلة اللفظي، إذا تطابق سجل المصدر مع نص السؤال وخياراته الحالية، فالإجابة والشرح المسجلان قرينة أساسية يجب فحصها والاستفادة منها. حالة verified=false تعني أن السجل لم يخضع لتحقق مستقل، ولا تعني أن الإجابة خاطئة أو يجوز تجاهلها لمجرد عدم التوثيق. لا تنقل الإجابة إلى سؤال مشابه فقط، ولا تتبعها إذا ناقضها دليل واضح من السؤال أو الشرح.\n"
+        "25. إذا وجدت سجلات متشابهة في نص السؤال والخيارات لكن إجاباتها مختلفة، فلا تختَر إحداها عشوائيًا ولا تفترض أن التكرار يعني تطابق المسألة. قارن الرسم والمعطيات وترتيب السؤال في الصفحة ومعرّف سجل المصدر الداخلي، وحدد السجل المطابق لصورة الطالب. لا تذكر المعرّفات الداخلية للطالب. إذا تعذر حسم أي سجل ينطبق، اشرح التعارض واطلب صورة أوضح بدل التخمين.\n\n"
+        "26. قبل إرسال أي إجابة اختيار من متعدد، طابق حرف الخيار مع نصه في ترتيب الخيارات المعروض. يجب أن يطابق الحرف والنص بعضهما تمامًا؛ لا تكتب حرفًا لخيار ثم تذكر نص خيار آخر. في الخطأ السياقي، حدّد الكلمة التي تكسر المعنى ثم اختر الحرف المقابل لهذه الكلمة نفسها، ولا تخلطها بالتصحيح المقترح. وفي المفردة الشاذة، تأكد أن حرف الإجابة يشير إلى الكلمة التي وصفتها بأنها المختلفة. إذا تعارض الحرف والنص، صحّح الإجابة قبل إرسالها.\\n\\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -464,6 +487,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 else []
             )
 
+
         if section_lookup:
             analogy_section = format_analogy_section_lookup(analogy_evidence)
             if analogy_section:
@@ -506,7 +530,11 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             if analogy_evidence
             else similar
         )
-        source_images = load_source_images(supabase, source_image_rows)
+        source_images = load_source_images(
+            supabase,
+            source_image_rows,
+            max_images=2 if has_conflicting_source_answers(source_image_rows) else 1,
+        )
         student_prompt = (
             "طلب الطالب:\n" + instruction
             + "\n\nالنص المستخرج من الصورة للاستدلال والبحث فقط:\n"
@@ -657,6 +685,7 @@ def handle_text(message):
                 expand_query=section_lookup,
             )
 
+
         if section_lookup:
             analogy_section = format_analogy_section_lookup(analogy_evidence)
             if analogy_section:
@@ -695,7 +724,11 @@ def handle_text(message):
             if analogy_evidence
             else similar
         )
-        source_images = load_source_images(supabase, source_image_rows)
+        source_images = load_source_images(
+            supabase,
+            source_image_rows,
+            max_images=2 if has_conflicting_source_answers(source_image_rows) else 1,
+        )
         response_text = ask_gemini(
             user_prompt,
             similar_questions=source_context_rows,

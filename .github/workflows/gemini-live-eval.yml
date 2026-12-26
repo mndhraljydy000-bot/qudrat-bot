@@ -75,5 +75,6 @@ jobs:
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_MODEL: gemini-3.5-flash-lite
           GEMINI_FALLBACK_MODEL: gemini-3.5-flash-lite
+          GEMINI_FREE_TIER_CONFIRMED: "true"
           PYTHONUNBUFFERED: "1"
         run: python scripts/gemini_live_eval.py

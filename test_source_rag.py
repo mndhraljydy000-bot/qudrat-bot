@@ -1,5 +1,6 @@
 import threading
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 from source_rag import (
@@ -7,13 +8,16 @@ from source_rag import (
     build_source_context,
     clear_source_image_cache,
     load_source_images,
+    has_conflicting_source_answers,
     search_source_questions,
+    _attach_missing_verbal_section_passages,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
     section_metadata_from_matches,
     search_verbal_passage_sections,
     is_passage_only_text,
     _fallback_search_queries,
+    _execute_source_search_rpc,
 )
 
 
@@ -205,8 +209,279 @@ class SourceRagTests(unittest.TestCase):
     def setUp(self):
         clear_source_image_cache()
 
+    def test_exact_open_answer_math_lookup_recovers_short_equation_before_broad_search(self):
+        question_row = {
+            "id": 317,
+            "question_text": "س / 2 = 12",
+            "options": [],
+            "stored_answer": "24",
+            "category": "quantitative",
+            "subcategory": "algebra",
+            "explanation": "∴ س = 2 × 12 = 24",
+            "verified": False,
+            "needs_image": False,
+            "source_file": "einstein_p050.json",
+            "source_page_id": 226,
+            "passage_id": None,
+            "section_id": None,
+            "question_order": None,
+            "item_kind": None,
+            "incomplete": False,
+            "incomplete_reason": None,
+            "answer_selection_method": None,
+        }
+        page_row = {
+            "id": 226,
+            "source_code": "einstein",
+            "scan_page": 50,
+            "printed_page_label": None,
+            "image_storage_path": "einstein/einstein_p050.png",
+            "audit_status": "needs_review",
+        }
+        client = FakeTableSupabase(
+            [],
+            {"questions": [question_row], "source_pages": [page_row]},
+        )
+
+        rows = search_source_questions(client, "س / 2 = 12", 5)
+
+        self.assertEqual([row["id"] for row in rows], [317])
+        self.assertEqual(rows[0]["stored_answer"], "24")
+        self.assertEqual(rows[0]["explanation"], "∴ س = 2 × 12 = 24")
+        self.assertEqual(rows[0]["source_code"], "einstein")
+        self.assertEqual(rows[0]["scan_page"], 50)
+        self.assertEqual(rows[0]["page_audit_status"], "needs_review")
+        self.assertEqual(rows[0]["match_origin"], "exact_question_text")
+        self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
+        self.assertIsNone(client.args)
+
+    def test_exact_open_answer_math_lookup_never_promotes_multiple_choice_records(self):
+        question_row = {
+            "id": 318,
+            "question_text": "س / 2 = 12",
+            "options": ["أ) 12", "ب) 24"],
+            "stored_answer": "ب",
+            "source_page_id": 226,
+            "incomplete": False,
+        }
+        page_row = {
+            "id": 226,
+            "source_code": "einstein",
+            "scan_page": 50,
+            "printed_page_label": None,
+            "image_storage_path": "einstein/einstein_p050.png",
+            "audit_status": "needs_review",
+        }
+        client = FakeTableSupabase(
+            [],
+            {"questions": [question_row], "source_pages": [page_row]},
+        )
+
+        rows = search_source_questions(client, "س / 2 = 12", 5)
+
+        self.assertEqual(rows, [])
+        self.assertEqual(
+            client.args[0],
+            "search_qudrat_questions_for_sources_v2",
+        )
+
+    def test_text_search_adds_only_verbal_passages_from_the_exact_question_section(self):
+        row = question(
+            "ihab_verbal",
+            id=101,
+            question_text="ماذا ينتج عن الأعراف السيئة",
+            subcategory="reading_comprehension",
+            section_name="الأعراف المجتمعية",
+            section_number=18,
+            section_id=281,
+            item_kind="practice_question",
+        )
+        passage = {
+            "id": 101,
+            "source_code": "ihab_verbal",
+            "source_page_id": 380,
+            "scan_page": 58,
+            "section_id": None,
+            "section_name": "الأعراف المجتمعية",
+            "section_number": 18,
+            "passage_id": 101,
+            "passage_title": "الأعراف المجتمعية",
+            "passage_text": (
+                "الأعراف المجتمعية الجيدة لها تأثير إيجابي على الأفراد. "
+                "عدم الالتزام بالعادات الدينية والأعراف المجتمعية من المخاطر السلوكية."
+            ),
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "section_match_priority": 1,
+            "passage_match_score": 0.75,
+        }
+        query = (
+            "نص القطعة: الأعراف المجتمعية الجيدة لها تأثير إيجابي على الأفراد "
+            "السؤال: ماذا ينتج عن الأعراف السيئة"
+        )
+        client = FakeSupabase([row])
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[passage],
+        ) as passage_search:
+            rows = search_source_questions(client, query, 5)
+
+        self.assertTrue(
+            any(item.get("item_kind") == "passage" for item in rows)
+        )
+        question_rows = [item for item in rows if item.get("id") == 101 and item.get("item_kind") != "passage"]
+        passage_rows = [item for item in rows if item.get("item_kind") == "passage"]
+        self.assertTrue(question_rows)
+        self.assertTrue(passage_rows)
+        self.assertEqual(question_rows[0]["stored_answer"], "أ")
+        self.assertEqual(passage_rows[0]["passage_text"], passage["passage_text"])
+        passage_search.assert_called_once()
+
+    def test_exact_text_match_also_recovers_its_same_section_passage(self):
+        row = question(
+            "ihab_verbal",
+            id=121,
+            question_text="ماذا ينتج عن الأعراف السيئة",
+            subcategory="reading_comprehension",
+            section_name="الأعراف المجتمعية",
+            section_number=18,
+            section_id=281,
+            item_kind="practice_question",
+        )
+        passage = {
+            "id": 121,
+            "source_code": "ihab_verbal",
+            "source_page_id": 380,
+            "scan_page": 58,
+            "section_id": None,
+            "section_name": "الأعراف المجتمعية",
+            "section_number": 18,
+            "passage_id": 121,
+            "passage_title": "الأعراف المجتمعية",
+            "passage_text": "الأعراف المجتمعية الجيدة لها تأثير إيجابي.",
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "section_match_priority": 1,
+            "passage_match_score": 0.75,
+        }
+        client = FakeSupabase([row])
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[passage],
+        ) as passage_search:
+            rows = search_source_questions(
+                client,
+                "ماذا ينتج عن الأعراف السيئة",
+                5,
+            )
+
+        self.assertTrue(any(item.get("item_kind") == "passage" for item in rows))
+        self.assertTrue(any(item.get("item_kind") != "passage" for item in rows))
+        passage_search.assert_called_once()
+
+    def test_section_passage_is_not_truncated_when_question_results_fill_limit(self):
+        row = question(
+            "ihab_verbal",
+            id=130,
+            question_text="سؤال ضمن قسم محدد",
+            subcategory="reading_comprehension",
+            section_name="عنوان القسم",
+            section_number=21,
+            section_id=300,
+        )
+        extra_rows = [
+            question(
+                "ihab_verbal",
+                id=131 + index,
+                question_text=f"سؤال آخر {index}",
+                subcategory="reading_comprehension",
+                section_name="عنوان القسم",
+                section_number=21,
+                section_id=300,
+            )
+            for index in range(7)
+        ]
+        passage = {
+            "id": 130,
+            "source_code": "ihab_verbal",
+            "source_page_id": 500,
+            "scan_page": 99,
+            "section_name": "عنوان القسم",
+            "section_number": 21,
+            "passage_id": 999,
+            "passage_title": "عنوان القسم",
+            "passage_text": "نص القطعة المرتبطة بالقسم.",
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "passage_match_score": 0.8,
+        }
+        rows = [row, *extra_rows]
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[passage],
+        ):
+            output = _attach_missing_verbal_section_passages(
+                FakeSupabase([]),
+                "سؤال ضمن قسم محدد",
+                rows,
+                8,
+            )
+        self.assertEqual(len(output), 8)
+        self.assertEqual(output[-1]["item_kind"], "passage")
+        self.assertEqual(output[-1]["passage_id"], 999)
+
+    def test_text_search_does_not_add_passage_from_a_different_section(self):
+        row = question(
+            "ihab_verbal",
+            id=111,
+            question_text="سؤال عن النص",
+            subcategory="reading_comprehension",
+            section_name="الأعراف المجتمعية",
+            section_number=18,
+            section_id=281,
+        )
+        wrong_passage = {
+            "id": 111,
+            "source_code": "ihab_verbal",
+            "source_page_id": 390,
+            "scan_page": 70,
+            "section_id": None,
+            "section_name": "المدينة المنورة",
+            "section_number": 25,
+            "passage_id": 111,
+            "passage_title": "المدينة المنورة",
+            "passage_text": "نص عن مهرجان الثقافات والشعوب.",
+            "question_text": None,
+            "options": None,
+            "item_kind": "passage",
+            "match_origin": "preceding_section_header",
+            "section_match_priority": 1,
+            "passage_match_score": 0.9,
+        }
+        query = "عنوان عام :: سؤال عن النص"
+        client = FakeSupabase([row])
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[wrong_passage],
+        ) as passage_search:
+            rows = search_source_questions(client, query, 5)
+
+        self.assertFalse(any(item.get("item_kind") == "passage" for item in rows))
+        passage_search.assert_called_once()
+
     def test_search_uses_v2_rpc_and_enables_all_sources(self):
-        client = FakeSupabase([question("ihab_verbal")])
+        client = FakeSupabase([
+            question("ihab_verbal", question_text="نص السؤال")
+        ])
         rows = search_source_questions(client, "نص السؤال", 5)
 
         self.assertEqual(len(rows), 1)
@@ -218,36 +493,56 @@ class SourceRagTests(unittest.TestCase):
     def test_search_falls_back_to_heading_when_full_ocr_has_no_match(self):
         row = question(
             "ihab_verbal",
+            id=711,
             section_name="البرق و فوائد الشجر",
             section_number=5,
+            question_text="فوائد الشجر تمد الأشجار الناس بالغذاء",
             passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء.",
             match_origin="page_passage",
         )
+        query = "فوائد الشجر :: تمد الأشجار الناس بالغذاء والألياف والعقاقير"
+        candidates = [query, *_fallback_search_queries(query, max_candidates=4)]
+        responses = {
+            ("search_qudrat_questions_for_sources_v2", candidate): []
+            for candidate in candidates
+        }
+        if len(candidates) > 1:
+            responses[("search_qudrat_questions_for_sources_v2", candidates[1])] = [row]
+        client = ConcurrentSearchClient(responses)
+        rows = search_source_questions(client, query, 5)
 
-        class SequentialClient:
-            def __init__(self):
-                self.responses = [[], [row]]
-                self.calls = []
-                self.current_rows = []
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], row["id"])
+        self.assertEqual(rows[0]["retrieval_match_score"], 1.0)
+        self.assertEqual(len(client.calls), len(candidates))
+        self.assertEqual(client.calls[0][1]["query_text"], query)
 
-            def rpc(self, name, args):
-                self.calls.append((name, args))
-                self.current_rows = self.responses.pop(0)
-                return self
-
-            def execute(self):
-                return SimpleNamespace(data=self.current_rows)
-
-        client = SequentialClient()
-        rows = search_source_questions(
-            client,
-            "فوائد الشجر :: تمد الأشجار الناس بالغذاء والألياف والعقاقير",
-            5,
+    def test_low_confidence_direct_hit_is_reranked_by_fragment_evidence(self):
+        weak = question(
+            "muaser",
+            id=101,
+            question_text="سؤال آخر لا يتعلق بالعبارة",
         )
+        strong = question(
+            "muaser",
+            id=102,
+            question_text="الكلمات المميزة الصحيحة",
+        )
+        query = "عنوان عام :: الكلمات المميزة الصحيحة"
+        candidates = [query, *_fallback_search_queries(query, max_candidates=4)]
+        responses = {
+            ("search_qudrat_questions_for_sources_v2", candidate): []
+            for candidate in candidates
+        }
+        if len(candidates) > 1:
+            responses[("search_qudrat_questions_for_sources_v2", candidates[1])] = [weak]
+        if len(candidates) > 2:
+            responses[("search_qudrat_questions_for_sources_v2", candidates[2])] = [strong]
+        client = ConcurrentSearchClient(responses)
+        rows = search_source_questions(client, query, 5)
 
-        self.assertEqual(rows, [row])
-        self.assertEqual(len(client.calls), 2)
-        self.assertEqual(client.calls[1][1]["query_text"], "فوائد الشجر")
+        self.assertEqual([row["id"] for row in rows], [102])
+        self.assertEqual(len(client.calls), len(candidates))
 
     def test_photo_search_prefers_the_section_supported_by_body_fragments(self):
         wrong_next_section = question(
@@ -1091,6 +1386,56 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(client.storage.paths, ["einstein/einstein_p010.png"])
         self.assertEqual(images[0]["book_name"], "إينشتاين")
 
+    def test_conflicting_duplicate_answers_are_detected_only_with_distinct_source_images(self):
+        first = question(
+            "einstein",
+            id=683,
+            scan_page=12,
+            image_storage_path="einstein/einstein_p012.png",
+            question_text="ما قيمة س؟",
+            options=["٥", "٦", "٧", "٨"],
+            stored_answer="أ",
+        )
+        second = question(
+            "einstein",
+            id=684,
+            scan_page=13,
+            image_storage_path="einstein/einstein_p013.png",
+            question_text="ما قيمة س؟",
+            options=["٥", "٦", "٧", "٨"],
+            stored_answer="ب",
+        )
+        self.assertTrue(has_conflicting_source_answers([first, second]))
+        self.assertFalse(has_conflicting_source_answers([first, first]))
+        self.assertFalse(
+            has_conflicting_source_answers([
+                first,
+                question(
+                    "einstein",
+                    id=685,
+                    scan_page=13,
+                    question_text="سؤال مختلف",
+                    options=["٥", "٦", "٧", "٨"],
+                    stored_answer="ب",
+                ),
+            ])
+        )
+
+    def test_conflicting_source_records_load_two_page_images_when_requested(self):
+        first = question(
+            "einstein", scan_page=12, image_storage_path="einstein/einstein_p012.png"
+        )
+        second = question(
+            "einstein", scan_page=13, image_storage_path="einstein/einstein_p013.png"
+        )
+        client = FakeSupabase([first, second])
+        images = load_source_images(client, [first, second], max_images=2)
+        self.assertEqual(len(images), 2)
+        self.assertEqual(
+            client.storage.paths,
+            ["einstein/einstein_p012.png", "einstein/einstein_p013.png"],
+        )
+
     def test_verbal_source_uses_passage_text_and_not_source_image_download(self):
         row = question(
             "ihab_verbal",
@@ -1142,6 +1487,22 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("غير موثقة", context)
         self.assertIn("نوع العنصر غير محدد", context)
 
+    def test_unverified_verbal_answer_is_a_source_clue_not_automatically_rejected(self):
+        row = question(
+            "ihab_verbal",
+            question_text="اختر المفردة الشاذة:",
+            options=["نشاط", "خمول", "هدوء", "اقتدار"],
+            stored_answer="اقتدار",
+            explanation="الأولى والثانية والثالثة حالات مؤقتة، أما اقتدار فصفة قدرة.",
+            verified=False,
+            match_origin="question_or_options",
+        )
+        context = build_source_context([row])
+        self.assertIn("غير موثقة بشكل مستقل", context)
+        self.assertIn("عند تطابق السؤال والخيارات الحالية", context)
+        self.assertIn("الإجابة المسجلة في المصدر: اقتدار", context)
+        self.assertNotIn("لا تعتمد عليها كحقيقة", context)
+
     def test_context_deduplicates_repeated_passage_text(self):
         passage = "هذا نص واحد يجب ألا يتكرر."
         rows = [
@@ -1150,6 +1511,23 @@ class SourceRagTests(unittest.TestCase):
         ]
         context = build_source_context(rows)
         self.assertEqual(context.count(passage), 1)
+
+    def test_context_includes_internal_id_and_question_order_for_disambiguation(self):
+        row = question(
+            "einstein",
+            id=683,
+            question_order=4,
+            source_page_id=283,
+            scan_page=107,
+            question_text="أوجد قيمة س",
+            options=["30", "40", "50", "60"],
+            stored_answer="50",
+            explanation="شرح السؤال الرابع في الصفحة.",
+        )
+        context = build_source_context([row])
+        self.assertIn("معرّف سجل المصدر الداخلي: 683", context)
+        self.assertIn("ترتيب السؤال في الصفحة بحسب المصدر: 4", context)
+        self.assertIn("شرح السؤال الرابع في الصفحة", context)
 
     def test_context_labels_quantitative_sources(self):
         row = question("muaser", scan_page=13)
@@ -1198,6 +1576,61 @@ class SourceRagTests(unittest.TestCase):
 
     def test_context_empty_result_is_explicit(self):
         self.assertIn("لا توجد نتائج", build_source_context([]))
+
+
+    def test_direct_question_search_retries_one_transient_transport_failure(self):
+        class RemoteProtocolError(Exception):
+            pass
+
+        row = question("einstein", id=9180)
+
+        class FlakyClient:
+            def __init__(self):
+                self.calls = 0
+
+            def rpc(self, name, args):
+                self.name = name
+                self.args = args
+                return self
+
+            def execute(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RemoteProtocolError("connection closed before response")
+                return SimpleNamespace(data=[row])
+
+        client = FlakyClient()
+        rows = search_source_questions(client, "نص سؤال تجريبي", 5)
+
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(client.name, "search_qudrat_questions_for_sources_v2")
+        self.assertEqual(rows[0]["id"], 9180)
+
+    def test_source_rpc_does_not_retry_non_transient_errors(self):
+        class BadRequestError(Exception):
+            pass
+
+        class FailingClient:
+            def __init__(self):
+                self.calls = 0
+
+            def rpc(self, name, args):
+                return self
+
+            def execute(self):
+                self.calls += 1
+                raise BadRequestError("invalid query")
+
+        client = FailingClient()
+        with self.assertRaises(BadRequestError):
+            _execute_source_search_rpc(
+                client,
+                "نص السؤال",
+                "search_qudrat_questions_for_sources_v2",
+                ["einstein"],
+                5,
+            )
+        self.assertEqual(client.calls, 1)
 
 
 if __name__ == "__main__":

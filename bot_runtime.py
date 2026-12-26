@@ -16,14 +16,43 @@ _ALLOWED_TAGS = frozenset({
 _TRANSIENT_GEMINI_SERVER_CODES = frozenset({500, 502, 503, 504, 529})
 
 
+def telegram_error_summary(error: Any, max_description_chars: int = 180) -> str:
+    """Return a compact Telegram API diagnostic without logging message text or request URLs."""
+    error_name = type(error).__name__
+    code = getattr(error, "error_code", None)
+    if code is None:
+        response = getattr(error, "response", None)
+        code = getattr(response, "status_code", None)
+
+    description = getattr(error, "description", None)
+    if description is not None:
+        description = re.sub(r"\s+", " ", str(description)).strip()
+        description = re.sub(
+            r"(?i)\b\d{7,}:[A-Za-z0-9_-]{20,}\b",
+            "[redacted]",
+            description,
+        )
+        description = description[:max(0, int(max_description_chars))]
+
+    parts = [error_name]
+    if code is not None:
+        parts.append(f"code={code}")
+    if description:
+        parts.append(f"description={description}")
+    return " ".join(parts)
+
+
 def generate_with_model_fallback(
     models: Any,
     contents: Any,
     primary_model: str,
     fallback_model: str,
     server_error_type: Any,
+    client_error_type: Any = None,
+    on_primary_quota: Any = None,
 ) -> tuple[Any, str]:
-    """Retry a transient primary-model server failure once on a fallback model."""
+    """Retry transient server errors and primary-model 429s on one fallback."""
+    can_fallback = bool(fallback_model and fallback_model != primary_model)
     try:
         return (
             models.generate_content(model=primary_model, contents=contents),
@@ -32,8 +61,7 @@ def generate_with_model_fallback(
     except server_error_type as exc:
         if (
             getattr(exc, "code", None) not in _TRANSIENT_GEMINI_SERVER_CODES
-            or not fallback_model
-            or fallback_model == primary_model
+            or not can_fallback
         ):
             raise
 
@@ -41,18 +69,33 @@ def generate_with_model_fallback(
             f"Gemini primary model {primary_model} returned server error "
             f"({getattr(exc, 'code', 'unknown')}); trying fallback {fallback_model}."
         )
-        try:
-            response = models.generate_content(
-                model=fallback_model,
-                contents=contents,
-            )
-        except server_error_type as fallback_exc:
-            print(
-                f"Gemini fallback model {fallback_model} returned server error "
-                f"({getattr(fallback_exc, 'code', 'unknown')})."
-            )
+    except Exception as exc:
+        is_quota_error = (
+            client_error_type is not None
+            and isinstance(exc, client_error_type)
+            and getattr(exc, "code", None) == 429
+        )
+        if not is_quota_error or not can_fallback:
             raise
-        return response, fallback_model
+        if callable(on_primary_quota):
+            on_primary_quota()
+        print(
+            f"Gemini primary model {primary_model} reached quota (429); "
+            f"trying fallback {fallback_model} on the same project."
+        )
+
+    try:
+        response = models.generate_content(
+            model=fallback_model,
+            contents=contents,
+        )
+    except server_error_type as fallback_exc:
+        print(
+            f"Gemini fallback model {fallback_model} returned server error "
+            f"({getattr(fallback_exc, 'code', 'unknown')})."
+        )
+        raise
+    return response, fallback_model
 
 
 class _SafeTelegramHTML(HTMLParser):
