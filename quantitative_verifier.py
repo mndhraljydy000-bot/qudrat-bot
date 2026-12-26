@@ -456,10 +456,15 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
             if left_var == numerator_name and right_var == denominator_name:
                 source_numerator = right_coefficient
                 source_denominator = left_coefficient
-                source_equation = (
-                    f"{_format_fraction(left_coefficient)}{left_var} = "
-                    f"{_format_fraction(right_coefficient)}{right_var}"
+                left_term = (
+                    ("" if left_coefficient == 1 else _format_fraction(left_coefficient))
+                    + left_var
                 )
+                right_term = (
+                    ("" if right_coefficient == 1 else _format_fraction(right_coefficient))
+                    + right_var
+                )
+                source_equation = f"{left_term} = {right_term}"
                 break
             if left_var == denominator_name and right_var == numerator_name:
                 source_numerator = left_coefficient
@@ -518,7 +523,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
             expression_fractions,
             [" = "] + [" × "] * (len(expression_fractions) - 2),
         )
-        if len(factor_relationships) >= 2
+        if len(factor_relationships) >= 1
         else ratio_display
     )
 
