@@ -272,6 +272,13 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertNotIn(r"\frac", result)
         self.assertNotIn("$", result)
 
+    def test_pre_fraction_columns_keep_spacing_and_line_breaks(self):
+        source = "النسب:\n<pre> 16     24\n──── = ────\n 24     36</pre>\nانتهى."
+        result = normalize_math_output_for_telegram(source)
+        self.assertIn("<pre> 16     24\n──── = ────\n 24     36</pre>", result)
+        self.assertIn("النسب:", result)
+        self.assertIn("انتهى.", result)
+
     def test_latex_text_and_bold_wrappers_are_unwrapped(self):
         result = normalize_math_output_for_telegram(
             r"\mathbf{٨} \times \text{س} \div \mathrm{٢}"
