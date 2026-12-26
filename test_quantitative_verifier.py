@@ -244,6 +244,11 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("الإجابة الصحيحة: ج) 20 سم", result)
         self.assertIn("ب ↔ أ", result)
         self.assertIn("ج ↔ د", result)
+        self.assertIn("أ ب ↔ أ ج", result)
+        self.assertIn("أ ج ↔ ج د", result)
+        self.assertIn("ب ج ↔ أ د", result)
+        self.assertIn("<pre>", result)
+        self.assertIn("س = 30 × 2 ÷ 3 = 20 سم", result)
         self.assertNotIn("28.8", result)
 
     def test_triangle_similarity_rejects_inconsistent_known_side_ratios(self):
@@ -267,9 +272,12 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
         self.assertIn("الإجابة الصحيحة: أ) 1", result)
-        self.assertIn("ك ÷ م = 2", result)
-        self.assertIn("ن ÷ ل = 1/2", result)
+        self.assertIn("<pre>", result)
+        self.assertIn("ك", result)
+        self.assertIn("ن", result)
         self.assertIn("(ك × ن) ÷ (ل × م)", result)
+        self.assertIn("2  ×  1", result)
+        self.assertIn("1  ×  2", result)
 
     def test_triangle_similarity_supports_contiguous_latin_vertex_labels(self):
         question = (
