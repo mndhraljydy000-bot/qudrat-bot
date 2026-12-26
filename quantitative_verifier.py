@@ -717,19 +717,41 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
     first_label = "، ".join(
         f"{vertex} ↔ {vertex_map[vertex]}" for vertex in triangles[0]
     )
-    ratio = _format_fraction(scale)
+    ratio_first_to_second = Fraction(1, 1) / scale
+    ratio_numerator = str(ratio_first_to_second.numerator)
+    ratio_denominator = str(ratio_first_to_second.denominator)
     answer_text = _format_fraction(answer)
-    label_text = (
-        f"{option_matches[0]}) " if option_matches else ""
-    )
-    known_pair_text = "، ".join(
-        f"{''.join(first_side)} ↔ {''.join(second_side)} ({_format_fraction(first_length)} ↔ {_format_fraction(second_length)})"
+    label_text = f"{option_matches[0]}) " if option_matches else ""
+    side_pair_lines = [
+        f"- {''.join(first_side)} ↔ {''.join(second_side)}: "
+        f"{_format_fraction(first_length)} ↔ {_format_fraction(second_length)}"
         for first_side, second_side, first_length, second_length in side_pairs
+    ]
+    side_pair_lines.append(
+        f"- {''.join(requested_side)} ↔ {''.join(corresponding_side)}: "
+        f"س ↔ {_format_fraction(corresponding_length)}"
     )
+    ratio_fractions = [
+        ( _format_fraction(first_length), _format_fraction(second_length) )
+        for _, _, first_length, second_length in side_pairs
+    ]
+    ratio_fractions.extend([
+        ("س", _format_fraction(corresponding_length)),
+        (ratio_numerator, ratio_denominator),
+    ])
+    ratio_block = _stacked_fraction_block(ratio_fractions)
     return (
         f"الإجابة الصحيحة: {label_text}{answer_text} سم.\n"
-        f"أولًا نطابق الرؤوس من الزوايا المتساوية: {first_label}.\n"
-        f"الأضلاع المتناظرة المعروفة تؤكد النسبة نفسها (المثلث الثاني ÷ الأول) = {ratio}: {known_pair_text}.\n"
-        f"الضلع {''.join(requested_side)} يقابل {''.join(corresponding_side)} وطوله {_format_fraction(corresponding_length)} سم.\n"
-        f"إذن طول {''.join(requested_side)} = {_format_fraction(corresponding_length)} ÷ {ratio} = {answer_text} سم."
+        f"1) مطابقة الرؤوس من الزوايا المتساوية: {first_label}.\n"
+        "2) الأضلاع المتناظرة، مرتبة حسب المطابقة لا حسب أطوالها:\n"
+        + "\n".join(side_pair_lines)
+        + "\n3) نكتب النسب بالترتيب نفسه (ضلع من الأول ÷ الضلع المناظر له في الثاني):\n"
+        + ratio_block
+        + "\n4) النسبة المشتركة = "
+        + f"{ratio_numerator}/{ratio_denominator}؛ لذلك:\n"
+        + _stacked_fraction_block([
+            ("س", _format_fraction(corresponding_length)),
+            (ratio_numerator, ratio_denominator),
+        ])
+        + f"\nس = {_format_fraction(corresponding_length)} × {ratio_numerator} ÷ {ratio_denominator} = {answer_text} سم."
     )
