@@ -277,8 +277,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("ك", result)
         self.assertIn("ن", result)
         self.assertIn("(ك × ن) ÷ (ل × م)", result)
-        self.assertIn("2  ×  1", result)
-        self.assertIn("1  ×  2", result)
+        # Multiplication signs now belong on the fraction-bar row only.
+        fraction_blocks = re.findall(r"<pre>(.*?)</pre>", result, flags=re.DOTALL)
+        self.assertIn("×", fraction_blocks[2].splitlines()[1])
+        self.assertIn("×", fraction_blocks[3].splitlines()[1])
         self.assertIn("1) من المعادلة ك = 2م نستنتج:", result)
         self.assertIn("2) من المعادلة 4ل = 8ن نستنتج:", result)
         self.assertIn("3) نعيد ترتيب التعبير المطلوب: (ك × ن) ÷ (ل × م)", result)
