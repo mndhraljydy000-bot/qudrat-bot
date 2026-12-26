@@ -2,7 +2,13 @@ import ast
 import unittest
 from pathlib import Path
 
-from quantitative_verifier import (\n    solve_simple_numeric_comparison,\n    solve_algebraic_chain_ratio,\n    solve_triangle_similarity_from_text,\n)\nfrom bot_runtime import normalize_math_output_for_telegram\n
+from quantitative_verifier import (
+    solve_simple_numeric_comparison,
+    solve_algebraic_chain_ratio,
+    solve_triangle_similarity_from_text,
+)
+from bot_runtime import normalize_math_output_for_telegram
+
 
 class NumericComparisonVerifierTests(unittest.TestCase):
     def setUp(self):
