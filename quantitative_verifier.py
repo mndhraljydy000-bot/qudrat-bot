@@ -199,3 +199,304 @@ def solve_simple_numeric_comparison(text: str) -> str | None:
         f"القيمة الأولى = {first_line[1]} = {_format_fraction(first_value)}\n"
         f"القيمة الثانية = {second_line[1]} = {_format_fraction(second_value)}"
     )
+
+
+def _read_latex_group(value: str, start: int) -> tuple[str, int] | None:
+    """Read one balanced {...} group without evaluating LaTeX."""
+    index = start
+    while index < len(value) and value[index].isspace():
+        index += 1
+    if index >= len(value) or value[index] != "{":
+        return None
+    depth = 0
+    begin = index + 1
+    for cursor in range(index, len(value)):
+        if value[cursor] == "{":
+            depth += 1
+        elif value[cursor] == "}":
+            depth -= 1
+            if depth == 0:
+                return value[begin:cursor], cursor + 1
+    return None
+
+
+def _strip_math_wrappers(value: str) -> str:
+    """Extract variable expressions from common text-wrapped LaTeX fractions."""
+    result = str(value or "")
+    wrapper = re.compile(r"\\(?:text|mathrm|mathbf|mathit)\s*\{([^{}]*)\}")
+    for _ in range(6):
+        updated = wrapper.sub(r"\1", result)
+        if updated == result:
+            break
+        result = updated
+    result = result.replace(r"\,", "").replace(r"\;", "").replace(r"\!", "")
+    result = result.replace(r"\left", "").replace(r"\right", "")
+    return result.strip()
+
+
+def solve_algebraic_chain_ratio(text: str) -> str | None:
+    """Solve a narrow, exact ratio of variables defined by an equality chain.
+
+    Supported shape: ك = ٢م = ٤ل = ٨ن, followed by a product ratio such as
+    (ك ن)/(ل م) or LaTeX \\frac{ك ن}{ل م}. Unsupported or ambiguous input
+    is deliberately passed to the language model instead of being guessed.
+    """
+    raw = str(text or "")
+    normalized = raw.translate(_DIGIT_TRANSLATION).replace("٫", ".")
+    variable = r"[A-Za-z\u0621-\u064A]"
+    term = rf"(?:\d+(?:\.\d+)?\s*)?{variable}"
+    chain_match = re.search(
+        rf"(?<![\w])(?P<chain>{term}(?:\s*=\s*{term}){{2,}})",
+        normalized,
+    )
+    if not chain_match:
+        return None
+
+    chain_terms = re.split(r"\s*=\s*", chain_match.group("chain"))
+    coefficients: dict[str, Fraction] = {}
+    display_terms: list[str] = []
+    for index, item in enumerate(chain_terms):
+        match = re.fullmatch(r"\s*(?:(\d+(?:\.\d+)?)\s*)?([A-Za-z\u0621-\u064A])\s*", item)
+        if not match:
+            return None
+        coefficient_text, variable_name = match.groups()
+        coefficient = Fraction(Decimal(coefficient_text or "1"))
+        if coefficient <= 0 or variable_name in coefficients:
+            return None
+        coefficients[variable_name] = coefficient
+        display_terms.append(variable_name if coefficient == 1 else f"{variable_name} = س ÷ {_format_fraction(coefficient)}")
+
+    fraction_match = re.search(r"\\(?:d?frac)\s*", normalized)
+    numerator_text = denominator_text = None
+    if fraction_match:
+        first_group = _read_latex_group(normalized, fraction_match.end())
+        if not first_group:
+            return None
+        numerator_text, after_numerator = first_group
+        second_group = _read_latex_group(normalized, after_numerator)
+        if not second_group:
+            return None
+        denominator_text, _ = second_group
+        numerator_text = _strip_math_wrappers(numerator_text)
+        denominator_text = _strip_math_wrappers(denominator_text)
+    else:
+        tail = normalized[chain_match.end():]
+        ratio_match = re.search(
+            rf"(?P<num>{variable}(?:[\s×*]+{variable})*)\s*/\s*"
+            rf"(?P<den>{variable}(?:[\s×*]+{variable})*)",
+            tail,
+        )
+        if not ratio_match:
+            return None
+        numerator_text = ratio_match.group("num")
+        denominator_text = ratio_match.group("den")
+
+    def read_variables(expression: str) -> list[str] | None:
+        compact = re.sub(r"[\s×*()]", "", expression)
+        found = re.findall(variable, compact)
+        if not found or "".join(found) != compact:
+            return None
+        if any(name not in coefficients for name in found):
+            return None
+        return found
+
+    numerator_variables = read_variables(numerator_text)
+    denominator_variables = read_variables(denominator_text)
+    if not numerator_variables or not denominator_variables:
+        return None
+    if len(numerator_variables) != len(denominator_variables):
+        return None
+
+    numerator_scale_denominator = Fraction(1)
+    denominator_scale_denominator = Fraction(1)
+    for name in numerator_variables:
+        numerator_scale_denominator *= coefficients[name]
+    for name in denominator_variables:
+        denominator_scale_denominator *= coefficients[name]
+    if numerator_scale_denominator == 0:
+        return None
+    result = denominator_scale_denominator / numerator_scale_denominator
+
+    numerator_display = " × ".join(numerator_variables)
+    denominator_display = " × ".join(denominator_variables)
+    power = "²" if len(numerator_variables) == 2 else f"^{len(numerator_variables)}"
+    numerator_constant = _format_fraction(numerator_scale_denominator)
+    denominator_constant = _format_fraction(denominator_scale_denominator)
+    numerator_work = f"س{power} ÷ {numerator_constant}"
+    denominator_work = f"س{power} ÷ {denominator_constant}"
+    ratio_display = f"({numerator_display}) ÷ ({denominator_display})"
+    answer = _format_fraction(result)
+
+    # Only attach an option letter when a unique explicit option matches.
+    option_matches = []
+    option_pattern = re.compile(
+        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*"
+        r"([0-9]+(?:\.[0-9]+)?)"
+    )
+    for label, option_value in option_pattern.findall(normalized):
+        try:
+            if Fraction(Decimal(option_value)) == result:
+                option_matches.append(label)
+        except (InvalidOperation, ValueError):
+            continue
+    if option_matches and len(set(option_matches)) != 1:
+        return None
+    answer_prefix = (
+        f"الإجابة الصحيحة: {option_matches[0]}) {answer}"
+        if option_matches else f"الإجابة: {answer}"
+    )
+    assignments = "، ".join(
+        f"{name} = س" if coefficients[name] == 1
+        else f"{name} = س ÷ {_format_fraction(coefficients[name])}"
+        for name in coefficients
+    )
+    return (
+        f"{answer_prefix}\n"
+        "نفرض أن القيمة المشتركة في سلسلة المساواة هي س.\n"
+        f"{assignments}.\n"
+        f"{ratio_display} = ({numerator_work}) ÷ ({denominator_work}) = {answer}.\n"
+        "وهكذا تُختصر قيمة س من البسط والمقام."
+    )
+
+
+def solve_triangle_similarity_from_text(text: str) -> str | None:
+    """Solve a textual two-triangle similarity problem from explicit angle labels.
+
+    Requires two named triangles, at least two explicitly equal angle labels
+    for correspondence, known side lengths, and an unambiguous requested side.
+    It checks all known corresponding side ratios for consistency.
+    """
+    raw = str(text or "").translate(_DIGIT_TRANSLATION).replace("٫", ".")
+    triangle_pattern = re.compile(
+        r"(?:في\s+)?المثلث\s+([ء-ي])\s+([ء-ي])\s+([ء-ي])\s*[:：]?",
+        re.IGNORECASE,
+    )
+    triangle_matches = list(triangle_pattern.finditer(raw))
+    if len(triangle_matches) != 2:
+        return None
+    triangles = [
+        tuple(match.group(i) for i in (1, 2, 3))
+        for match in triangle_matches
+    ]
+    if len(set(triangles[0])) != 3 or len(set(triangles[1])) != 3:
+        return None
+
+    segments = [
+        raw[triangle_matches[0].end():triangle_matches[1].start()],
+        raw[triangle_matches[1].end():],
+    ]
+    angle_pattern = re.compile(
+        r"الزاوية\s+([ء-ي](?:\s+[ء-ي]){0,2})\s*=\s*([A-Za-zء-ي])"
+    )
+    angle_maps: list[dict[str, str]] = []
+    for triangle, segment in zip(triangles, segments):
+        mapping: dict[str, str] = {}
+        for angle_text, tag in angle_pattern.findall(segment):
+            angle_vertices = angle_text.split()
+            vertex = angle_vertices[1] if len(angle_vertices) == 3 else angle_vertices[0]
+            if vertex not in triangle:
+                continue
+            if vertex in mapping and mapping[vertex] != tag:
+                return None
+            mapping[vertex] = tag
+        angle_maps.append(mapping)
+
+    first_angles, second_angles = angle_maps
+    vertex_map: dict[str, str] = {}
+    used_second_vertices: set[str] = set()
+    for first_vertex, tag in first_angles.items():
+        matches = [
+            vertex for vertex, other_tag in second_angles.items()
+            if other_tag == tag
+        ]
+        if len(matches) == 1:
+            second_vertex = matches[0]
+            if second_vertex in used_second_vertices:
+                return None
+            vertex_map[first_vertex] = second_vertex
+            used_second_vertices.add(second_vertex)
+    if len(vertex_map) < 2:
+        return None
+    if len(vertex_map) == 2:
+        first_remaining = [v for v in triangles[0] if v not in vertex_map]
+        second_remaining = [v for v in triangles[1] if v not in used_second_vertices]
+        if len(first_remaining) != 1 or len(second_remaining) != 1:
+            return None
+        vertex_map[first_remaining[0]] = second_remaining[0]
+    if len(vertex_map) != 3:
+        return None
+
+    side_pattern = re.compile(
+        rf"(?:طول\s*)?(?:الضلع\s*)?([ء-ي])\s+([ء-ي])\s*=\s*"
+        r"([0-9]+(?:\.[0-9]+)?)\s*(?:سم|سنتيمتر)?"
+    )
+    lengths: dict[tuple[str, str], Fraction] = {}
+    for first, second, value in side_pattern.findall(raw):
+        try:
+            lengths[tuple(sorted((first, second)))] = Fraction(Decimal(value))
+        except (InvalidOperation, ValueError):
+            return None
+
+    requested_match = re.search(
+        r"(?:أوجد|احسب|أوجد\s+طول|احسب\s+طول)[^.\n]{0,35}?"
+        r"(?:طول\s*)?(?:الضلع\s*)?([ء-ي])\s+([ء-ي])",
+        raw,
+    )
+    if not requested_match:
+        return None
+    requested_side = tuple(sorted(requested_match.groups()))
+    if requested_side[0] not in triangles[0] or requested_side[1] not in triangles[0]:
+        return None
+
+    def mapped_side(side: tuple[str, str]) -> tuple[str, str]:
+        return tuple(sorted((vertex_map[side[0]], vertex_map[side[1]])))
+
+    known_ratios: list[Fraction] = []
+    side_pairs = []
+    for first_side, first_length in lengths.items():
+        if first_side[0] not in triangles[0] or first_side[1] not in triangles[0]:
+            continue
+        other_side = mapped_side(first_side)
+        second_length = lengths.get(other_side)
+        if second_length is None or first_length == 0:
+            continue
+        known_ratios.append(second_length / first_length)
+        side_pairs.append((first_side, other_side, first_length, second_length))
+    if not known_ratios or any(value != known_ratios[0] for value in known_ratios[1:]):
+        return None
+    scale = known_ratios[0]
+    corresponding_side = mapped_side(requested_side)
+    corresponding_length = lengths.get(corresponding_side)
+    if corresponding_length is None or scale == 0:
+        return None
+    answer = corresponding_length / scale
+
+    option_matches = []
+    option_pattern = re.compile(
+        r"([أإآاابجدد])\s*[:).：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+    )
+    for label, value in option_pattern.findall(raw):
+        if Fraction(Decimal(value)) == answer:
+            option_matches.append(label)
+    if option_matches and len(set(option_matches)) != 1:
+        return None
+
+    first_label = "، ".join(
+        f"{vertex} ↔ {vertex_map[vertex]}" for vertex in triangles[0]
+    )
+    ratio = _format_fraction(scale)
+    answer_text = _format_fraction(answer)
+    label_text = (
+        f"{option_matches[0]}) " if option_matches else ""
+    )
+    known_pair_text = "، ".join(
+        f"{''.join(first_side)} ↔ {''.join(second_side)} ({_format_fraction(first_length)} ↔ {_format_fraction(second_length)})"
+        for first_side, second_side, first_length, second_length in side_pairs
+    )
+    return (
+        f"الإجابة الصحيحة: {label_text}{answer_text} سم.\n"
+        f"أولًا نطابق الرؤوس من الزوايا المتساوية: {first_label}.\n"
+        f"الأضلاع المتناظرة المعروفة تؤكد النسبة نفسها (المثلث الثاني ÷ الأول) = {ratio}: {known_pair_text}.\n"
+        f"الضلع {''.join(requested_side)} يقابل {''.join(corresponding_side)} وطوله {_format_fraction(corresponding_length)} سم.\n"
+        f"إذن طول {''.join(requested_side)} = {_format_fraction(corresponding_length)} ÷ {ratio} = {answer_text} سم."
+    )
