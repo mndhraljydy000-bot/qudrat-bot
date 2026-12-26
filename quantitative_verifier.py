@@ -115,6 +115,13 @@ def _eval_numeric_expression(expression: str) -> Fraction | None:
         return None
 
 
+def _format_ratio_fraction(value: Fraction) -> str:
+    """Keep terminating ratios as common fractions instead of decimal approximations."""
+    if value.denominator == 1:
+        return str(value.numerator)
+    return f"{value.numerator}/{value.denominator}"
+
+
 def _format_fraction(value: Fraction) -> str:
     denominator = value.denominator
     reduced = denominator
@@ -490,74 +497,34 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         if source_denominator == 0 or source_numerator / source_denominator != factor:
             return None
 
-        def ratio_cell(value: Fraction) -> str:
-            if value.denominator == 1:
-                return str(value.numerator)
-            return _format_fraction(value)
-
-        fractions = [
-            (numerator_name, denominator_name),
-            (ratio_cell(source_numerator), ratio_cell(source_denominator)),
-        ]
-        if source_numerator / source_denominator != factor:
-            fractions.append((str(factor.numerator), str(factor.denominator)))
-        elif (
-            source_numerator != factor.numerator
-            or source_denominator != factor.denominator
-        ):
-            fractions.append((str(factor.numerator), str(factor.denominator)))
-
-        equation_label = (
-            f"من المعادلة {source_equation} نستنتج:"
-            if source_equation
-            else f"من العلاقة بين {numerator_name} و{denominator_name} نستنتج:"
+        source_ratio = (
+            f"{_format_ratio_fraction(source_numerator)} ÷ "
+            f"{_format_ratio_fraction(source_denominator)}"
         )
+        equation_prefix = f"من المعادلة {source_equation}: " if source_equation else ""
         ratio_steps.append(
-            f"{step_number}) {equation_label}\n"
-            + _stacked_fraction_chain(
-                fractions,
-                [" = "] * (len(fractions) - 1),
-            )
+            f"{step_number}) {equation_prefix}"
+            f"{numerator_name} ÷ {denominator_name} = "
+            f"{source_ratio} = {_format_ratio_fraction(factor)}."
         )
 
     ratio_display = (
         f"({' × '.join(numerator_variables)}) ÷ "
         f"({' × '.join(denominator_variables)})"
     )
-    expression_fractions = [
-        (
-            "(" + " × ".join(numerator_variables) + ")",
-            "(" + " × ".join(denominator_variables) + ")",
-        )
-    ] + [
-        (numerator_name, denominator_name)
+    ratio_factors = [
+        f"({numerator_name} ÷ {denominator_name})"
         for numerator_name, denominator_name, _ in factor_relationships
     ]
-    expression_block = (
-        _stacked_fraction_chain(
-            expression_fractions,
-            [" = "] + [" × "] * (len(expression_fractions) - 2),
-        )
-        if len(factor_relationships) >= 1
-        else ratio_display
+    factor_product = " × ".join(
+        _format_ratio_fraction(factor)
+        for _, _, factor in factor_relationships
     )
-
-    product_block = _stacked_fraction_chain(
-        [
-            (str(factor.numerator), str(factor.denominator))
-            for _, _, factor in factor_relationships
-        ],
-        [" × "] * max(0, len(factor_relationships) - 1),
-    )
-
     return (
         f"{answer_prefix}\n"
         + "\n".join(ratio_steps)
-        + f"\n3) نعيد ترتيب التعبير المطلوب: {ratio_display}\n"
-        + expression_block
-        + "\n4) نعوض بالنسب المستخرجة:\n"
-        + product_block
-        + f"\n= {answer}."
+        + f"\n3) {ratio_display} = {' × '.join(ratio_factors)}."
+        + f"\n4) نعوّض: {factor_product} = {answer}."
     )
 
 
@@ -679,10 +646,10 @@ def solve_algebraic_chain_ratio(text: str) -> str | None:
     )
     return (
         f"{answer_prefix}\n"
-        "نفرض أن القيمة المشتركة في سلسلة المساواة هي س.\n"
+        "1) نفرض أن القيمة المشتركة في سلسلة المساواة هي س:\n"
         f"{assignments}.\n"
-        f"{ratio_display} = ({numerator_work}) ÷ ({denominator_work}) = {answer}.\n"
-        "وهكذا تُختصر قيمة س من البسط والمقام."
+        f"2) نعوّض في التعبير {ratio_display}: "
+        f"({numerator_work}) ÷ ({denominator_work}) = {answer}."
     )
 
 
@@ -812,41 +779,31 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
     first_label = "، ".join(
         f"{vertex} ↔ {vertex_map[vertex]}" for vertex in triangles[0]
     )
-    ratio_first_to_second = Fraction(1, 1) / scale
-    ratio_numerator = str(ratio_first_to_second.numerator)
-    ratio_denominator = str(ratio_first_to_second.denominator)
     answer_text = _format_fraction(answer)
     label_text = f"{option_matches[0]}) " if option_matches else ""
     side_pair_lines = [
-        f"- {''.join(first_side)} ↔ {''.join(second_side)}: "
-        f"{_format_fraction(first_length)} ↔ {_format_fraction(second_length)}"
+        f"{''.join(first_side)} ↔ {''.join(second_side)} "
+        f"({_format_fraction(first_length)} ↔ {_format_fraction(second_length)})"
         for first_side, second_side, first_length, second_length in side_pairs
     ]
     side_pair_lines.append(
-        f"- {''.join(requested_side)} ↔ {''.join(corresponding_side)}: "
-        f"س ↔ {_format_fraction(corresponding_length)}"
+        f"{''.join(requested_side)} ↔ {''.join(corresponding_side)} "
+        f"(س ↔ {_format_fraction(corresponding_length)})"
     )
-    ratio_fractions = [
-        ( _format_fraction(first_length), _format_fraction(second_length) )
+    ratio_values = [
+        f"{_format_fraction(first_length)}/{_format_fraction(second_length)}"
         for _, _, first_length, second_length in side_pairs
     ]
-    ratio_fractions.extend([
-        ("س", _format_fraction(corresponding_length)),
-        (ratio_numerator, ratio_denominator),
-    ])
-    ratio_block = _stacked_fraction_block(ratio_fractions)
+    ratio_text = _format_fraction(Fraction(1, 1) / scale)
+    ratio_chain = " = ".join(ratio_values)
     return (
         f"الإجابة الصحيحة: {label_text}{answer_text} سم.\n"
-        f"1) مطابقة الرؤوس من الزوايا المتساوية: {first_label}.\n"
-        "2) الأضلاع المتناظرة، مرتبة حسب المطابقة لا حسب أطوالها:\n"
-        + "\n".join(side_pair_lines)
-        + "\n3) نكتب النسب بالترتيب نفسه (ضلع من الأول ÷ الضلع المناظر له في الثاني):\n"
-        + ratio_block
-        + "\n4) النسبة المشتركة = "
-        + f"{ratio_numerator}/{ratio_denominator}؛ لذلك:\n"
-        + _stacked_fraction_block([
-            ("س", _format_fraction(corresponding_length)),
-            (ratio_numerator, ratio_denominator),
-        ])
-        + f"\nس = {_format_fraction(corresponding_length)} × {ratio_numerator} ÷ {ratio_denominator} = {answer_text} سم."
+        f"1) الرؤوس المتناظرة: {first_label}.\n"
+        "2) الأضلاع المتناظرة: "
+        + "؛ ".join(side_pair_lines)
+        + f".\n3) معامل التشابه من المثلث الثاني إلى الأول: "
+        + f"{ratio_chain} = {ratio_text}.\n"
+        + f"4) س/{_format_fraction(corresponding_length)} = {ratio_text}؛ "
+        + f"إذن س = {_format_fraction(corresponding_length)} × {ratio_text} "
+        + f"= {answer_text} سم."
     )
