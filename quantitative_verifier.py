@@ -282,7 +282,7 @@ def solve_algebraic_chain_ratio(text: str) -> str | None:
     else:
         tail = normalized[chain_match.end():]
         ratio_match = re.search(
-            rf"(?P<num>{variable}(?:[\s×*]+{variable})*)\s*/\s*"
+            rf"(?P<num>{variable}(?:[\s×*]+{variable})*)\s*\)?\s*(?:/|÷)\s*\(?\s*"
             rf"(?P<den>{variable}(?:[\s×*]+{variable})*)",
             tail,
         )

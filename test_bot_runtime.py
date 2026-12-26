@@ -12,6 +12,7 @@ from bot_runtime import (
     is_valid_webhook_secret,
     generate_with_model_fallback,
     telegram_error_summary,
+    build_question_ocr_prompt,
 )
 
 ALLOWED = ("gadrat_990", "m0m0mpoq")
@@ -33,6 +34,17 @@ def message(
 
 
 class TelegramRuntimeTests(unittest.TestCase):
+    def test_question_ocr_prompt_preserves_geometry_labels_without_solving(self):
+        prompt = build_question_ocr_prompt("حل السؤال")
+        self.assertIn("وصف معطيات الرسم", prompt)
+        self.assertIn("الحرف الأوسط هو رأس الزاوية", prompt)
+        self.assertIn("الزاوية أ ج ب = ص", prompt)
+        self.assertIn("طول أ ب = 16 سم", prompt)
+        self.assertIn("لا تحل السؤال", prompt)
+
+    def test_question_ocr_prompt_includes_caption(self):
+        self.assertIn("تعليق الطالب: اشرح", build_question_ocr_prompt("اشرح"))
+
     def test_telegram_error_summary_includes_api_code_and_short_description(self):
         error = SimpleNamespace(
             error_code=400,

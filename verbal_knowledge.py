@@ -287,21 +287,24 @@ def build_direct_analogy_decision(
 
 
 def should_use_direct_analogy_answer(instruction: Any) -> bool:
-    """Keep direct source-backed answers for solve/challenge turns; let Gemini explain on demand."""
-    normalized = normalize_phrase(instruction)
-    detail_markers = (
-        "اشرح", "وضح", "لماذا", "ليش", "كيف", "بالتفصيل",
-        "قارن", "علل", "حلل", "فصل",
-    )
-    return not any(marker in normalized for marker in detail_markers)
+    """Never let a detailed-answer request disable a decisive source-backed analogy result."""
+    return True
 
 
 def format_direct_analogy_answer(
     result: Optional[Dict[str, Any]],
 ) -> Optional[str]:
-    """Return a concise, consistent answer when direct records resolve the current options."""
+    """Return a source-locked answer, or an explicit unresolved notice for conflicting records."""
     decision = build_direct_analogy_decision(result)
-    if not decision or decision.get("status") != "supported":
+    if not decision:
+        return None
+    if decision.get("status") == "conflict":
+        return (
+            "لم أحدد إجابة نهائية: توجد في قاعدة المصدر نسخ للزوج الأصلي ومجموعة الخيارات نفسها "
+            "لكنها تسجل إجابات مختلفة. لن أختار بينها بالتخمين؛ أحتاج صورة السؤال أو صفحة المصدر "
+            "لحسم النسخة المقصودة."
+        )
+    if decision.get("status") != "supported":
         return None
     if not _is_category_relation(decision.get("relation_hint")):
         return None

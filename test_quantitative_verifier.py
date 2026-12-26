@@ -180,6 +180,13 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("0.00008", answer)
         self.assertIn("0.000008", answer)
 
+        chain_question = (
+            "إذا كان ك = ٢م = ٤ل = ٨ن، أوجد قيمة "
+            "(ك × ن) ÷ (ل × م). الخيارات: أ) 8 ب) 4 ج) 2 د) 1"
+        )
+        chain_answer = namespace["ask_gemini"](chain_question)
+        self.assertIn("الإجابة الصحيحة: د) 1", chain_answer)
+
     def test_code_like_expression_is_rejected(self):
         self.assertIsNone(
             solve_simple_numeric_comparison(
@@ -201,6 +208,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("م = س ÷ 2", result)
         self.assertNotIn(r"\frac", result)
         self.assertNotIn("$", result)
+
+    def test_algebraic_chain_ratio_accepts_division_symbol_and_resolves_option(self):
+        question = (
+            "إذا كان ك = ٢م = ٤ل = ٨ن، أوجد قيمة "
+            "(ك × ن) ÷ (ل × م). الخيارات: أ) 8 ب) 4 ج) 2 د) 1"
+        )
+        result = solve_algebraic_chain_ratio(question)
+        self.assertIsNotNone(result)
+        self.assertIn("الإجابة الصحيحة: د) 1", result)
+        self.assertIn("(ك × ن) ÷ (ل × م)", result)
 
     def test_algebraic_chain_ratio_rejects_uncancelled_common_parameter(self):
         from quantitative_verifier import solve_algebraic_chain_ratio
