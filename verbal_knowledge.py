@@ -330,6 +330,14 @@ def format_direct_analogy_answer(
         reason,
         f"عدد السجلات الداعمة: {decision['support_count']}؛ وهي سجلات تحمل الزوج الأصلي ومجموعة الخيارات نفسها.",
     ]
+    lines.append("فحص بقية الخيارات:")
+    for option_index, option_pair in enumerate(result.get("options") or []):
+        option_label = _LETTERS[option_index] if option_index < len(_LETTERS) else str(option_index + 1)
+        if option_index == index:
+            status = "يطابق علاقة الفئة المسجلة في المصدر."
+        else:
+            status = "لا يطابق علاقة الفئة المسجلة؛ ولا توجد علاقة تفصيلية موثقة لهذا الزوج في السجلات المسترجعة."
+        lines.append(f"{option_label}) {option_pair['display']} — {status}")
     if decision.get("all_supporting_records_unverified") or decision.get("all_supporting_pages_pending"):
         lines.append(
             "تنبيه: سجلات المصدر التي دعمت الاختيار غير موثقة بعد وصفحاتها ما زالت بانتظار التدقيق؛ "
