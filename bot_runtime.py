@@ -260,6 +260,16 @@ def _normalize_math_inner(value: str) -> str:
 def normalize_math_output_for_telegram(value: Any) -> str:
     """Convert common LaTeX math into readable plain text for Telegram."""
     result = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    # Preserve spacing inside Telegram <pre> blocks; it carries the columns of
+    # stacked fractions and aligned multi-step equations.
+    pre_blocks = []
+
+    def hold_pre_block(match):
+        token = f"\uFFF0PRE{len(pre_blocks)}\uFFF1"
+        pre_blocks.append((token, match.group(1)))
+        return token
+
+    result = re.sub(r"<pre>(.*?)</pre>", hold_pre_block, result, flags=re.DOTALL)
     result = result.replace(r"\\", "\n")
 
     wrapper = re.compile(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{")
@@ -317,6 +327,8 @@ def normalize_math_output_for_telegram(value: Any) -> str:
     result = re.sub(r"\\([A-Za-z]+)", r"\1", result)
     result = re.sub(r"[ \t]+", " ", result)
     result = re.sub(r" *\n *", "\n", result)
+    for token, block in pre_blocks:
+        result = result.replace(token, f"<pre>{block}</pre>")
     return result.strip()
 
 
