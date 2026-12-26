@@ -492,7 +492,7 @@ def format_verbal_answer_with_database_relations(
 
     lines.append("")
     if selection_state == "conflict":
-        lines.append("الإجابة: غير محسومة بسبب تعارض السجلات.")
+        lines.append("الإجابة: غير محسومة؛ توجد إجابات متعارضة في سجلات السؤال المطابقة.")
     elif selected_index is not None:
         option = options[selected_index]
         label = _LETTERS[selected_index] if selected_index < len(_LETTERS) else str(selected_index + 1)
@@ -671,7 +671,7 @@ def search_verbal_analogy_evidence(
     if not is_verbal_analogy_question(query_text):
         return None
     pairs = parse_analogy_pairs(query_text)
-    if len(pairs) < 3:
+    if len(pairs) < 2:
         return None
     safe_count = max(4, min(int(match_count or 18), 24))
     candidates = _candidate_queries(query_text, pairs)
