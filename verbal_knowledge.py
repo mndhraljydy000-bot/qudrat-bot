@@ -179,7 +179,7 @@ def _is_category_relation(value: Any) -> bool:
             "فئة", "فئه", "فئة واحدة", "فئه واحده",
             "تصنيف", "نوع", "مجموعة", "المجموعة نفسها",
         }
-        or normalized.startswith(("فئه ", "تصنيف "))
+        or normalized.startswith(("فئة ", "فئه ", "تصنيف "))
     )
 
 
