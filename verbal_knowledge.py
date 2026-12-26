@@ -344,7 +344,7 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
         re.compile(
             r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
             r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
-            r"[^\\n]{0,100}?([أإآاابجدد])\s*[).:：]"
+            r"[^\n]{0,100}?([أإآاابجدد])\s*[).:：]"
         ),
         re.compile(r"^\s*([أإآاابجدد])\s*[).:：]\s*(.+)$", re.MULTILINE),
     ]
