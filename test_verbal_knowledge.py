@@ -216,5 +216,37 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("كان» و«صار", formatted)
 
 
+    def test_direct_analogy_answer_lists_every_current_option(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        first = row(3993, "كان : صار",
+                    ["سيارة : ناقلة", "نحو : كتابة", "نسخ : قراءة", "حدث : زمان"],
+                    "سيارة : ناقلة", "العلاقة: فئة")
+        second = row(5019, "كان : صار",
+                     ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+                     "سيارة : طيارة", None)
+        third = row(5045, "كان : صار",
+                    ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+                    "طيارة : سيارة", "فئة")
+        responses = {
+            query: [first, second, third],
+            "كان صار": [first, second, third],
+            "سيارة طيارة": [first, second, third],
+            "طباعة تأليف": [first, second, third],
+            "نحو كتابة": [first, second, third],
+            "حدث زمان": [first, second, third],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        formatted = format_direct_analogy_answer(result)
+        self.assertIn("فحص بقية الخيارات", formatted)
+        for option in ("سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"):
+            self.assertIn(option, formatted)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
