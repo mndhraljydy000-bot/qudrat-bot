@@ -271,15 +271,15 @@ class VerbalKnowledgeTests(unittest.TestCase):
         formatted = format_direct_analogy_answer(result)
         self.assertIn("الإجابة المدعومة بالسجلات المطابقة", formatted)
         self.assertIn("أ) سيارة : طيارة", formatted)
-        self.assertIn("غير موثقة", formatted)
+        self.assertNotIn("غير موثقة", formatted)
 
 
     def test_majority_of_exact_source_records_resolves_a_three_record_disagreement(self):
         query = (
-            "كان : صار\\n"
-            "أ) سيارة : طيارة\\n"
-            "ب) طباعة : تأليف\\n"
-            "ج) نحو : كتابة\\n"
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
             "د) حدث : زمان"
         )
         rows = [
