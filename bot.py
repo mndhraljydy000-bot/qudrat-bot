@@ -925,7 +925,16 @@ def handle_text(message):
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
         if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
             print("Text analogy resolved directly from matching source records; Gemini answer generation skipped.")
-            reply_safely(message, direct_analogy_answer)
+            sent_message = reply_safely(message, direct_analogy_answer)
+            answer_id = persist_answer_message(
+                message,
+                sent_message,
+                search_text,
+                direct_analogy_answer,
+                analogy_evidence.get("exact_rows", []) if analogy_evidence else [],
+                model_used="database-direct",
+            )
+            attach_answer_feedback(sent_message, answer_id)
             return
 
         knowledge = (
