@@ -161,7 +161,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         formatted = format_direct_analogy_answer(result)
         self.assertIn("العلاقة: فئة واحدة", formatted)
         self.assertIn("أ) سيارة : طيارة", formatted)
-        self.assertIn("غير موثقة", formatted)
+        self.assertNotIn("غير موثقة", formatted)
 
     def test_direct_decision_refuses_conflicting_answers_for_same_option_set(self):
         query = "كان : صار\nأ) سيارة : طيارة\nب) طباعة : تأليف"
@@ -271,8 +271,41 @@ class VerbalKnowledgeTests(unittest.TestCase):
         formatted = format_direct_analogy_answer(result)
         self.assertIn("الإجابة المدعومة بالسجلات المطابقة", formatted)
         self.assertIn("أ) سيارة : طيارة", formatted)
-        self.assertIn("غير موثقة", formatted)
+        self.assertNotIn("غير موثقة", formatted)
 
+
+    def test_majority_of_exact_source_records_resolves_a_three_record_disagreement(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        rows = [
+            row(9201, "كان : صار",
+                ["سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"],
+                "سيارة : طيارة", "فئة"),
+            row(9202, "كان : صار",
+                ["طيارة : سيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"],
+                "طيارة : سيارة", "فئة"),
+            row(9203, "كان : صار",
+                ["سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"],
+                "طباعة : تأليف", "فئة"),
+        ]
+        responses = {
+            query: rows,
+            "كان صار": rows,
+            "سيارة طائرة": rows,
+            "طباعة تأليف": rows,
+            "نحو كتابة": rows,
+            "حدث زمان": rows,
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        self.assertEqual(decision["support_count"], 2)
 
     def test_direct_source_answer_is_kept_for_detailed_explanations(self):
         self.assertTrue(should_use_direct_analogy_answer("متأكد؟"))

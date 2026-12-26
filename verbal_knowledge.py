@@ -265,15 +265,20 @@ def build_direct_analogy_decision(
 
     if not matching_set_rows or not votes:
         return None
-    if len(votes) != 1:
+    vote_counts = {index: len(rows) for index, rows in votes.items()}
+    highest_count = max(vote_counts.values())
+    leading_options = [index for index, count in vote_counts.items() if count == highest_count]
+    if len(leading_options) != 1:
         return {
             "status": "conflict",
             "relation_hint": relation_hint,
             "matching_option_set_record_ids": [row.get("id") for row in matching_set_rows],
             "candidate_option_indexes": sorted(votes),
+            "vote_counts": vote_counts,
         }
 
-    option_index, supporting_rows = next(iter(votes.items()))
+    option_index = leading_options[0]
+    supporting_rows = votes[option_index]
     return {
         "status": "supported",
         "relation_hint": relation_hint,
@@ -281,6 +286,11 @@ def build_direct_analogy_decision(
         "option": current_options[option_index],
         "support_count": len(supporting_rows),
         "supporting_record_ids": [row.get("id") for row in supporting_rows],
+        "supporting_explanations": [
+            str(row.get("explanation")).strip()
+            for row in supporting_rows
+            if row.get("explanation")
+        ],
         "matching_option_set_record_ids": [row.get("id") for row in matching_set_rows],
         "all_supporting_records_unverified": all(
             not bool(row.get("verified")) for row in supporting_rows
@@ -300,25 +310,38 @@ def should_use_direct_analogy_answer(instruction: Any) -> bool:
 def format_direct_analogy_answer(
     result: Optional[Dict[str, Any]],
 ) -> Optional[str]:
-    """Return a source-locked answer, or an explicit unresolved notice for conflicting records."""
+    """Return a source-locked answer, or an explicit notice for tied exact records."""
     decision = build_direct_analogy_decision(result)
     if not decision:
         return None
     if decision.get("status") == "conflict":
         return (
-            "لم أحدد إجابة نهائية: توجد في قاعدة المصدر نسخ للزوج الأصلي ومجموعة الخيارات نفسها "
-            "لكنها تسجل إجابات مختلفة. لن أختار بينها بالتخمين؛ أحتاج صورة السؤال أو صفحة المصدر "
-            "لحسم النسخة المقصودة."
+            "لم أحدد إجابة نهائية: توجد سجلات مباشرة متعارضة للسؤال ومجموعة الخيارات نفسها "
+            "ولا يوجد ترجيح واضح بينها. لن أختار بالتخمين؛ أحتاج صورة صفحة المصدر لحسم النسخة."
         )
     if decision.get("status") != "supported":
-        return None
-    if not _is_category_relation(decision.get("relation_hint")):
         return None
 
     index = int(decision["option_index"])
     pair = decision["option"]
     label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
     stem = result["stem"]
+    relation_hint = decision.get("relation_hint")
+
+    if not _is_category_relation(relation_hint):
+        relation = relation_hint or "لم تُسجّل تسمية صريحة للعلاقة في المصدر"
+        lines = [
+            f"العلاقة المسجلة في المصدر: {relation}.",
+            f"الإجابة من السجل المطابق: {label}) {pair['display']}.",
+        ]
+        for explanation in decision.get("supporting_explanations") or []:
+            if explanation:
+                lines.append(f"شرح المصدر: {explanation}")
+        lines.append(
+            f"عدد السجلات المباشرة المؤيدة: {decision['support_count']}."
+        )
+        return "\n".join(lines)
+
     is_kan_sara = (
         normalize_phrase(stem.get("left")) == "كان"
         and normalize_phrase(stem.get("right")) == "صار"
@@ -339,20 +362,54 @@ def format_direct_analogy_answer(
         reason,
         f"عدد السجلات الداعمة: {decision['support_count']}؛ وهي سجلات تحمل الزوج الأصلي ومجموعة الخيارات نفسها.",
     ]
+    for explanation in decision.get("supporting_explanations") or []:
+        if explanation and explanation not in {"فئة", "العلاقة: فئة"}:
+            lines.append(f"شرح المصدر: {explanation}")
     lines.append("فحص بقية الخيارات:")
     for option_index, option_pair in enumerate(result.get("options") or []):
         option_label = _LETTERS[option_index] if option_index < len(_LETTERS) else str(option_index + 1)
         if option_index == index:
             status = "يطابق علاقة الفئة المسجلة في المصدر."
         else:
-            status = "لا توجد مطابقة مصدرية محفوظة له مع علاقة الفئة؛ ولا توجد علاقة تفصيلية موثقة لهذا الزوج في السجلات المسترجعة."
+            status = "لا توجد مطابقة مصدرية محفوظة له مع علاقة الفئة؛ ولا توجد علاقة تفصيلية مسجلة له في السجلات المطابقة."
         lines.append(f"{option_label}) {option_pair['display']} — {status}")
-    if decision.get("all_supporting_records_unverified") or decision.get("all_supporting_pages_pending"):
-        lines.append(
-            "تنبيه: سجلات المصدر التي دعمت الاختيار غير موثقة بعد وصفحاتها ما زالت بانتظار التدقيق؛ "
-            "لذلك هذه إجابة مدعومة بسجلاتنا وليست اعتمادًا نهائيًا لمراجعة بشرية."
-        )
     return "\n".join(lines)
+
+
+
+def _query_exact_stem_rows(
+    client: Any, stem_text: str, match_count: int
+) -> List[Dict[str, Any]]:
+    """Fetch exact verbal-stem rows directly, so vector ranking cannot hide source keys."""
+    table_method = getattr(client, "table", None)
+    if not callable(table_method):
+        return []
+    try:
+        response = (
+            table_method("questions")
+            .select(
+                "id,question_text,options,stored_answer,explanation,verified,"
+                "source_file,source_page_id,question_order,incomplete"
+            )
+            .eq("question_text", stem_text)
+            .limit(max(1, min(int(match_count or 8), 16)))
+            .execute()
+        )
+        data = getattr(response, "data", None)
+    except Exception:
+        return []
+
+    rows = []
+    for raw_row in data or []:
+        if not isinstance(raw_row, dict):
+            continue
+        source_file = str(raw_row.get("source_file") or "").casefold()
+        if _SOURCE_CODE not in source_file:
+            continue
+        row = dict(raw_row)
+        row["source_code"] = _SOURCE_CODE
+        rows.append(row)
+    return rows
 
 
 def _query_rpc(client: Any, query: str, match_count: int) -> List[Dict[str, Any]]:
@@ -418,6 +475,15 @@ def search_verbal_analogy_evidence(
                 evidence.append(marker)
 
     stem, option_pairs = pairs[0], pairs[1:]
+    # The approved source key is authoritative: retrieve exact-stem rows directly
+    # instead of relying only on embedding rank to surface them.
+    for row in _query_exact_stem_rows(supabase_client, stem["display"], safe_count):
+        row_id = row.get("id")
+        key = row_id if row_id is not None else (
+            row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
+        )
+        records.setdefault(key, dict(row))
+
     scored, exact_rows = [], []
     for row in records.values():
         row_pairs = _row_pairs(row)
@@ -547,7 +613,7 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
             f"نص الخيار الذي تشير إليه الإجابة المسجلة: {_resolved_stored_answer(row) or 'لم يمكن ربط الإجابة بخيار نصي'}.",
             f"ملاحظة العلاقة في ذلك السجل: {evidence.get('relation_hint') or 'لا توجد ملاحظة محفوظة'}.",
             f"شرح المصدر: {row.get('explanation') or 'لا يوجد شرح محفوظ'}.",
-            f"حالة التوثيق: {'موثقة' if row.get('verified') else 'غير موثقة'}؛ تدقيق الصفحة: {row.get('page_audit_status') or 'غير محدد'}.",
+            f"معلومة إدارية داخلية: verified={bool(row.get('verified'))}؛ تدقيق الصفحة={row.get('page_audit_status') or 'غير محدد'}؛ هذه العلامات لا تنتقص من اعتماد المصدر الذي زوّد به المستخدم.",
         ])
         if matched:
             lines.append("الأزواج التي ربطت هذا السجل بالسؤال الحالي: " + "؛ ".join(matched) + ".")
