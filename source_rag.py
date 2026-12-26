@@ -1297,10 +1297,10 @@ def _infer_verbal_subcategory(question_text: Any, options: Any) -> Optional[str]
         return "reading_comprehension"
     if any(marker in question for marker in (
         "اكمل الجمله", "اكمل الفراغ", "اكمل العباره",
-    )) or re.search(r"(?:\\.{3,}|…+)", raw_question):
+    )) or re.search(r"(?:\.{3,}|…+)", raw_question):
         return "sentence_completion"
 
-    pair_pattern = re.compile(r"^[\\u0600-\\u06FF0-9 ]+[:：][\\u0600-\\u06FF0-9 ]+$")
+    pair_pattern = re.compile(r"^[\u0600-\u06FF0-9 ]+[:：][\u0600-\u06FF0-9 ]+$")
     if (
         pair_pattern.fullmatch(raw_question)
         and len(raw_options) >= 2
@@ -1627,9 +1627,9 @@ def should_retrieve_quantitative_knowledge(
     )
     if any(cue in normalized for cue in cues):
         return True
-    if re.search(r"[ء-ي]\\s*=\\s*[0-9٠-٩]+\\s*[ء-ي]", str(query_text or "")):
+    if re.search(r"[ء-ي]\s*=\s*[0-9٠-٩]+\s*[ء-ي]", str(query_text or "")):
         return True
-    return bool(re.search(r"[0-9٠-٩]+\\s*(?:[+\\-×÷*/=]|الى|من)", str(query_text or "")))
+    return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
 
 def search_source_knowledge(
     supabase_client: Any,
