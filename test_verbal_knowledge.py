@@ -170,7 +170,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["support_count"], 2)
 
         formatted = format_direct_analogy_answer(result)
-        self.assertIn("العلاقة: فئة واحدة", formatted)
+        self.assertIn("العلاقة المسجلة للزوج الأصلي: فئة.", formatted)
         self.assertIn("أ) سيارة : طيارة", formatted)
         self.assertNotIn("غير موثقة", formatted)
 
@@ -210,12 +210,12 @@ class VerbalKnowledgeTests(unittest.TestCase):
             ["فئة وسائل نقل", "ترتيب إنتاجي", "قواعد وتطبيق", "ظرف زماني"],
         )
         answer = format_direct_analogy_answer(result)
-        self.assertIn("أ) سيارة : طيارة — العلاقة المسجلة: فئة وسائل نقل", answer)
-        self.assertIn("ب) طباعة : تأليف — العلاقة المسجلة: ترتيب إنتاجي", answer)
-        self.assertIn("ج) نحو : كتابة — العلاقة المسجلة: قواعد وتطبيق", answer)
-        self.assertIn("د) حدث : زمان — العلاقة المسجلة: ظرف زماني", answer)
-        self.assertIn("يطابق علاقة الزوج الأصلي", answer)
-        self.assertIn("لا يطابق الإجابة المسجلة", answer)
+        self.assertIn("أ) سيارة : طيارة: فئة وسائل نقل.", answer)
+        self.assertIn("ب) طباعة : تأليف: ترتيب إنتاجي.", answer)
+        self.assertIn("ج) نحو : كتابة: قواعد وتطبيق.", answer)
+        self.assertIn("د) حدث : زمان: ظرف زماني.", answer)
+        self.assertIn("الإجابة المدعومة بتطابق العلاقات المسجلة", answer)
+        self.assertIn("ترتيب إنتاجي", answer)
 
 
     def test_source_first_output_uses_database_relations_and_puts_answer_last(self):
@@ -332,7 +332,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "conflict")
-        self.assertIn("سجلات مباشرة متعارضة", format_direct_analogy_answer(result))
+        self.assertIn("إجابات متعارضة في سجلات السؤال المطابقة", format_direct_analogy_answer(result))
 
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (
@@ -417,7 +417,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["option_index"], 0)
         self.assertEqual(decision["support_count"], 2)
         formatted = format_direct_analogy_answer(result)
-        self.assertIn("الإجابة المدعومة بالسجلات المطابقة", formatted)
+        self.assertIn("الإجابة المسجلة في المصدر", formatted)
         self.assertIn("أ) سيارة : طيارة", formatted)
         self.assertNotIn("غير موثقة", formatted)
 
@@ -513,7 +513,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         }
         result = search_verbal_analogy_evidence(FakeRpc(responses), query)
         formatted = format_direct_analogy_answer(result)
-        self.assertIn("فحص بقية الخيارات", formatted)
+        self.assertIn("علاقات الخيارات حسب سجلات قاعدة البيانات", formatted)
         for option in ("سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"):
             self.assertIn(option, formatted)
 
