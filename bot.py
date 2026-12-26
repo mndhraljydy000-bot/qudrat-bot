@@ -775,7 +775,7 @@ def handle_text(message):
         )
         if knowledge:
             print(
-                "Photo quantitative knowledge retrieval: "
+                "Text quantitative knowledge retrieval: "
                 f"{len(knowledge)} rules/examples; ids="
                 f"{[row.get('record_id') for row in knowledge]}."
             )
