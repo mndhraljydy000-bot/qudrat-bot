@@ -276,7 +276,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("ب) طباعة : تأليف: ترتيب إنتاجي.", answer)
         self.assertIn("ج) نحو : كتابة: قواعد وتطبيق.", answer)
         self.assertIn("د) حدث : زمان: ظرف زماني.", answer)
-        self.assertIn("الإجابة المدعومة بتطابق العلاقات المسجلة", answer)
+        self.assertIn("الإجابة المسجلة في المصدر: أ) سيارة : طيارة.", answer)
         self.assertIn("ترتيب إنتاجي", answer)
 
 
@@ -397,7 +397,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "conflict")
-        self.assertIn("إجابات متعارضة في سجلات السؤال المطابقة", format_direct_analogy_answer(result))
+        self.assertIn("توجد إجابات متعارضة في سجلات السؤال المطابقة", format_direct_analogy_answer(result))
 
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (
@@ -578,9 +578,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
         }
         result = search_verbal_analogy_evidence(FakeRpc(responses), query)
         formatted = format_direct_analogy_answer(result)
-        self.assertIn("علاقات الخيارات حسب سجلات قاعدة البيانات", formatted)
-        for option in ("سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"):
-            self.assertIn(option, formatted)
+        # No direct source record for the individual option pairs was found;
+        # the formatter should not dump repetitive "missing" notices.
+        self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", formatted)
+        self.assertIn("الزوج الأصلي: كان : صار.", formatted)
+        self.assertIn("الإجابة المسجلة في المصدر: أ) سيارة : طيارة.", formatted)
 
 
     def test_text_handler_uses_direct_source_decision_for_analogy(self):
