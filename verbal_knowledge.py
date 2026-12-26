@@ -348,11 +348,13 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
         ),
         re.compile(r"^\s*([أإآاابجدد])\s*[).:：]\s*(.+)$", re.MULTILINE),
     ]
-    for pattern in patterns:
+    for pattern_index, pattern in enumerate(patterns):
         matches = list(pattern.finditer(text))
         if not matches:
             continue
-        label = matches[-1].group(1)
+        # A named final-answer line is authoritative; otherwise the first
+        # labelled pair is the leading answer, not a later options breakdown.
+        label = matches[-1 if pattern_index == 0 else 0].group(1)
         normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
         try:
             index = _LETTERS.index(normalized)
