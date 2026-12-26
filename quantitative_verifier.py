@@ -427,7 +427,7 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
         return None
 
     side_pattern = re.compile(
-        rf"(?:طول\s*)?(?:الضلع\s*)?([ء-ي])\s+([ء-ي])\s*=\s*"
+        rf"(?:طول\s*)?(?:الضلع\s*)?(?:المشترك\s*)?([ء-ي])\s+([ء-ي])\s*=\s*"
         r"([0-9]+(?:\.[0-9]+)?)\s*(?:سم|سنتيمتر)?"
     )
     lengths: dict[tuple[str, str], Fraction] = {}
