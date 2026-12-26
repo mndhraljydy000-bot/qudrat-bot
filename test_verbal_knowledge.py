@@ -39,6 +39,16 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["display"], "سيارة : طيارة")
         self.assertEqual(pairs[3]["display"], "نحو : كتابة")
 
+    def test_parses_options_collapsed_into_one_ocr_line(self):
+        pairs = parse_analogy_pairs(
+            "السؤال: كان : صار أ) سيارة : طيارة ب) طباعة : تأليف "
+            "ج) نحو : كتابة د) حدث : زمان"
+        )
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(pairs[0]["signature"], "كان␟صار")
+        self.assertEqual(pairs[1]["display"], "سيارة : طيارة")
+        self.assertEqual(pairs[4]["display"], "حدث : زمان")
+
     def test_searches_question_and_each_option_pair(self):
         query = "كان : صار\n* سيارة : طيارة\n* طباعة : تأليف\n* نحو : كتابة\n* حدث : زمان"
         exact = row(5019, "كان : صار",
@@ -184,7 +194,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "conflict")
-        self.assertIn("إجابات مختلفة", format_direct_analogy_answer(result))
+        self.assertIn("سجلات مباشرة متعارضة", format_direct_analogy_answer(result))
 
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (

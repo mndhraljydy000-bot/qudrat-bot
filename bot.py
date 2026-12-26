@@ -272,8 +272,18 @@ def fix_bidi(text):
     return re.sub(r'<pre>(.*?)</pre>', process_pre, text, flags=re.DOTALL)
 
 
-def generate_gemini_content(contents):
-    """Use round-robin keys for quota errors; suppress retry storms on 5xx."""
+def generate_gemini_content(contents, thinking_level=None):
+    """Use round-robin keys and optionally raise reasoning depth for image tasks."""
+    generation_config = None
+    if thinking_level is not None:
+        normalized_level = str(thinking_level).strip().upper()
+        if normalized_level not in {"MINIMAL", "LOW", "MEDIUM", "HIGH"}:
+            raise ValueError(f"Unsupported Gemini thinking level: {thinking_level}")
+        generation_config = types.GenerateContentConfig(
+            thinking_config=types.ThinkingConfig(
+                thinking_level=getattr(types.ThinkingLevel, normalized_level)
+            )
+        )
     candidates = GEMINI_KEY_POOL.candidates()
     if not candidates:
         raise GeminiTemporarilyUnavailable(
@@ -304,12 +314,17 @@ def generate_gemini_content(contents):
                 errors.ServerError,
                 client_error_type=errors.ClientError,
                 on_primary_quota=lambda: GEMINI_KEY_POOL.cool_down(api_key, 60),
+                generation_config=generation_config,
             )
             elapsed = time.perf_counter() - started
             if used_model == GEMINI_MODEL:
+                level_note = (
+                    f", thinking {str(thinking_level).upper()}"
+                    if thinking_level is not None else ""
+                )
                 print(
                     f"Gemini request completed in {elapsed:.2f}s "
-                    f"(slot {key_index}, model {used_model})."
+                    f"(slot {key_index}, model {used_model}{level_note})."
                 )
             else:
                 print(
@@ -458,7 +473,10 @@ def ask_gemini(
                     mime_type=source_image.get("mime_type", "image/png"),
                 ),
             ])
-        response = generate_gemini_content(contents)
+        response = generate_gemini_content(
+            contents,
+            thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
+        )
         return sanitize_telegram_html(
             normalize_math_output_for_telegram(
                 fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
@@ -486,10 +504,13 @@ def extract_question_text(
     """OCR-only pass to build a searchable query from a student's image."""
     prompt = prompt_override or build_question_ocr_prompt(caption)
     try:
-        response = generate_gemini_content([
-            prompt,
-            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-        ])
+        response = generate_gemini_content(
+            [
+                prompt,
+                types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+            ],
+            thinking_level="MEDIUM",
+        )
         return (response.text or "").strip() or caption or ""
     except Exception as exc:
         print("Question OCR Error:", type(exc).__name__)
@@ -573,12 +594,17 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         instruction = (student_instruction or "").strip()
         has_explicit_instruction = bool(instruction)
         extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
+        retrieval_text = extracted_text
         auto_section_lookup = (
             not has_explicit_instruction
             and is_passage_only_text(extracted_text)
         )
         deterministic_photo_answer = None
-        protected_failure_message = None
+        protected_kind = None
+        print(
+            f"Photo OCR completed: chars={len(extracted_text)}, "
+            f"caption_chars={len(caption)}, image_bytes={len(image_bytes)}."
+        )
 
         if not auto_section_lookup and extracted_text.strip():
             deterministic_photo_answer = (
@@ -591,7 +617,6 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                     "answer fixed, continuing to database retrieval."
                 )
             else:
-                protected_kind = None
                 if is_triangle_similarity_question(extracted_text):
                     protected_kind = "triangle_similarity"
                 elif is_algebraic_chain_ratio_question(extracted_text):
@@ -613,6 +638,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                     combined_text = "\n".join(
                         part for part in (extracted_text, focused_text) if part.strip()
                     )
+                    # Preserve both OCR reads for source retrieval and the visual model.
+                    retrieval_text = combined_text or extracted_text
                     deterministic_photo_answer = (
                         solve_algebraic_chain_ratio(combined_text)
                         if protected_kind == "algebraic_chain_ratio"
@@ -625,12 +652,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                         )
                     else:
                         print(
-                            f"Focused OCR could not verify all required {protected_kind} data; "
-                            "will withhold an unverified model-generated answer."
-                        )
-                        protected_failure_message = (
-                            "ما قدرت أتحقق من جميع الرموز والمعطيات اللازمة في الصورة، "
-                            "لذلك لن أخمّن إجابة رقمية. أرسل قصاصة أوضح للسؤال والرسم/التعبير فقط."
+                            f"Focused OCR could not fully parse {protected_kind}; "
+                            "handing the original image to Gemini vision for independent analysis."
                         )
                 else:
                     print(
@@ -646,12 +669,22 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             )
         section_lookup = auto_section_lookup or is_section_lookup_request(instruction)
 
-        search_text = extracted_text or caption
+        search_text = retrieval_text or caption
         analogy_evidence = (
             search_verbal_analogy_evidence(supabase, search_text)
             if search_text.strip()
             else None
         )
+        if analogy_evidence:
+            decision = build_direct_analogy_decision(analogy_evidence)
+            exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
+            print(
+                "Photo verbal analogy evidence: "
+                f"queries={analogy_evidence.get('query_count')}, "
+                f"errors={analogy_evidence.get('query_errors')}, "
+                f"exact_ids={exact_ids}, "
+                f"decision={decision.get('status') if decision else 'unresolved'}."
+            )
         if analogy_evidence and analogy_evidence.get("rows"):
             similar = []
         else:
@@ -729,18 +762,23 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         student_prompt = (
             "طلب الطالب:\n" + instruction
             + "\n\nالنص المستخرج من الصورة للاستدلال والبحث فقط:\n"
-            + (extracted_text or "تعذر استخراج النص؛ اقرأ الصورة مباشرة.")
+            + (retrieval_text or "تعذر استخراج النص؛ اقرأ الصورة مباشرة.")
             + "\n\nاعتمد على صورة الطالب نفسها عند وجود اختلاف، "
             "ونفّذ طلبه تحديدًا بدل افتراض أنه يريد حل سؤال إذا كان طلبه مختلفًا."
         )
+        if protected_kind and not deterministic_photo_answer:
+            student_prompt += (
+                f"\n\nهذه مسألة {protected_kind}. قد يكون استخراج النص الآلي "
+                "غير مكتمل؛ لا تتوقف عنده ولا تعتبره دليلًا على أن الصورة غير مقروءة. "
+                "افحص الصورة الأصلية بنفسك، واستخرج الرموز والمعطيات منها مباشرة، "
+                "ثم حل المسألة. لا تخمّن قيمة أو علامة؛ اذكر موضع النقص فقط "
+                "إذا تعذر عليك قراءته حتى من الصورة."
+            )
         if deterministic_photo_answer:
             response_text = normalize_math_output_for_telegram(
                 deterministic_photo_answer
             )
             answer_engine = "deterministic"
-        elif protected_failure_message:
-            response_text = protected_failure_message
-            answer_engine = "withheld_unverified"
         else:
             response_text = ask_gemini(
                 student_prompt,
@@ -755,7 +793,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         answer_id = persist_answer_message(
             reply_message,
             sent_message,
-            extracted_text or caption or student_prompt,
+            retrieval_text or caption or student_prompt,
             response_text,
             source_context_rows,
             model_used=answer_engine,

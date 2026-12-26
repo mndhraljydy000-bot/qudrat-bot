@@ -15,6 +15,9 @@ _RELATION_RE = re.compile(r"(?:العلاقة|علاقة)\s*[:：]?\s*([^\n،؛;
 _PAIR_SPLIT_RE = re.compile(r"\s*(?::|：|→|->)\s*", re.UNICODE)
 _PREFIX_RE = re.compile(r"^\s*(?:(?:سؤال(?:\s+التناظر)?|السؤال(?:\s+الأصلي)?|التناظر)\s*[:：]\s*)", re.IGNORECASE)
 _OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:[أإآابجدد]|[A-Da-d]|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
+_INLINE_OPTION_SPLIT_RE = re.compile(
+    r"\s+(?=(?:[أإآابجدد]|هـ|و|[A-Da-d]|[1-6])\s*[\).:\-])"
+)
 
 
 def normalize_phrase(value: Any) -> str:
@@ -66,6 +69,14 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
     lines = [line for line in raw.split("\n") if line.strip()]
     if len(lines) == 1 and re.search(r"\s+[*•]\s*", lines[0]):
         lines = re.split(r"\s+(?=[*•])", lines[0])
+    expanded_lines: List[str] = []
+    for line in lines:
+        # OCR sometimes collapses a full multiple-choice question into one line.
+        # Split at option labels before trying to parse the directed word pairs.
+        expanded_lines.extend(
+            part for part in _INLINE_OPTION_SPLIT_RE.split(line.strip()) if part.strip()
+        )
+    lines = expanded_lines
     pairs: List[Dict[str, str]] = []
     seen = set()
     for line in lines:
@@ -384,20 +395,56 @@ def _query_exact_stem_rows(
     table_method = getattr(client, "table", None)
     if not callable(table_method):
         return []
+    safe_limit = max(1, min(int(match_count or 8), 16))
+    select_fields = (
+        "id,question_text,options,stored_answer,explanation,verified,"
+        "source_file,source_page_id,question_order,incomplete"
+    )
+    data = []
     try:
-        response = (
+        exact_response = (
             table_method("questions")
-            .select(
-                "id,question_text,options,stored_answer,explanation,verified,"
-                "source_file,source_page_id,question_order,incomplete"
-            )
+            .select(select_fields)
             .eq("question_text", stem_text)
-            .limit(max(1, min(int(match_count or 8), 16)))
+            .limit(safe_limit)
             .execute()
         )
-        data = getattr(response, "data", None)
+        data = list(getattr(exact_response, "data", None) or [])
     except Exception:
-        return []
+        # Continue to the tolerant lookup below; OCR may alter punctuation/spacing.
+        data = []
+
+    if not data:
+        parsed_stem = _parse_pair_line(stem_text)
+        if parsed_stem:
+            # A normalized substring lookup avoids losing source matches when OCR
+            # changes spaces around the colon or drops the colon entirely.
+            left = re.sub(r"[%_]", "", parsed_stem["left"]).strip()
+            right = re.sub(r"[%_]", "", parsed_stem["right"]).strip()
+            patterns = (
+                f"%{left}%{right}%",
+                f"%{right}%{left}%",
+            )
+            seen_patterns = set()
+            for pattern in patterns:
+                if pattern in seen_patterns:
+                    continue
+                seen_patterns.add(pattern)
+                try:
+                    response = (
+                        table_method("questions")
+                        .select(select_fields)
+                        .ilike("question_text", pattern)
+                        .limit(safe_limit)
+                        .execute()
+                    )
+                    for item in getattr(response, "data", None) or []:
+                        if isinstance(item, dict) and item.get("id") not in {
+                            row.get("id") for row in data if isinstance(row, dict)
+                        }:
+                            data.append(item)
+                except Exception:
+                    continue
 
     rows = []
     for raw_row in data or []:

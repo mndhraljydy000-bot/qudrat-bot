@@ -103,12 +103,20 @@ def generate_with_model_fallback(
     server_error_type: Any,
     client_error_type: Any = None,
     on_primary_quota: Any = None,
+    generation_config: Any = None,
 ) -> tuple[Any, str]:
     """Retry transient server errors and primary-model 429s on one fallback."""
     can_fallback = bool(fallback_model and fallback_model != primary_model)
+
+    def generate(model: str) -> Any:
+        kwargs = {"model": model, "contents": contents}
+        if generation_config is not None:
+            kwargs["config"] = generation_config
+        return models.generate_content(**kwargs)
+
     try:
         return (
-            models.generate_content(model=primary_model, contents=contents),
+            generate(primary_model),
             primary_model,
         )
     except server_error_type as exc:
@@ -138,10 +146,7 @@ def generate_with_model_fallback(
         )
 
     try:
-        response = models.generate_content(
-            model=fallback_model,
-            contents=contents,
-        )
+        response = generate(fallback_model)
     except server_error_type as fallback_exc:
         print(
             f"Gemini fallback model {fallback_model} returned server error "
