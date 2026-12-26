@@ -244,13 +244,182 @@ def is_triangle_similarity_question(text: Any) -> bool:
 
 
 def is_algebraic_chain_ratio_question(text: Any) -> bool:
-    """Identify equality-chain/product-ratio questions for exact parsing or safe refusal."""
+    """Identify equality-chain or separate-equality product-ratio questions."""
     value = str(text or "").translate(_DIGIT_TRANSLATION)
     variable = r"[A-Za-z\u0621-\u064A]"
     term = rf"(?:\d+(?:\.\d+)?\s*)?{variable}"
     has_chain = bool(re.search(rf"(?<![\w]){term}(?:\s*=\s*{term}){{2,}}", value))
+    equation = re.compile(
+        rf"(?<![\w])(?:\d+(?:\.\d+)?\s*)?{variable}\s*=\s*"
+        rf"(?:\d+(?:\.\d+)?\s*)?{variable}(?![\w])"
+    )
+    has_multiple_equalities = len(list(equation.finditer(value))) >= 2
     has_ratio = bool(re.search(r"(?:/|÷|\\(?:d?frac))", value))
-    return has_chain and has_ratio
+    return (has_chain or has_multiple_equalities) and has_ratio
+
+
+def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
+    """Solve ratios defined by two or more independent variable equalities."""
+    normalized = str(text or "").translate(_DIGIT_TRANSLATION).replace("٫", ".")
+    variable = r"[A-Za-z\u0621-\u064A]"
+    equation_pattern = re.compile(
+        rf"(?<![\w])(?:(?P<lc>\d+(?:\.\d+)?)\s*)?(?P<lv>{variable})\s*=\s*"
+        rf"(?:(?P<rc>\d+(?:\.\d+)?)\s*)?(?P<rv>{variable})(?![\w])"
+    )
+    equations = []
+    graph: dict[str, list[tuple[str, Fraction]]] = {}
+    for match in equation_pattern.finditer(normalized):
+        left_var, right_var = match.group("lv"), match.group("rv")
+        if left_var == right_var:
+            return None
+        try:
+            left_coefficient = Fraction(Decimal(match.group("lc") or "1"))
+            right_coefficient = Fraction(Decimal(match.group("rc") or "1"))
+        except (InvalidOperation, ValueError):
+            return None
+        if left_coefficient <= 0 or right_coefficient <= 0:
+            return None
+        equations.append((left_var, right_var, left_coefficient, right_coefficient))
+        graph.setdefault(left_var, []).append((right_var, left_coefficient / right_coefficient))
+        graph.setdefault(right_var, []).append((left_var, right_coefficient / left_coefficient))
+
+    if len(equations) < 2:
+        return None
+
+    fraction_match = re.search(r"\\(?:d?frac)\s*", normalized)
+    if fraction_match:
+        first_group = _read_latex_group(normalized, fraction_match.end())
+        if not first_group:
+            return None
+        numerator_text, after_numerator = first_group
+        second_group = _read_latex_group(normalized, after_numerator)
+        if not second_group:
+            return None
+        denominator_text, _ = second_group
+        numerator_text = _strip_math_wrappers(numerator_text)
+        denominator_text = _strip_math_wrappers(denominator_text)
+    else:
+        ratio_match = re.search(
+            rf"(?P<num>{variable}(?:[\s×*]+{variable})*)\s*\)?\s*(?:/|÷)\s*\(?\s*"
+            rf"(?P<den>{variable}(?:[\s×*]+{variable})*)",
+            normalized,
+        )
+        if not ratio_match:
+            return None
+        numerator_text = ratio_match.group("num")
+        denominator_text = ratio_match.group("den")
+
+    def read_variables(expression: str) -> list[str] | None:
+        compact = re.sub(r"[\s×*()]", "", expression)
+        found = re.findall(variable, compact)
+        if not found or "".join(found) != compact:
+            return None
+        return found
+
+    numerator_variables = read_variables(numerator_text)
+    denominator_variables = read_variables(denominator_text)
+    if not numerator_variables or not denominator_variables:
+        return None
+
+    scales: dict[str, Fraction] = {}
+    components: dict[str, str] = {}
+    for root in graph:
+        if root in scales:
+            continue
+        scales[root] = Fraction(1)
+        components[root] = root
+        pending = [root]
+        while pending:
+            current = pending.pop()
+            for neighbor, multiplier in graph.get(current, []):
+                proposed = scales[current] * multiplier
+                if neighbor in scales:
+                    if scales[neighbor] != proposed:
+                        return None
+                    continue
+                scales[neighbor] = proposed
+                components[neighbor] = root
+                pending.append(neighbor)
+
+    if any(name not in scales for name in numerator_variables + denominator_variables):
+        return None
+
+    numerator_counts: dict[str, int] = {}
+    denominator_counts: dict[str, int] = {}
+    for name in numerator_variables:
+        component = components[name]
+        numerator_counts[component] = numerator_counts.get(component, 0) + 1
+    for name in denominator_variables:
+        component = components[name]
+        denominator_counts[component] = denominator_counts.get(component, 0) + 1
+    if numerator_counts != denominator_counts:
+        return None
+
+    numerator_scale = Fraction(1)
+    denominator_scale = Fraction(1)
+    for name in numerator_variables:
+        numerator_scale *= scales[name]
+    for name in denominator_variables:
+        denominator_scale *= scales[name]
+    if denominator_scale == 0:
+        return None
+    result = numerator_scale / denominator_scale
+
+    remaining_denominators = list(denominator_variables)
+    factor_steps = []
+    factor_values = []
+    for numerator_name in numerator_variables:
+        matches = [
+            name for name in remaining_denominators
+            if components[name] == components[numerator_name]
+        ]
+        if not matches:
+            return None
+        denominator_name = matches[0]
+        remaining_denominators.remove(denominator_name)
+        factor = scales[numerator_name] / scales[denominator_name]
+        factor_steps.append(f"({numerator_name} ÷ {denominator_name})")
+        factor_values.append(_format_fraction(factor))
+    if remaining_denominators:
+        return None
+
+    option_matches = []
+    option_pattern = re.compile(
+        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+    )
+    for label, option_value in option_pattern.findall(normalized):
+        try:
+            if Fraction(Decimal(option_value)) == result:
+                option_matches.append(label)
+        except (InvalidOperation, ValueError):
+            continue
+    if option_matches and len(set(option_matches)) != 1:
+        return None
+
+    answer = _format_fraction(result)
+    answer_prefix = (
+        f"الإجابة الصحيحة: {option_matches[0]}) {answer}"
+        if option_matches else f"الإجابة: {answer}"
+    )
+    equation_steps = []
+    for left_var, right_var, left_coefficient, right_coefficient in equations:
+        ratio = right_coefficient / left_coefficient
+        equation_steps.append(
+            f"{left_var} ÷ {right_var} = {_format_fraction(ratio)}"
+        )
+    ratio_display = (
+        f"({' × '.join(numerator_variables)}) ÷ "
+        f"({' × '.join(denominator_variables)})"
+    )
+    factor_expression = " × ".join(factor_steps)
+    factor_values_text = " × ".join(factor_values)
+    return (
+        f"{answer_prefix}\n"
+        "نحوّل كل معادلة إلى نسبة بين المتغيرين:\n"
+        f"{'؛ '.join(equation_steps)}.\n"
+        f"ثم نعيد ترتيب التعبير: {ratio_display} = {factor_expression} "
+        f"= {factor_values_text} = {answer}."
+    )
 
 
 def solve_algebraic_chain_ratio(text: str) -> str | None:
@@ -269,7 +438,7 @@ def solve_algebraic_chain_ratio(text: str) -> str | None:
         normalized,
     )
     if not chain_match:
-        return None
+        return _solve_algebraic_separate_equalities_ratio(raw)
 
     chain_terms = re.split(r"\s*=\s*", chain_match.group("chain"))
     coefficients: dict[str, Fraction] = {}
@@ -386,15 +555,16 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
     It checks all known corresponding side ratios for consistency.
     """
     raw = str(text or "").translate(_DIGIT_TRANSLATION).replace("٫", ".")
+    vertex_char = r"[A-Za-zء-ي]"
     triangle_pattern = re.compile(
-        r"(?:في\s+)?المثلث\s+([ء-ي])\s+([ء-ي])\s+([ء-ي])\s*[:：]?",
+        rf"(?:في\s+)?المثلث\s+({vertex_char}(?:\s*{vertex_char}){{2}})\s*[:：]?",
         re.IGNORECASE,
     )
     triangle_matches = list(triangle_pattern.finditer(raw))
     if len(triangle_matches) != 2:
         return None
     triangles = [
-        tuple(match.group(i) for i in (1, 2, 3))
+        tuple(re.findall(vertex_char, match.group(1)))
         for match in triangle_matches
     ]
     if len(set(triangles[0])) != 3 or len(set(triangles[1])) != 3:
@@ -405,13 +575,13 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
         raw[triangle_matches[1].end():],
     ]
     angle_pattern = re.compile(
-        r"الزاوية\s+([ء-ي](?:\s+[ء-ي]){0,2})\s*=\s*([A-Za-zء-ي])"
+        rf"(?:ال)?زاوية\s+({vertex_char}(?:\s*{vertex_char}){{0,2}})\s*=\s*({vertex_char})"
     )
     angle_maps: list[dict[str, str]] = []
     for triangle, segment in zip(triangles, segments):
         mapping: dict[str, str] = {}
         for angle_text, tag in angle_pattern.findall(segment):
-            angle_vertices = angle_text.split()
+            angle_vertices = re.findall(vertex_char, angle_text)
             vertex = angle_vertices[1] if len(angle_vertices) == 3 else angle_vertices[0]
             if vertex not in triangle:
                 continue
@@ -446,7 +616,7 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
         return None
 
     side_pattern = re.compile(
-        rf"(?:طول\s*)?(?:الضلع\s*)?(?:المشترك\s*)?([ء-ي])\s+([ء-ي])\s*=\s*"
+        rf"(?:طول\s*)?(?:الضلع\s*)?(?:المشترك\s*)?({vertex_char})\s*({vertex_char})\s*=\s*"
         r"([0-9]+(?:\.[0-9]+)?)\s*(?:سم|سنتيمتر)?"
     )
     lengths: dict[tuple[str, str], Fraction] = {}
@@ -458,7 +628,7 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
 
     requested_match = re.search(
         r"(?:أوجد|احسب|أوجد\s+طول|احسب\s+طول)[^.\n]{0,35}?"
-        r"(?:طول\s*)?(?:الضلع\s*)?([ء-ي])\s+([ء-ي])",
+        rf"(?:طول\s*)?(?:الضلع\s*)?({vertex_char})\s*({vertex_char})",
         raw,
     )
     if not requested_match:
