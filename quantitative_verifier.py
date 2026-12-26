@@ -505,7 +505,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         ratio_steps.append(
             f"{step_number}) {equation_prefix}"
             f"{numerator_name} ÷ {denominator_name} = "
-            f"{source_ratio} = {_format_fraction(factor)}."
+            f"{source_ratio} = {_format_ratio_fraction(factor)}."
         )
 
     ratio_display = (
