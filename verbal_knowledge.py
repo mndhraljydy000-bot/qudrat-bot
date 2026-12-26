@@ -20,6 +20,41 @@ _INLINE_OPTION_SPLIT_RE = re.compile(
 )
 
 
+_POLL_PERCENT_LINE_RE = re.compile(r"^\s*\d+(?:[.,٫]\d+)?\s*[%٪]\s*$")
+_POLL_TIME_RE = re.compile(
+    r"\d{1,2}:\d{2}\s*(?:AM|PM|صباحًا|مساءً|ص|م)\b",
+    re.IGNORECASE,
+)
+_POLL_COUNT_PREFIX_RE = re.compile(
+    r"^\s*(?:(?:\d+(?:[.,٫]\d+)?\s*[KkMm])|(?:\d{1,3}(?:,\d{3})+)|(?:\d{2,5}))"
+    r"\s+(?=[^\n]*[\u0600-\u06ffA-Za-z][^\n]*[:：])",
+    re.IGNORECASE,
+)
+
+
+def _clean_poll_noise_lines(text: Any) -> List[str]:
+    """Remove Telegram poll counters, percentages, and footer timestamps from OCR."""
+    cleaned_lines: List[str] = []
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    for raw_line in raw.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        lowered = line.casefold()
+        if "anonymous quiz" in lowered or re.search(r"\banswered\b", lowered):
+            continue
+        if _POLL_PERCENT_LINE_RE.fullmatch(line) or _POLL_TIME_RE.search(line):
+            continue
+        # Telegram poll results prepend vote counts to otherwise valid option text.
+        # Strip the count only when the remainder contains a word pair delimiter.
+        line = _POLL_COUNT_PREFIX_RE.sub("", line, count=1).strip()
+        line = re.sub(r"[\uFE0F\u200D]", "", line)
+        line = line.strip(" \t*•▪◦-–—⭐🌟")
+        if line:
+            cleaned_lines.append(line)
+    return cleaned_lines
+
+
 def normalize_phrase(value: Any) -> str:
     """Normalize Arabic spelling and punctuation while preserving word order."""
     text = unicodedata.normalize("NFKC", str(value or "")).casefold()
@@ -65,8 +100,7 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
 
 def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
     """Read the stem pair and subsequent choice pairs from student text/OCR."""
-    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
-    lines = [line for line in raw.split("\n") if line.strip()]
+    lines = _clean_poll_noise_lines(text)
     if len(lines) == 1 and re.search(r"\s+[*•]\s*", lines[0]):
         lines = re.split(r"\s+(?=[*•])", lines[0])
     expanded_lines: List[str] = []
@@ -368,7 +402,7 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
 def format_verbal_answer_with_database_relations(
     answer_text: Any, result: Optional[Dict[str, Any]]
 ) -> str:
-    """Rebuild verbal analogy output in the required order using source records only."""
+    """Format a concise, source-first answer without dumping missing-record notices."""
     if not result or not result.get("stem") or not result.get("options"):
         return str(answer_text or "")
 
@@ -386,8 +420,6 @@ def format_verbal_answer_with_database_relations(
     elif decision and decision.get("status") == "conflict":
         selection_source = "توجد إجابات متعارضة في سجلات السؤال المطابقة"
     else:
-        # A unique source relation match across the original pair and choice-pair
-        # records is stronger than a model's unsupported guess.
         relation = stem_evidence.get("relation")
         candidates = []
         if relation:
@@ -418,56 +450,38 @@ def format_verbal_answer_with_database_relations(
     elif stem_evidence.get("relation"):
         lines.append(f"العلاقة المسجلة للزوج الأصلي: {stem_evidence['relation']}.")
     elif exact_rows:
-        lines.append("وجدت سجلًا مباشرًا للزوج الأصلي، لكنه لا يحتوي تسمية واضحة للعلاقة.")
-        source_explanation = next(
-            (str(row.get("explanation") or "").strip() for row in exact_rows
-             if row.get("explanation")),
-            None,
-        )
-        if source_explanation:
-            lines.append(f"شرح المصدر: {source_explanation}")
+        lines.append("وجدت سجلًا للزوج الأصلي، لكن لا توجد فيه تسمية واضحة للعلاقة.")
     else:
-        lines.append("لم أعثر على سجل مباشر يحفظ علاقة الزوج الأصلي؛ لن أضع له علاقة من التخمين.")
+        lines.append("لم أعثر على علاقة مسجلة للزوج الأصلي في قاعدة البيانات.")
 
-    lines.append("علاقات الخيارات حسب سجلات قاعدة البيانات:")
-    option_evidence = result.get("option_relation_evidence") or []
+    # Show only option relationships that actually have a direct source record.
+    # Missing records are omitted instead of repeated four or five times.
+    option_evidence = {
+        int(item.get("option_index")): item
+        for item in (result.get("option_relation_evidence") or [])
+        if item.get("option_index") is not None
+    }
+    known_option_lines = []
     for index, option in enumerate(options):
+        evidence = option_evidence.get(index)
+        if not evidence:
+            continue
         label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
-        evidence = next(
-            (item for item in option_evidence if item.get("option_index") == index),
-            None,
-        )
-        if evidence and evidence.get("conflict"):
-            lines.append(f"{label}) {option['display']}: توجد علاقات مصدرية متعارضة.")
-            for record in evidence.get("records", [])[:2]:
-                if record.get("relation"):
-                    lines.append(f"العلاقة في السجل: {record['relation']}.")
-                if record.get("explanation"):
-                    lines.append(f"شرح المصدر: {record['explanation']}")
-        elif evidence and evidence.get("relation"):
-            lines.append(f"{label}) {option['display']}: {evidence['relation']}.")
-            explanation = next(
-                (record.get("explanation") for record in evidence.get("records", [])
-                 if record.get("explanation")),
-                None,
+        if evidence.get("conflict"):
+            known_option_lines.append(
+                f"{label}) {option['display']}: توجد علاقات مصدرية متعارضة."
             )
-            if explanation:
-                lines.append(f"شرح المصدر: {explanation}")
-        elif evidence and evidence.get("records"):
-            lines.append(
-                f"{label}) {option['display']}: يوجد سجل مباشر، لكن العلاقة غير مسماة فيه بوضوح."
+        elif evidence.get("relation"):
+            known_option_lines.append(
+                f"{label}) {option['display']}: {evidence['relation']}."
             )
-            explanation = next(
-                (record.get("explanation") for record in evidence.get("records", [])
-                 if record.get("explanation")),
-                None,
+        elif evidence.get("records"):
+            known_option_lines.append(
+                f"{label}) {option['display']}: يوجد سجل مباشر دون تسمية واضحة للعلاقة."
             )
-            if explanation:
-                lines.append(f"شرح المصدر: {explanation}")
-        else:
-            lines.append(
-                f"{label}) {option['display']}: لا توجد علاقة مباشرة محفوظة لهذا الزوج في قاعدة البيانات."
-            )
+    if known_option_lines:
+        lines.append("علاقات الخيارات حسب سجلات قاعدة البيانات:")
+        lines.extend(known_option_lines)
 
     if decision and decision.get("status") == "conflict":
         lines.append("الإجابة النهائية: لم أحسم الاختيار؛ سجلات السؤال المطابقة متعارضة.")
@@ -479,12 +493,10 @@ def format_verbal_answer_with_database_relations(
         elif selection_source == "تطابق العلاقة المسجلة في سجلات الأزواج":
             lines.append(f"الإجابة المدعومة بتطابق العلاقات المسجلة: {label}) {option['display']}.")
         else:
-            lines.append(f"الإجابة التي اقترحها التحليل: {label}) {option['display']}.")
-            lines.append(
-                "تنبيه: لم أجد سجلًا مباشرًا للسؤال مع مجموعة الخيارات نفسها يحسم هذه الإجابة."
-            )
+            lines.append(f"الإجابة المقترحة من التحليل: {label}) {option['display']}.")
+            lines.append("لم أجد سجلًا مطابقًا للسؤال بخياراته يحسم هذه الإجابة.")
     else:
-        lines.append("الإجابة النهائية: لم أتمكن من تحديد خيار دون تخمين.")
+        lines.append("لم أتمكن من حسم الاختيار من السجلات المتاحة.")
     return "\n".join(lines)
 
 
@@ -634,7 +646,7 @@ def _query_rpc(client: Any, query: str, match_count: int) -> List[Dict[str, Any]
 
 def _candidate_queries(raw_text: str, pairs: List[Dict[str, str]]) -> List[Tuple[str, str, Optional[int]]]:
     candidates: List[Tuple[str, str, Optional[int]]] = []
-    full = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    full = re.sub(r"\s+", " ", " ".join(_clean_poll_noise_lines(raw_text))).strip()
     if full:
         candidates.append((full[:3500], "full_question", None))
     candidates.append((f"{pairs[0]['left']} {pairs[0]['right']}", "stem", None))
