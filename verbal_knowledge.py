@@ -121,6 +121,27 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
     return pairs
 
 
+_NON_VERBAL_ANALOGY_RE = re.compile(
+    r"(?:مثلث|مثلثان|الرؤوس|رؤوس|زاوية|زوايا|ضلع|أضلاع|تشابه|متشابه|محيط|مساحة|دائرة|مستطيل|مربع|متوازي|قياس|شكل هندسي|معادلة)",
+    re.IGNORECASE,
+)
+
+
+def is_verbal_analogy_question(text: Any) -> bool:
+    """Only route real word-pair analogy questions to verbal retrieval."""
+    cleaned_text = "\n".join(_clean_poll_noise_lines(text))
+    if not cleaned_text or _NON_VERBAL_ANALOGY_RE.search(cleaned_text):
+        return False
+    if re.search(
+        r"(?:=|≤|≥|≠|√|÷|×|\\(?:d?frac)|\d+(?:\.\d+)?\s*(?:سم|متر|درجة|٪|%))",
+        cleaned_text,
+    ):
+        return False
+    # A stem plus at least two choices is needed; incidental colon phrases
+    # in OCR descriptions must not trigger verbal-answer retrieval.
+    return len(parse_analogy_pairs(cleaned_text)) >= 3
+
+
 def _as_option_texts(options: Any) -> List[str]:
     if isinstance(options, str):
         stripped = options.strip()
@@ -402,7 +423,7 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
 def format_verbal_answer_with_database_relations(
     answer_text: Any, result: Optional[Dict[str, Any]]
 ) -> str:
-    """Format a concise, source-first answer without dumping missing-record notices."""
+    """Render stem, relation, every option, stored option relations, then answer."""
     if not result or not result.get("stem") or not result.get("options"):
         return str(answer_text or "")
 
@@ -413,12 +434,12 @@ def format_verbal_answer_with_database_relations(
     decision = build_direct_analogy_decision(result)
 
     selected_index = None
-    selection_source = None
+    selection_state = None
     if decision and decision.get("status") == "supported":
         selected_index = int(decision["option_index"])
-        selection_source = "سجل السؤال المطابق"
+        selection_state = "source"
     elif decision and decision.get("status") == "conflict":
-        selection_source = "توجد إجابات متعارضة في سجلات السؤال المطابقة"
+        selection_state = "conflict"
     else:
         relation = stem_evidence.get("relation")
         candidates = []
@@ -438,65 +459,46 @@ def format_verbal_answer_with_database_relations(
                     candidates.append(int(evidence["option_index"]))
         if len(candidates) == 1:
             selected_index = candidates[0]
-            selection_source = "تطابق العلاقة المسجلة في سجلات الأزواج"
+            selection_state = "relation"
 
-    if selected_index is None and not selection_source:
+    if selected_index is None and not selection_state:
         selected_index = _selected_option_from_answer(answer_text, options)
-        selection_source = "تحليل النموذج" if selected_index is not None else None
+        selection_state = "model" if selected_index is not None else None
 
-    lines = [f"الزوج الأصلي: {stem['display']}."]
+    lines = [stem["display"]]
     if stem_evidence.get("conflict"):
-        lines.append("العلاقة المسجلة للزوج الأصلي: توجد تسميات مصدرية متعارضة.")
+        lines.append("العلاقة: توجد تسميات متعارضة في السجلات.")
     elif stem_evidence.get("relation"):
-        lines.append(f"العلاقة المسجلة للزوج الأصلي: {stem_evidence['relation']}.")
-    elif exact_rows:
-        lines.append("وجدت سجلًا للزوج الأصلي، لكن لا توجد فيه تسمية واضحة للعلاقة.")
+        lines.append(f"العلاقة: {stem_evidence['relation']}")
     else:
-        lines.append("لم أعثر على علاقة مسجلة للزوج الأصلي في قاعدة البيانات.")
+        lines.append("العلاقة: غير مسجلة.")
 
-    # Show only option relationships that actually have a direct source record.
-    # Missing records are omitted instead of repeated four or five times.
     option_evidence = {
         int(item.get("option_index")): item
         for item in (result.get("option_relation_evidence") or [])
         if item.get("option_index") is not None
     }
-    known_option_lines = []
+    lines.append("")
     for index, option in enumerate(options):
+        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        lines.append(f"{label}) {option['display']}")
         evidence = option_evidence.get(index)
         if not evidence:
             continue
-        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
         if evidence.get("conflict"):
-            known_option_lines.append(
-                f"{label}) {option['display']}: توجد علاقات مصدرية متعارضة."
-            )
+            lines.append("العلاقة: توجد تسميات متعارضة في السجلات.")
         elif evidence.get("relation"):
-            known_option_lines.append(
-                f"{label}) {option['display']}: {evidence['relation']}."
-            )
-        elif evidence.get("records"):
-            known_option_lines.append(
-                f"{label}) {option['display']}: يوجد سجل مباشر دون تسمية واضحة للعلاقة."
-            )
-    if known_option_lines:
-        lines.append("علاقات الخيارات حسب سجلات قاعدة البيانات:")
-        lines.extend(known_option_lines)
+            lines.append(f"العلاقة: {evidence['relation']}")
 
-    if decision and decision.get("status") == "conflict":
-        lines.append("توجد إجابات متعارضة في سجلات السؤال المطابقة؛ لم أحسم الاختيار.")
+    lines.append("")
+    if selection_state == "conflict":
+        lines.append("الإجابة: غير محسومة بسبب تعارض السجلات.")
     elif selected_index is not None:
         option = options[selected_index]
         label = _LETTERS[selected_index] if selected_index < len(_LETTERS) else str(selected_index + 1)
-        if selection_source == "سجل السؤال المطابق":
-            lines.append(f"الإجابة المسجلة في المصدر: {label}) {option['display']}.")
-        elif selection_source == "تطابق العلاقة المسجلة في سجلات الأزواج":
-            lines.append(f"الإجابة المدعومة بتطابق العلاقات المسجلة: {label}) {option['display']}.")
-        else:
-            lines.append(f"الإجابة المقترحة من التحليل: {label}) {option['display']}.")
-            lines.append("لم أجد سجلًا مطابقًا للسؤال بخياراته يحسم هذه الإجابة.")
+        lines.append(f"الإجابة: {label}) {option['display']}")
     else:
-        lines.append("لم أتمكن من حسم الاختيار من السجلات المتاحة.")
+        lines.append("الإجابة: لم أتمكن من حسم خيار من المعطيات المتاحة.")
     return "\n".join(lines)
 
 
@@ -666,8 +668,10 @@ def search_verbal_analogy_evidence(
     supabase_client: Any, query_text: str, match_count: int = 18
 ) -> Optional[Dict[str, Any]]:
     """Retrieve exact-stem records and cross-question evidence for every choice pair."""
+    if not is_verbal_analogy_question(query_text):
+        return None
     pairs = parse_analogy_pairs(query_text)
-    if len(pairs) < 2:
+    if len(pairs) < 3:
         return None
     safe_count = max(4, min(int(match_count or 18), 24))
     candidates = _candidate_queries(query_text, pairs)
