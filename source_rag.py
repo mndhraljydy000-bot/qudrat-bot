@@ -1921,7 +1921,7 @@ def _option_text_for_letter_answer(answer: Any, options: Any) -> Optional[str]:
 def build_source_context(
     similar_questions: Optional[Iterable[Dict[str, Any]]],
 ) -> str:
-    """Render retrieved rows as untrusted source context, including verbal passages."""
+    """Render retrieved rows from the user's approved reference corpus as trusted source context."""
     if not similar_questions:
         return "لا توجد نتائج مصدرية مسترجعة من قاعدة البيانات."
 
@@ -1942,10 +1942,11 @@ def build_source_context(
             title = question.get("title") or "عنوان غير مسجل"
             status = question.get("page_audit_status") or "unknown"
             trust_note = (
-                "هذه قاعدة مستخرجة من الكتاب لكنها غير مدققة بالضرورة. افحص انطباقها وشروطها "
-                "وتحقق من تطبيقها حسابيًا قبل اعتمادها."
-                if source_code in {"einstein", "muaser"}
-                else "هذا مرجع مسترجع من المصدر؛ راعِ حالة تدقيقه ولا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed."
+                "هذا المرجع من مجموعة المصادر التي اعتمدها المستخدم. اعتبر محتواه مرجعًا موثوقًا افتراضيًا، "
+                "واستخدم قاعدته أو مثاله عند انطباق شروطه على السؤال. حالتا pending وneeds_review وverified "
+                "علامات إدارية لمسار الاستخراج والمراجعة، ولا تنتقص وحدها من موثوقية المصدر."
+                if source_code in SOURCE_NAMES
+                else "هذا مرجع مسترجع من قاعدة المعرفة؛ تحقق من صلته بموضوع السؤال قبل استخدامه."
             )
             lines = [
                 f"مرجع معرفي مسترجع {index}:",
@@ -2022,18 +2023,18 @@ def build_source_context(
             else "الإجابة المسجلة: لا توجد."
         )
         answer_status_line = (
-            "مصدر الإجابة: الكتاب الأصلي؛ لكنها غير موثقة مستقلًا، فطابق السؤال والخيارات "
-            "وتحقق من الحل قبل اعتمادها."
-            if quantitative_source
+            "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
+            "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
+            if source_code in SOURCE_NAMES
             else (
                 "حالة الإجابة: موثقة."
                 if verified
-                else "حالة الإجابة: غير موثقة بشكل مستقل. عند تطابق السؤال والخيارات الحالية، استخدم الإجابة والشرح قرينة مصدرية قوية وافحص اتساقهما؛ لا ترفضهما لمجرد أن verified=false، ولا تنقلهما إلى سؤال مشابه."
+                else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
             )
         )
         page_audit_line = f"حالة تدقيق صورة الصفحة: {audit_status}."
-        if quantitative_source:
-            page_audit_line += " الصفحة غير مدققة استقلاليًا؛ لا تعتبر مفتاح الإجابة مؤكدًا دون تحقق مستقل."
+        if source_code in SOURCE_NAMES:
+            page_audit_line += " هذه حالة إدارية لمسار الاستخراج/فحص الصفحة، وليست حكمًا على موثوقية المصدر المعتمد."
 
         lines = [
             f"نتيجة مسترجعة {index}:",
