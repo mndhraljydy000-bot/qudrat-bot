@@ -196,8 +196,7 @@ def _rank_retrieved_questions(
         (
             state for state in records.values()
             if (
-                state["best_score"] >= 0.30
-                or state["row"].get("source_code") == "ihab_verbal"
+                state["best_score"] >= 0.40
             )
         ),
         key=lambda state: (
@@ -1646,6 +1645,35 @@ def should_retrieve_quantitative_knowledge(
         return True
     return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
 
+def _knowledge_topic_guard(query_text: str, item: Dict[str, Any]) -> bool:
+    """Reject rules from a neighbouring topic even when generic words overlap."""
+    query = _normalize_arabic_search_text(query_text)
+    content = _normalize_arabic_search_text(
+        " ".join((str(item.get("title") or ""), str(item.get("content_text") or "")))
+    )
+    triangle_similarity = (
+        "مثلث" in query
+        and any(token in query for token in ("تشابه", "متشابه", "متناظر"))
+    )
+    if triangle_similarity:
+        return (
+            "مثلث" in content
+            and any(token in content for token in ("تشابه", "متشابه", "تناسب"))
+        )
+    topic_families = (
+        (("كسر", "كسور", "مقام", "بسط"), ("كسر", "كسور", "مقام", "بسط")),
+        (("احتمال",), ("احتمال",)),
+        (("متوسط", "وسيط", "منوال"), ("متوسط", "وسيط", "منوال")),
+        (("نسبه مئويه", "خصم", "زياده", "زيادة"), ("نسبه", "خصم", "زياده", "زيادة")),
+        (("مساحه", "محيط"), ("مساحه", "محيط")),
+        (("فيثاغورس", "وتر"), ("فيثاغورس", "وتر")),
+    )
+    for query_tokens, content_tokens in topic_families:
+        if any(token in query for token in query_tokens):
+            return any(token in content for token in content_tokens)
+    return True
+
+
 def search_source_knowledge(
     supabase_client: Any,
     query_text: str,
@@ -1715,7 +1743,11 @@ def search_source_knowledge(
         )
         selected.extend([
             item for item in matches
-            if len(item.get("_matched_terms") or []) >= 1
+            if (
+                item.get("_retrieval_score", 0.0) >= 0.42
+                and len(item.get("_matched_terms") or []) >= 2
+                and _knowledge_topic_guard(query_text, item)
+            )
         ][:limit])
     selected.sort(
         key=lambda item: (
@@ -1906,8 +1938,8 @@ def build_source_context(
             title = question.get("title") or "عنوان غير مسجل"
             status = question.get("page_audit_status") or "unknown"
             trust_note = (
-                "هذه قاعدة من الكتاب الكمي؛ اعتمدها مرجعًا تعليميًا أساسيًا عند انطباقها على السؤال. "
-                "حالة تدقيق الصفحة تخص معالجة الاستخراج، ولا تعني أن محتوى الكتاب غير موثوق."
+                "هذه قاعدة مستخرجة من الكتاب لكنها غير مدققة بالضرورة. افحص انطباقها وشروطها "
+                "وتحقق من تطبيقها حسابيًا قبل اعتمادها."
                 if source_code in {"einstein", "muaser"}
                 else "هذا مرجع مسترجع من المصدر؛ راعِ حالة تدقيقه ولا تصفه بأنه موثق إذا كانت الصفحة pending أو needs_review أو legacy_unreviewed."
             )
@@ -1986,7 +2018,8 @@ def build_source_context(
             else "الإجابة المسجلة: لا توجد."
         )
         answer_status_line = (
-            "مصدر الإجابة: الكتاب الأصلي؛ استخدمها مرجعًا تعليميًا أساسيًا عند تطابق السؤال."
+            "مصدر الإجابة: الكتاب الأصلي؛ لكنها غير موثقة مستقلًا، فطابق السؤال والخيارات "
+            "وتحقق من الحل قبل اعتمادها."
             if quantitative_source
             else (
                 "حالة الإجابة: موثقة."
@@ -1996,7 +2029,7 @@ def build_source_context(
         )
         page_audit_line = f"حالة تدقيق صورة الصفحة: {audit_status}."
         if quantitative_source:
-            page_audit_line += " هذه علامة إدارية على مراجعة الاستخراج، وليست حكمًا على صحة محتوى الكتاب."
+            page_audit_line += " الصفحة غير مدققة استقلاليًا؛ لا تعتبر مفتاح الإجابة مؤكدًا دون تحقق مستقل."
 
         lines = [
             f"نتيجة مسترجعة {index}:",
