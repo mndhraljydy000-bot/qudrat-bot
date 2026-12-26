@@ -1342,6 +1342,14 @@ class SourceRagTests(unittest.TestCase):
         )
         self.assertFalse(is_passage_only_text(text))
 
+    def test_generic_source_context_does_not_expose_internal_record_ids(self):
+        source_question = question()
+        source_question.update({"id": 146, "record_id": 146, "question_order": 2})
+        context = build_source_context([source_question])
+        self.assertNotIn("معرّف سجل المصدر الداخلي", context)
+        self.assertNotIn("146", context)
+        self.assertNotIn("ترتيب السؤال في الصفحة بحسب المصدر", context)
+
     def test_context_surfaces_relationship_note_from_question_text_or_explanation(self):
         source_question = question(
             question_text="نجاح : اجتهاد العلاقة يحتاج إلى",
