@@ -9,6 +9,7 @@ from verbal_knowledge import (
     parse_analogy_pairs,
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
+    format_verbal_answer_with_database_relations,
 )
 
 
@@ -215,6 +216,74 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("د) حدث : زمان — العلاقة المسجلة: ظرف زماني", answer)
         self.assertIn("يطابق علاقة الزوج الأصلي", answer)
         self.assertIn("لا يطابق الإجابة المسجلة", answer)
+
+
+    def test_source_first_output_uses_database_relations_and_puts_answer_last(self):
+        pairs = parse_analogy_pairs(
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        exact = row(9100, "كان : صار", [], None, "العلاقة: فئة")
+        exact["analogy_evidence"] = {"relation_hint": "فئة"}
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [exact],
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": "فئة وسائل نقل", "conflict": False,
+                 "records": [{"relation": "فئة وسائل نقل", "explanation": "العلاقة: فئة وسائل نقل"}]},
+                {"option_index": 1, "relation": "ترتيب إنتاجي", "conflict": False,
+                 "records": [{"relation": "ترتيب إنتاجي", "explanation": "العلاقة: ترتيب إنتاجي"}]},
+                {"option_index": 2, "relation": "قواعد وتطبيق", "conflict": False,
+                 "records": [{"relation": "قواعد وتطبيق", "explanation": "العلاقة: قواعد وتطبيق"}]},
+                {"option_index": 3, "relation": "ظرف زماني", "conflict": False,
+                 "records": [{"relation": "ظرف زماني", "explanation": "العلاقة: ظرف زماني"}]},
+            ],
+        }
+        model_answer = (
+            "أ) سيارة : طيارة\n"
+            "العلاقة: تحول أو تتابع مراحل\n"
+            "الخيارات:\n"
+            "أ) سيارة : طيارة: من فئة وسائل النقل\n"
+            "ب) طباعة : تأليف: عكس الترتيب الزمني\n"
+            "ج) نحو : كتابة: ارتباط علمي\n"
+            "د) حدث : زمان: ظرفية"
+        )
+        answer = format_verbal_answer_with_database_relations(model_answer, evidence)
+        self.assertTrue(answer.startswith("الزوج الأصلي: كان : صار."))
+        self.assertLess(answer.index("العلاقة المسجلة للزوج الأصلي"), answer.index("علاقات الخيارات حسب سجلات قاعدة البيانات"))
+        self.assertLess(answer.index("علاقات الخيارات حسب سجلات قاعدة البيانات"), answer.index("الإجابة المدعومة بتطابق العلاقات المسجلة"))
+        self.assertIn("العلاقة المسجلة للزوج الأصلي: فئة.", answer)
+        self.assertIn("أ) سيارة : طيارة: فئة وسائل نقل.", answer)
+        self.assertIn("ب) طباعة : تأليف: ترتيب إنتاجي.", answer)
+        self.assertIn("ج) نحو : كتابة: قواعد وتطبيق.", answer)
+        self.assertIn("د) حدث : زمان: ظرف زماني.", answer)
+        self.assertNotIn("تتابع مراحل", answer)
+        self.assertNotIn("عكس الترتيب الزمني", answer)
+        self.assertTrue(answer.endswith("الإجابة المدعومة بتطابق العلاقات المسجلة: أ) سيارة : طيارة."))
+
+    def test_source_first_output_does_not_invent_missing_option_relations(self):
+        pairs = parse_analogy_pairs(
+            "قلم : كتابة\n"
+            "أ) كتاب : قراءة\n"
+            "ب) باب : مفتاح"
+        )
+        exact = row(9200, "قلم : كتابة", [], None, "العلاقة: أداة واستخدام")
+        exact["analogy_evidence"] = {"relation_hint": "أداة واستخدام"}
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [exact],
+            "option_relation_evidence": [],
+        }
+        answer = format_verbal_answer_with_database_relations("أ) كتاب : قراءة", evidence)
+        self.assertIn("الزوج الأصلي: قلم : كتابة.", answer)
+        self.assertIn("لا توجد علاقة مباشرة محفوظة لهذا الزوج في قاعدة البيانات.", answer)
+        self.assertIn("الإجابة التي اقترحها التحليل: أ) كتاب : قراءة.", answer)
+
 
     def test_verbal_answer_guard_rejects_choice_marked_as_nonmatching(self):
         from verbal_knowledge import guard_verbal_answer_consistency
