@@ -1501,7 +1501,7 @@ class SourceRagTests(unittest.TestCase):
             match_origin="question_or_options",
         )
         context = build_source_context([row])
-        self.assertIn("من مصدر اعتمده المستخدم", context)
+        self.assertIn("في مصدر اعتمده المستخدم", context)
         self.assertIn("استخدمهما مرجعًا أساسيًا", context)
         self.assertIn("الإجابة المسجلة في المصدر: اقتدار", context)
         self.assertNotIn("لا تعتمد عليها كحقيقة", context)
@@ -1566,7 +1566,7 @@ class SourceRagTests(unittest.TestCase):
             "الإجابة المسجلة في المصدر: ب (الخيار الموافق للحرف: ب 20).",
             context,
         )
-        self.assertIn("من مصدر اعتمده المستخدم", context)
+        self.assertIn("في مصدر اعتمده المستخدم", context)
         self.assertIn("استخدمهما مرجعًا أساسيًا", context)
         self.assertIn("ليست حكمًا على موثوقية المصدر المعتمد", context)
         self.assertNotIn("غير موثقة بشكل مستقل", context)
