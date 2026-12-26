@@ -469,10 +469,15 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
             if left_var == denominator_name and right_var == numerator_name:
                 source_numerator = left_coefficient
                 source_denominator = right_coefficient
-                source_equation = (
-                    f"{_format_fraction(left_coefficient)}{left_var} = "
-                    f"{_format_fraction(right_coefficient)}{right_var}"
+                left_term = (
+                    ("" if left_coefficient == 1 else _format_fraction(left_coefficient))
+                    + left_var
                 )
+                right_term = (
+                    ("" if right_coefficient == 1 else _format_fraction(right_coefficient))
+                    + right_var
+                )
+                source_equation = f"{left_term} = {right_term}"
                 break
 
         if source_denominator == 0 or source_numerator / source_denominator != factor:
@@ -513,7 +518,10 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         f"({' × '.join(denominator_variables)})"
     )
     expression_fractions = [
-        (" × ".join(numerator_variables), " × ".join(denominator_variables))
+        (
+            "(" + " × ".join(numerator_variables) + ")",
+            "(" + " × ".join(denominator_variables) + ")",
+        )
     ] + [
         (numerator_name, denominator_name)
         for numerator_name, denominator_name, _ in factor_relationships
@@ -538,7 +546,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
     return (
         f"{answer_prefix}\\n"
         + "\\n".join(ratio_steps)
-        + "\\n3) نعيد ترتيب التعبير المطلوب:"
+        + f"\\n3) نعيد ترتيب التعبير المطلوب: {ratio_display}"
         + expression_block
         + "\\n4) نعوض بالنسب المستخرجة:"
         + product_block
