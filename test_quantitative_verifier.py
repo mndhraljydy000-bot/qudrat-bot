@@ -2,8 +2,7 @@ import ast
 import unittest
 from pathlib import Path
 
-from quantitative_verifier import solve_simple_numeric_comparison
-
+from quantitative_verifier import (\n    solve_simple_numeric_comparison,\n    solve_algebraic_chain_ratio,\n    solve_triangle_similarity_from_text,\n)\nfrom bot_runtime import normalize_math_output_for_telegram\n
 
 class NumericComparisonVerifierTests(unittest.TestCase):
     def setUp(self):
@@ -158,6 +157,9 @@ class NumericComparisonVerifierTests(unittest.TestCase):
 
         namespace = {
             "solve_simple_numeric_comparison": solve_simple_numeric_comparison,
+            "solve_algebraic_chain_ratio": solve_algebraic_chain_ratio,
+            "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
+            "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
