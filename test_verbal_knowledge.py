@@ -342,6 +342,21 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("عكس الترتيب الزمني", answer)
         self.assertTrue(answer.endswith("الإجابة: أ) سيارة : طيارة"))
 
+    def test_verbal_context_never_exposes_internal_database_ids(self):
+        pairs = parse_analogy_pairs("كان : صار\\nأ) سيارة : طيارة\\nب) حدث : زمان")
+        source = row(146, "كان : صار", ["سيارة : طيارة"], "سيارة : طيارة", "العلاقة: فئة")
+        result = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [source],
+            "rows": [source],
+            "option_relation_evidence": [],
+        }
+        context = build_verbal_analogy_context(result)
+        self.assertNotIn("146", context)
+        self.assertNotIn("معرّف السجل", context)
+        self.assertNotIn("معلومة إدارية داخلية", context)
+
     def test_source_first_output_omits_missing_option_relations_instead_of_dumping_them(self):
         pairs = parse_analogy_pairs(
             "قلم : كتابة\n"
