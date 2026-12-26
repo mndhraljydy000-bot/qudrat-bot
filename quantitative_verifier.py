@@ -435,7 +435,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]\\s*([0-9]+(?:\\.[0-9]+)?)"
+        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
         try:
