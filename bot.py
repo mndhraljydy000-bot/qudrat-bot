@@ -3,8 +3,14 @@ import sys
 import base64
 import re
 import time
+import threading
 import telebot
+from telebot import apihelper
 from flask import Flask, request
+
+# Keep Telegram startup calls bounded; they must never block Render's HTTP port.
+apihelper.CONNECT_TIMEOUT = 10
+apihelper.READ_TIMEOUT = 15
 from waitress import serve
 from supabase import create_client
 from google import genai
@@ -1157,25 +1163,50 @@ def health():
     return 'OK', 200
 
 
+def configure_telegram_webhook():
+    """Register Telegram in the background so HTTP health checks can start immediately."""
+    global BOT_ID, BOT_USERNAME
+    max_attempts = 3
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            me = bot.get_me()
+            BOT_ID = me.id
+            BOT_USERNAME = (me.username or BOT_USERNAME).lstrip("@")
+            if not BOT_USERNAME:
+                raise RuntimeError("Telegram bot username could not be determined")
+
+            # set_webhook replaces the existing URL; removing it first creates
+            # an unnecessary delivery gap if Telegram is slow or unreachable.
+            webhook_ready = bot.set_webhook(
+                url=f"{RENDER_URL}/{WEBHOOK_SECRET}",
+                secret_token=WEBHOOK_SECRET,
+                max_connections=4,
+                allowed_updates=["message", "callback_query"],
+            )
+            if not webhook_ready:
+                raise RuntimeError("Telegram webhook registration failed")
+
+            print(
+                f"Telegram webhook configured securely for @{BOT_USERNAME} "
+                "with four concurrent connections."
+            )
+            return
+        except Exception as exc:
+            print(
+                f"Telegram webhook setup attempt {attempt}/{max_attempts} failed:",
+                telegram_error_summary(exc),
+            )
+            if attempt < max_attempts:
+                time.sleep(5)
+
+
 if __name__ == "__main__":
     if RENDER_URL:
-        me = bot.get_me()
-        BOT_ID = me.id
-        BOT_USERNAME = (me.username or BOT_USERNAME).lstrip("@")
-        if not BOT_USERNAME:
-            raise RuntimeError("Telegram bot username could not be determined")
-
-        bot.remove_webhook()
-        webhook_ready = bot.set_webhook(
-            url=f"{RENDER_URL}/{WEBHOOK_SECRET}",
-            secret_token=WEBHOOK_SECRET,
-            max_connections=4,
-            allowed_updates=["message", "callback_query"],
-        )
-        if not webhook_ready:
-            raise RuntimeError("Telegram webhook registration failed")
-        print(
-            f"Telegram webhook configured securely for @{BOT_USERNAME} "
-            "with four concurrent connections."
-        )
+        threading.Thread(
+            target=configure_telegram_webhook,
+            name="telegram-webhook-setup",
+            daemon=True,
+        ).start()
+    # Bind the HTTP port immediately; Telegram API availability is independent.
     serve(app, host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
