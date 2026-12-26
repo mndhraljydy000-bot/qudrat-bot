@@ -551,12 +551,6 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             reply_safely(reply_message, direct_analogy_answer)
             return
 
-        direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
-        if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
-            print("Text analogy resolved directly from matching source records; Gemini answer generation skipped.")
-            reply_safely(message, direct_analogy_answer)
-            return
-
         knowledge = (
             search_source_knowledge(supabase, search_text)
             if not (analogy_evidence and analogy_evidence.get("rows"))
