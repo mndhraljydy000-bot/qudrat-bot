@@ -6,6 +6,8 @@ from quantitative_verifier import (
     solve_simple_numeric_comparison,
     solve_algebraic_chain_ratio,
     solve_triangle_similarity_from_text,
+    is_triangle_similarity_question,
+    is_algebraic_chain_ratio_question,
 )
 from bot_runtime import normalize_math_output_for_telegram
 
@@ -254,6 +256,21 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "وطول أ د = 30 سم، وطول ج د = 30 سم. أوجد طول ب ج."
         )
         self.assertIsNone(solve_triangle_similarity_from_text(question))
+
+
+    def test_protected_question_detectors_cover_the_two_failure_patterns(self):
+        triangle = (
+            "إذا كان المثلثان متشابهان، أوجد طول ب ج. "
+            "في المثلث أ ب ج: الزاوية ب = س، وفي المثلث أ ج د: الزاوية د = ص"
+        )
+        chain = (
+            "إذا كان ك = ٢م = ٤ل = ٨ن، أوجد قيمة "
+            "(ك × ن) ÷ (ل × م)"
+        )
+        self.assertTrue(is_triangle_similarity_question(triangle))
+        self.assertFalse(is_triangle_similarity_question("أوجد مساحة المثلث"))
+        self.assertTrue(is_algebraic_chain_ratio_question(chain))
+        self.assertFalse(is_algebraic_chain_ratio_question("إذا كان ك = ٢م، أوجد ك"))
 
 
 if __name__ == "__main__":
