@@ -336,7 +336,7 @@ def format_direct_analogy_answer(
         if option_index == index:
             status = "يطابق علاقة الفئة المسجلة في المصدر."
         else:
-            status = "لا يطابق علاقة الفئة المسجلة؛ ولا توجد علاقة تفصيلية موثقة لهذا الزوج في السجلات المسترجعة."
+            status = "لا توجد مطابقة مصدرية محفوظة له مع علاقة الفئة؛ ولا توجد علاقة تفصيلية موثقة لهذا الزوج في السجلات المسترجعة."
         lines.append(f"{option_label}) {option_pair['display']} — {status}")
     if decision.get("all_supporting_records_unverified") or decision.get("all_supporting_pages_pending"):
         lines.append(
