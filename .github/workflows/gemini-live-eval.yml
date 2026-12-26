@@ -9,6 +9,13 @@ on:
       - '.github/workflows/gemini-live-eval.yml'
       - '.github/workflows/open-answer-live-eval.yml'
       - 'scripts/gemini_open_answer_eval.py'
+      - 'scripts/backfill_semantic_embeddings.py'
+      - 'scripts/verify_semantic_embeddings_live.py'
+      - 'semantic_embeddings.py'
+      - 'database/semantic_retrieval_prepared.sql'
+      - '.github/workflows/source-rag-tests.yml'
+      - 'bot.py'
+      - 'source_rag.py'
       - 'test_*.py'
 
 permissions:
