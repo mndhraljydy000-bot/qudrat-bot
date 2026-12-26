@@ -186,6 +186,57 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["status"], "conflict")
         self.assertIn("إجابات مختلفة", format_direct_analogy_answer(result))
 
+    def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
+        query = (
+            "سيارة : طيارة\\n"
+            "أ) الزهرة : الأرض\\n"
+            "ب) قلم : كتابة\\n"
+            "ج) كتاب : مؤلف\\n"
+            "د) باب : مفتاح"
+        )
+        reversed_category_row = row(
+            9101,
+            "طائرة : سيارة",
+            ["الزهرة : الأرض", "قلم : كتابة", "كتاب : مؤلف", "باب : مفتاح"],
+            "الزهرة : الأرض",
+            "العلاقة: فئة (مواصلات وكواكب)",
+        )
+        responses = {
+            query: [reversed_category_row],
+            "سيارة طيارة": [reversed_category_row],
+            "الزهرة الأرض": [reversed_category_row],
+            "قلم كتابة": [reversed_category_row],
+            "كتاب مؤلف": [reversed_category_row],
+            "باب مفتاح": [reversed_category_row],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        self.assertEqual(len(result["exact_rows"]), 1)
+        self.assertTrue(
+            result["exact_rows"][0]["analogy_evidence"]["reversed_stem_match"]
+        )
+        self.assertIn("أ) الزهرة : الأرض", format_direct_analogy_answer(result))
+
+    def test_reversed_directional_stem_is_not_promoted_to_exact(self):
+        query = "قلم : يكتب\\nأ) كتاب : يقرأ\\nب) باب : يفتح"
+        reversed_row = row(
+            9102, "يكتب : قلم",
+            ["كتاب : يقرأ", "باب : يفتح"],
+            "كتاب : يقرأ", "العلاقة: أداة واستخدام",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({
+                query: [reversed_row],
+                "قلم يكتب": [reversed_row],
+                "كتاب يقرأ": [reversed_row],
+                "باب يفتح": [reversed_row],
+            }),
+            query,
+        )
+        self.assertEqual(result["exact_rows"], [])
+        self.assertFalse(
+            result["rows"][0]["analogy_evidence"]["exact_stem_match"]
+        )
+
     def test_direct_source_answer_is_kept_for_detailed_explanations(self):
         self.assertTrue(should_use_direct_analogy_answer("متأكد؟"))
         self.assertTrue(should_use_direct_analogy_answer("راجع إجابتك"))
