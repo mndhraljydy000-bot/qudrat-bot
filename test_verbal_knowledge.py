@@ -173,6 +173,32 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("أ) سيارة : طيارة", formatted)
         self.assertNotIn("غير موثقة", formatted)
 
+    def test_verbal_answer_guard_rejects_choice_marked_as_nonmatching(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        response = (
+            "العلاقة: تحول / تغير مرحلي\n"
+            "أ) سيارة : طيارة: فئة وسائل نقل (لا يطابق)\n"
+            "ب) طباعة : تأليف: تتابع مرحلي عكسي (لا يطابق)\n"
+            "ج) نحو : كتابة: ارتباط علمي (لا يطابق)\n"
+            "د) حدث : زمان: ظرفية واقتران (لا يطابق)\n"
+            "الخيار الأقرب أو المعتمد في اختبارات التليجرام: أ) سيارة : طيارة"
+        )
+        guarded = guard_verbal_answer_consistency(response)
+        self.assertIn("لا أستطيع اعتماد الخيار أ", guarded)
+        self.assertIn("لن أختار الخيار الأقرب بالتخمين", guarded)
+        self.assertNotIn("الإجابة المعتمدة: أ)", guarded)
+
+    def test_verbal_answer_guard_keeps_a_choice_not_marked_as_nonmatching(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        response = (
+            "أ) سيارة : طيارة (لا يطابق)\n"
+            "ب) طباعة : تأليف (يطابق)\n"
+            "الإجابة الصحيحة: ب) طباعة : تأليف"
+        )
+        self.assertEqual(guard_verbal_answer_consistency(response), response)
+
     def test_direct_decision_refuses_conflicting_answers_for_same_option_set(self):
         query = "كان : صار\nأ) سيارة : طيارة\nب) طباعة : تأليف"
         first = row(
