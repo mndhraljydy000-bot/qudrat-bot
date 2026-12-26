@@ -226,7 +226,7 @@ def build_direct_analogy_decision(
     if ranked_relations:
         first_count = ranked_relations[0][1]
         second_count = ranked_relations[1][1] if len(ranked_relations) > 1 else 0
-        if first_count >= 2 and first_count > second_count:
+        if first_count > second_count:
             relation_hint = relation_display[ranked_relations[0][0]]
 
     current_option_set = tuple(sorted(
