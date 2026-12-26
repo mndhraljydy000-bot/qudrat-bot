@@ -19,6 +19,7 @@ from source_rag import (
     _fallback_search_queries,
     _execute_source_search_rpc,
     _attach_verbal_source_metadata,
+    _knowledge_topic_guard,
 )
 
 
@@ -1720,6 +1721,25 @@ class SourceRagTests(unittest.TestCase):
     def test_rare_analogy_label_tanazuri_lafzi_is_mapped(self):
         from source_rag import _verbal_subcategory_from_type
         self.assertEqual(_verbal_subcategory_from_type("تناظري لفظي"), "analogy")
+
+
+    def test_triangle_similarity_rule_filter_rejects_unrelated_triangle_rules(self):
+        query = "المثلثان متشابهان أوجد طول ضلع من الأضلاع المتناظرة"
+        similarity_rule = {
+            "title": "التشابه في المثلثات",
+            "content_text": "حالات تشابه مثلثين وتناسب الأضلاع المتناظرة",
+        }
+        pythagoras_rule = {
+            "title": "نظرية فيثاغورس",
+            "content_text": "في المثلث القائم لإيجاد طول ضلع نستخدم الوتر",
+        }
+        equilateral_rule = {
+            "title": "المثلث المتطابق الأضلاع",
+            "content_text": "جميع الزوايا متساوية وكل زاوية 60 درجة",
+        }
+        self.assertTrue(_knowledge_topic_guard(query, similarity_rule))
+        self.assertFalse(_knowledge_topic_guard(query, pythagoras_rule))
+        self.assertFalse(_knowledge_topic_guard(query, equilateral_rule))
 
 
 if __name__ == "__main__":
