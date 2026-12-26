@@ -234,6 +234,25 @@ def _strip_math_wrappers(value: str) -> str:
     return result.strip()
 
 
+def is_triangle_similarity_question(text: Any) -> bool:
+    """Identify triangle-similarity prompts that must not be answered by a visual guess."""
+    value = _fold_arabic(text)
+    return (
+        "مثلث" in value
+        and any(token in value for token in ("تشابه", "متشابه", "متناظر"))
+    )
+
+
+def is_algebraic_chain_ratio_question(text: Any) -> bool:
+    """Identify equality-chain/product-ratio questions for exact parsing or safe refusal."""
+    value = str(text or "").translate(_DIGIT_TRANSLATION)
+    variable = r"[A-Za-z\u0621-\u064A]"
+    term = rf"(?:\d+(?:\.\d+)?\s*)?{variable}"
+    has_chain = bool(re.search(rf"(?<![\w]){term}(?:\s*=\s*{term}){{2,}}", value))
+    has_ratio = bool(re.search(r"(?:/|÷|\\(?:d?frac))", value))
+    return has_chain and has_ratio
+
+
 def solve_algebraic_chain_ratio(text: str) -> str | None:
     """Solve a narrow, exact ratio of variables defined by an equality chain.
 
