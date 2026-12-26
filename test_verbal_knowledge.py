@@ -194,7 +194,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "conflict")
-        self.assertIn("إجابات مختلفة", format_direct_analogy_answer(result))
+        self.assertIn("سجلات مباشرة متعارضة", format_direct_analogy_answer(result))
 
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (
