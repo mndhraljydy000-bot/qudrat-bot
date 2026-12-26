@@ -1242,7 +1242,7 @@ def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
     } or "استيعاب" in normalized or "استعاب" in normalized:
         return "reading_comprehension"
     if normalized in {
-        "تناظرللفظي", "تناظري", "تناظلفظي", "تناظلفكري",
+        "تناظرللفظي", "تناظري", "تناظريلفظي", "تناظلفظي", "تناظلفكري",
         "ارتباطدلالي", "ترادف", "مرادفات", "analogy",
     } or "تناظر" in normalized or "ارتباطدلالي" in normalized:
         return "analogy"
@@ -1452,6 +1452,21 @@ def _attach_verbal_source_metadata(
 ) -> List[Dict[str, Any]]:
     """Attach exact-page passages and source-derived verbal classification."""
     classified = _attach_verbal_question_classification(supabase_client, rows)
+    # Final conservative fallback does not depend on successfully reading the
+    # raw page extraction. It applies only to explicit, unambiguous shapes.
+    for row in classified:
+        if not isinstance(row, dict) or row.get("source_code") != "ihab_verbal":
+            continue
+        if not row.get("category"):
+            row["category"] = "verbal"
+        if not row.get("subcategory"):
+            inferred = _infer_verbal_subcategory(
+                row.get("question_text"),
+                row.get("options"),
+            )
+            if inferred:
+                row["subcategory"] = inferred
+                row["classification_origin"] = "high_confidence_question_shape"
     return _attach_verbal_page_passages(supabase_client, classified)
 
 
