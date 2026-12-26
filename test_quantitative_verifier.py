@@ -186,7 +186,6 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         chain_answer = namespace["ask_gemini"](chain_question)
         self.assertIn("الإجابة الصحيحة: د) 1", chain_answer)
-        self.assertIn("الإجابة الصحيحة: د) 1", chain_answer)
 
     def test_code_like_expression_is_rejected(self):
         self.assertIsNone(
