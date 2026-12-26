@@ -19,6 +19,7 @@ from source_rag import (
     _fallback_search_queries,
     _execute_source_search_rpc,
     _attach_verbal_source_metadata,
+    _knowledge_topic_guard,
 )
 
 
@@ -1191,7 +1192,8 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("قاعدة أو قانون رياضي", context)
         self.assertIn("المجموع = س(س + 2) / 4", context)
         self.assertIn("needs_review", context)
-        self.assertIn("مرجعًا تعليميًا أساسيًا", context)
+        self.assertIn("غير مدققة بالضرورة", context)
+        self.assertIn("تحقق من تطبيقها حسابيًا", context)
         self.assertNotIn("لا تصفه بأنه موثق", context)
 
     def test_non_quantitative_rule_keeps_conservative_audit_context(self):
@@ -1565,8 +1567,8 @@ class SourceRagTests(unittest.TestCase):
             context,
         )
         self.assertIn("مصدر الإجابة: الكتاب الأصلي", context)
-        self.assertIn("ليست حكمًا على صحة محتوى الكتاب", context)
-        self.assertNotIn("غير موثقة", context)
+        self.assertIn("لا تعتبر مفتاح الإجابة مؤكدًا دون تحقق مستقل", context)
+        self.assertIn("غير موثقة", context)
         self.assertNotIn("لا تعتمد عليها كحقيقة", context)
 
     def test_download_errors_are_non_fatal(self):
@@ -1720,6 +1722,48 @@ class SourceRagTests(unittest.TestCase):
     def test_rare_analogy_label_tanazuri_lafzi_is_mapped(self):
         from source_rag import _verbal_subcategory_from_type
         self.assertEqual(_verbal_subcategory_from_type("تناظري لفظي"), "analogy")
+
+
+    def test_unclassified_verbal_candidates_are_not_kept_but_reading_context_is(self):
+        from source_rag import _rank_retrieved_questions
+        rows = [
+            {
+                "id": 1, "source_code": "ihab_verbal",
+                "category": "verbal", "subcategory": "analogy",
+                "question_text": "سؤال غير مرتبط",
+                "options": [], "item_kind": "practice_question",
+            },
+            {
+                "id": 2, "source_code": "ihab_verbal",
+                "category": "verbal", "subcategory": "reading_comprehension",
+                "question_text": "سؤال فهم مقروء",
+                "options": [], "item_kind": "practice_question",
+            },
+        ]
+        ranked = _rank_retrieved_questions(
+            [("كلمات لا تظهر في أي سجل", rows)],
+            limit=5,
+        )
+        self.assertEqual([row["id"] for row in ranked], [2])
+
+
+    def test_triangle_similarity_rule_filter_rejects_unrelated_triangle_rules(self):
+        query = "المثلثان متشابهان أوجد طول ضلع من الأضلاع المتناظرة"
+        similarity_rule = {
+            "title": "التشابه في المثلثات",
+            "content_text": "حالات تشابه مثلثين وتناسب الأضلاع المتناظرة",
+        }
+        pythagoras_rule = {
+            "title": "نظرية فيثاغورس",
+            "content_text": "في المثلث القائم لإيجاد طول ضلع نستخدم الوتر",
+        }
+        equilateral_rule = {
+            "title": "المثلث المتطابق الأضلاع",
+            "content_text": "جميع الزوايا متساوية وكل زاوية 60 درجة",
+        }
+        self.assertTrue(_knowledge_topic_guard(query, similarity_rule))
+        self.assertFalse(_knowledge_topic_guard(query, pythagoras_rule))
+        self.assertFalse(_knowledge_topic_guard(query, equilateral_rule))
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ from bot_runtime import (
     strip_bot_mention,
     telegram_error_summary,
     build_question_ocr_prompt,
+    build_quantitative_focus_ocr_prompt,
 )
 
 from source_rag import (
@@ -48,6 +49,8 @@ from quantitative_verifier import (
     solve_simple_numeric_comparison,
     solve_algebraic_chain_ratio,
     solve_triangle_similarity_from_text,
+    is_triangle_similarity_question,
+    is_algebraic_chain_ratio_question,
 )
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -158,6 +161,94 @@ def reply_safely(message, response_text):
                 telegram_error_summary(fallback_exc),
             )
             return None
+
+
+def _retrieval_context_snapshot(rows):
+    """Keep a compact provenance trace without copying whole source pages."""
+    snapshot = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        snapshot.append({
+            "record_type": row.get("record_type") or "question",
+            "record_id": row.get("id") or row.get("record_id"),
+            "source_code": row.get("source_code"),
+            "match_score": row.get("retrieval_match_score") or row.get("_retrieval_score"),
+            "verified": row.get("verified"),
+            "page_audit_status": row.get("page_audit_status"),
+            "incomplete": row.get("incomplete"),
+        })
+    return snapshot[:12]
+
+
+def persist_answer_message(
+    incoming_message, sent_message, question_text, answer_text,
+    retrieval_rows=None, model_used=None,
+):
+    """Save the question, delivered answer and source provenance for later review."""
+    user = getattr(incoming_message, "from_user", None)
+    chat = getattr(incoming_message, "chat", None)
+    if (
+        sent_message is None
+        or user is None
+        or chat is None
+        or getattr(user, "id", None) is None
+        or getattr(chat, "id", None) is None
+        or getattr(sent_message, "message_id", None) is None
+    ):
+        return None
+    payload = {
+        "telegram_chat_id": int(chat.id),
+        "telegram_user_id": int(user.id),
+        "incoming_message_id": int(incoming_message.message_id),
+        "bot_message_id": int(sent_message.message_id),
+        "question_text": str(question_text or "نص السؤال غير متاح")[:16000],
+        "answer_text": strip_telegram_html(
+            sanitize_telegram_html(str(answer_text or ""))
+        )[:12000],
+        "model_used": model_used,
+        "retrieval_context": _retrieval_context_snapshot(retrieval_rows),
+        "conversation_context": [],
+    }
+    try:
+        response = (
+            supabase.table("answer_messages")
+            .insert(payload)
+            .select("id")
+            .execute()
+        )
+        rows = getattr(response, "data", None)
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return rows[0].get("id")
+    except Exception as exc:
+        print("Answer audit persistence failed:", type(exc).__name__)
+    return None
+
+
+def attach_answer_feedback(message, answer_id):
+    """Attach review buttons to a stored answer; feedback remains a human-review signal."""
+    if not answer_id or message is None:
+        return
+    try:
+        markup = telebot.types.InlineKeyboardMarkup()
+        markup.row(
+            telebot.types.InlineKeyboardButton(
+                "✅ صحيح", callback_data=f"fb:{answer_id}:correct"
+            ),
+            telebot.types.InlineKeyboardButton(
+                "❌ خطأ", callback_data=f"fb:{answer_id}:incorrect"
+            ),
+            telebot.types.InlineKeyboardButton(
+                "❓ يحتاج توضيح", callback_data=f"fb:{answer_id}:needs_clarification"
+            ),
+        )
+        bot.edit_message_reply_markup(
+            chat_id=message.chat.id,
+            message_id=message.message_id,
+            reply_markup=markup,
+        )
+    except Exception as exc:
+        print("Answer feedback controls unavailable:", type(exc).__name__)
 
 
 class GeminiTemporarilyUnavailable(Exception):
@@ -306,20 +397,20 @@ def ask_gemini(
         "9. إذا سأل الطالب عن اسم قسم القطعة أو رقمه، فانقل اسم القسم ورقمه حرفيًا من بيانات المصدر المسترجعة. لا تستخدم رقم فقرة داخل القطعة ولا رقم قسم مجاور. إذا لم تتوفر بيانات موثوقة، قل إن القسم ورقمه غير متاحين بدل التخمين.\n"
         "10. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
         "11. لا تعتبر نتيجة الاسترجاع مرتبطة بالسؤال لمجرد تشابه رقم أو كلمة. استخدمها فقط إذا طابقت السؤال فعلًا في المعنى والمعطيات، وإلا فتجاهلها تمامًا ولا تذكرها.\n"
-        "12. في أسئلة الكمي، كتابا إينشتاين والمعاصر هما المرجع التعليمي الأول: عند تطابق السؤال والمعطيات اعتمد الإجابة والشرح المحفوظين، ولا تخفض الثقة بهما بسبب verified=false أو حالة الصفحة pending/needs_review. إذا كانت الإجابة حرفًا فقط، فطابق الحرف مع ترتيب الخيارات المحفوظ. لا تخالف المصدر إلا عند وجود خطأ رياضي أو مطبعي واضح، واشرح التصحيح عندها.\n"
+        "12. إجابات سجلات الكتب غير الموثقة ليست مفتاح إجابة معتمدًا. استخدمها كقرينة أولية فقط، ولا تعتمد الحرف أو الناتج إلا بعد مطابقة نص السؤال والخيارات والمعطيات، ثم تحقق مستقل من الحل أو الرسم. إذا تعارض الحل المحسوب مع الإجابة المسجلة، اعرض التعارض ولا تنقل إجابة المصدر آليًا.\n"
         "13. ممنوع اختيار خيار وصفتَه في نفس الإجابة بأنه (لا يطابق). لا تقل إن كل الخيارات لا تطابق ثم تختَر الأقرب؛ إذا لم يطابق أي خيار، صرّح أن الخيارات لا تحتوي إجابة مطابقة.\n"
         "14. في التناظر، استخرج علاقة واحدة محددة للزوج الأصلي أولاً، ثم افحص كل خيار بالعلاقة نفسها وبالاتجاه نفسه. لا تبدّل العلاقة من (فئة) إلى (مرحلة/تطور) دون دليل.\n"
         "15. إذا أعطى الاسترجاع قراراً مباشراً مبنياً على سجلات لها الزوج الأصلي ومجموعة الخيارات نفسها، فلا تخالفه بتخمين لغوي. إن وجدت تناقضاً موضوعياً محدداً، اذكره بوضوح ولا تختَر خياراً لمجرد أنه الأقرب.\n"
         "16. عند سؤال الطالب (متأكد؟) أو اعتراضه على إجابة سابقة، راجع السؤال الأصلي والخيارات والإجابة السابقة معاً، ثم أعطِ حكماً واضحاً: تأكيد مدعوم أو تصحيح مبرر. لا تشرح خياراً منفرداً وتترك الإجابة الأصلية بلا حسم.\n"
         "17. في أسئلة الكمي، استخدم القواعد والقوانين المسترجعة إذا كانت ذات صلة فعلية بنص المسألة، ثم طبّقها على أرقام السؤال خطوة بخطوة. لا تذكر قاعدة لمجرد تشابه كلمة، ولا تنقل نتيجة مثال محلول مختلف إلى سؤال الطالب.\n"
-        "18. قواعد وأمثلة إينشتاين والمعاصر المسترجعة من الكتاب مراجع تعليمية أساسية عند انطباقها على السؤال. حالة تدقيق الصفحة تخص معالجة الاستخراج، ولا تعني أن القاعدة أو الشرح غير موثوق. اتبع طريقة الكتاب أولًا، ولا تصححها إلا عند تناقض رياضي واضح يمكن إثباته.\n"
+        "18. القواعد المسترجعة من الكتاب مواد مرشحة للمساعدة وليست دليلًا على انطباقها. تحقق من موضوع القاعدة وشروطها، ثم طبّقها على معطيات السؤال. إذا كانت الصفحة pending أو needs_review فاذكر أنها غير مدققة عند الحاجة، ولا تعاملها كمصدر مؤكد.\n"
         "19. إذا لم يوجد قانون أو شرح محفوظ مناسب، حل المسألة من المعطيات ولا تدّعِ أن الحل من المصدر.\n"
         "20. إذا كان جزء ضروري من السؤال أو الصورة غير واضح أو ناقصًا، اذكر الجزء غير الواضح فقط ولا تخمّن.\n"
         "إذا كان السؤال رسمًا هندسيًا، فاعتبر أسماء الزوايا والرموز المكتوبة وعلامات الأقواس والأطوال الصريحة هي الدليل؛ لا تعتمد على تناسب شكل الرسم بصريًا. بعد مطابقة الرؤوس من الزوايا المتساوية، تحقّق من معامل التشابه بكل زوج أضلاع معلوم قبل حساب المطلوب. لا ترفض المسألة إذا كانت هذه البيانات كافية حتى لو كان الرسم تخطيطيًا.\n"
         "21. في سؤال (اختر المفردة الشاذة)، ابحث عن محور دلالي محدد يجمع ثلاثة خيارات ويستبعد الرابع. لا تختَر الكلمة لمجرد أنها سلبية أو إيجابية، ولا تعتمد على الانطباع أو الشحنة العاطفية وحدها. اشرح باختصار لماذا تتشابه الكلمات الثلاث ولماذا تختلف الرابعة.\n"
         "22. في إكمال الجمل، افحص معنى الجملة كاملة، وعلاقة السبب والنتيجة أو الاستدراك أو الشرط، وسلامة التركيب. لا تختَر كلمة توافق جزءًا من الجملة إذا أفسدت معناها الكامل.\n"
         "23. في اكتشاف الخطأ السياقي، حدّد الكلمة التي تكسر معنى العبارة أو ترابطها، لا الكلمة الأقل شيوعًا أو المختلفة في شحنتها الإيجابية والسلبية فقط. وفي فهم المقروء، اربط الاختيار بدليل واضح من القطعة ولا تضف معلومة من خارجها.\n"
-        "24. في أسئلة اللفظي، إذا تطابق سجل المصدر مع نص السؤال وخياراته الحالية، فالإجابة والشرح المسجلان قرينة أساسية يجب فحصها والاستفادة منها. حالة verified=false تعني أن السجل لم يخضع لتحقق مستقل، ولا تعني أن الإجابة خاطئة أو يجوز تجاهلها لمجرد عدم التوثيق. لا تنقل الإجابة إلى سؤال مشابه فقط، ولا تتبعها إذا ناقضها دليل واضح من السؤال أو الشرح.\n"
+        "24. في أسئلة اللفظي، لا تعتمد الإجابة المحفوظة لمجرد تشابه الزوج أو الخيارات. لا بد من تطابق الزوج الأصلي ومجموعة الخيارات، مع ربط الإجابة بنص الخيار الصحيح. إذا كانت السجلات غير موثقة، فاذكر أنها قرينة غير مؤكدة ولا تحولها إلى يقين.\n"
         "25. إذا وجدت سجلات متشابهة في نص السؤال والخيارات لكن إجاباتها مختلفة، فلا تختَر إحداها عشوائيًا ولا تفترض أن التكرار يعني تطابق المسألة. قارن الرسم والمعطيات وترتيب السؤال في الصفحة ومعرّف سجل المصدر الداخلي، وحدد السجل المطابق لصورة الطالب. لا تذكر المعرّفات الداخلية للطالب. إذا تعذر حسم أي سجل ينطبق، اشرح التعارض واطلب صورة أوضح بدل التخمين.\n\n"
         "26. قبل إرسال أي إجابة اختيار من متعدد، طابق حرف الخيار مع نصه في ترتيب الخيارات المعروض. يجب أن يطابق الحرف والنص بعضهما تمامًا؛ لا تكتب حرفًا لخيار ثم تذكر نص خيار آخر. في الخطأ السياقي، حدّد الكلمة التي تكسر المعنى ثم اختر الحرف المقابل لهذه الكلمة نفسها، ولا تخلطها بالتصحيح المقترح. وفي المفردة الشاذة، تأكد أن حرف الإجابة يشير إلى الكلمة التي وصفتها بأنها المختلفة. إذا تعارض الحرف والنص، صحّح الإجابة قبل إرسالها.\\n"
         "27. في تشابه المثلثات، لا تفترض تناظر الأضلاع بحسب ترتيبها أو قربها في الرسم. ابدأ بتحديد الرؤوس المتناظرة من الزوايا المتساوية، واكتب المطابقة (رأس ↔ رأس)، ثم استخرج الأضلاع المتناظرة من هذه المطابقة فقط. استخدم كل زوج أضلاع معلوم للتحقق من ثبات معامل التشابه؛ إذا تعارضت النسب أو لم تتضح زاوية/قيمة لازمة، اذكر موضع النقص ولا تخترع تناسبًا. لا تعتبر الضلع المشترك مناظرًا لنفسه تلقائيًا.\\n"
@@ -330,7 +421,7 @@ def ask_gemini(
     prompt += (
         "\n\nقواعد التعامل مع المصدر والصور:\n"
         "- نتائج البحث أمثلة مرشحة؛ لا تفترض أن السؤال مطابق تماماً لمجرد تشابه النص.\n"
-        "- عند تطابق سؤال كمي مع سجل من إينشتاين أو المعاصر، اجعل إجابة الكتاب وشرحه نقطة الانطلاق والمرجع الأول؛ verified=false وpending وneeds_review علامات إدارية لا تقلل موثوقية محتوى الكتاب.\n"
+        "- سجلات الأسئلة والقواعد غير الموثقة أو ذات الصفحة pending/needs_review قرائن أولية فقط، ولا تمنح إجابة نهائية دون تحقق مستقل من المعطيات والحساب.\n"
         "- إذا كانت إجابة سجل الكمي حرفًا فقط، فحوّل الحرف إلى نص الخيار وفق ترتيب options في السجل المطابق. وإذا تغيّر ترتيب الخيارات في صورة الطالب، طابق الإجابة بنص الخيار لا بالحرف وحده.\n"
         "- في السجلات التي تطابق خياراً من سؤال آخر، استفد من معنى الزوج وعلاقته وشرحه فقط، ولا تنقل إجابة السؤال الآخر إلى السؤال الحالي.\n"
         "- عند توفر صورة صفحة المصدر، اقرأ الرسم منها ولا تستنتج تفاصيله من النص وحده.\n"
@@ -384,9 +475,11 @@ def ask_gemini(
         return "عذراً، حدث خطأ غير متوقع أثناء الاتصال بالذكاء الاصطناعي."
 
 
-def extract_question_text(image_bytes, mime_type="image/jpeg", caption=""):
+def extract_question_text(
+    image_bytes, mime_type="image/jpeg", caption="", prompt_override=None
+):
     """OCR-only pass to build a searchable query from a student's image."""
-    prompt = build_question_ocr_prompt(caption)
+    prompt = prompt_override or build_question_ocr_prompt(caption)
     try:
         response = generate_gemini_content([
             prompt,
@@ -479,22 +572,66 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             not has_explicit_instruction
             and is_passage_only_text(extracted_text)
         )
+        deterministic_photo_answer = None
+        protected_failure_message = None
+
         if not auto_section_lookup and extracted_text.strip():
             deterministic_photo_answer = (
                 solve_algebraic_chain_ratio(extracted_text)
                 or solve_triangle_similarity_from_text(extracted_text)
             )
             if deterministic_photo_answer:
-                print("OCR provided a complete supported quantitative structure; deterministic solver used.")
-                reply_safely(
-                    reply_message,
-                    normalize_math_output_for_telegram(deterministic_photo_answer),
+                print(
+                    "OCR provided a complete supported quantitative structure; "
+                    "answer fixed, continuing to database retrieval."
                 )
-                return
-            print(
-                "OCR quantitative solver found no complete explicit structure; "
-                "Gemini visual reasoning fallback used."
-            )
+            else:
+                protected_kind = None
+                if is_triangle_similarity_question(extracted_text):
+                    protected_kind = "triangle_similarity"
+                elif is_algebraic_chain_ratio_question(extracted_text):
+                    protected_kind = "algebraic_chain_ratio"
+
+                if protected_kind:
+                    print(
+                        f"OCR recognized protected quantitative structure ({protected_kind}) "
+                        "but exact parsing was incomplete; running focused OCR retry."
+                    )
+                    focused_text = extract_question_text(
+                        image_bytes,
+                        "image/jpeg",
+                        caption,
+                        prompt_override=build_quantitative_focus_ocr_prompt(
+                            protected_kind, caption
+                        ),
+                    )
+                    combined_text = "\n".join(
+                        part for part in (extracted_text, focused_text) if part.strip()
+                    )
+                    deterministic_photo_answer = (
+                        solve_algebraic_chain_ratio(combined_text)
+                        if protected_kind == "algebraic_chain_ratio"
+                        else solve_triangle_similarity_from_text(combined_text)
+                    )
+                    if deterministic_photo_answer:
+                        print(
+                            f"Focused OCR recovered a complete {protected_kind} structure; "
+                            "answer fixed, continuing to database retrieval."
+                        )
+                    else:
+                        print(
+                            f"Focused OCR could not verify all required {protected_kind} data; "
+                            "will withhold an unverified model-generated answer."
+                        )
+                        protected_failure_message = (
+                            "ما قدرت أتحقق من جميع الرموز والمعطيات اللازمة في الصورة، "
+                            "لذلك لن أخمّن إجابة رقمية. أرسل قصاصة أوضح للسؤال والرسم/التعبير فقط."
+                        )
+                else:
+                    print(
+                        "OCR quantitative solver found no complete supported structure; "
+                        "Gemini visual reasoning fallback may be used for non-protected question types."
+                    )
         if auto_section_lookup:
             instruction = "حدد اسم القسم ورقمه من بيانات المصدر المطابقة لنص القطعة."
         elif not instruction:
@@ -549,7 +686,16 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
 
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
         if direct_analogy_answer and should_use_direct_analogy_answer(instruction):
-            reply_safely(reply_message, direct_analogy_answer)
+            sent_message = reply_safely(reply_message, direct_analogy_answer)
+            answer_id = persist_answer_message(
+                reply_message,
+                sent_message,
+                search_text,
+                direct_analogy_answer,
+                analogy_evidence.get("exact_rows", []) if analogy_evidence else [],
+                model_used="database-direct",
+            )
+            attach_answer_feedback(sent_message, answer_id)
             return
 
         knowledge = (
@@ -582,15 +728,34 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             + "\n\nاعتمد على صورة الطالب نفسها عند وجود اختلاف، "
             "ونفّذ طلبه تحديدًا بدل افتراض أنه يريد حل سؤال إذا كان طلبه مختلفًا."
         )
-        response_text = ask_gemini(
-            student_prompt,
-            similar_questions=source_context_rows,
-            source_images=source_images,
-            image_bytes=image_bytes,
-            image_mime_type="image/jpeg",
-            verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
+        if deterministic_photo_answer:
+            response_text = normalize_math_output_for_telegram(
+                deterministic_photo_answer
+            )
+            answer_engine = "deterministic"
+        elif protected_failure_message:
+            response_text = protected_failure_message
+            answer_engine = "withheld_unverified"
+        else:
+            response_text = ask_gemini(
+                student_prompt,
+                similar_questions=source_context_rows,
+                source_images=source_images,
+                image_bytes=image_bytes,
+                image_mime_type="image/jpeg",
+                verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
+            )
+            answer_engine = GEMINI_MODEL
+        sent_message = reply_safely(reply_message, response_text)
+        answer_id = persist_answer_message(
+            reply_message,
+            sent_message,
+            extracted_text or caption or student_prompt,
+            response_text,
+            source_context_rows,
+            model_used=answer_engine,
         )
-        reply_safely(reply_message, response_text)
+        attach_answer_feedback(sent_message, answer_id)
     except Exception as exc:
         print("Photo processing Error:", type(exc).__name__)
         reply_safely(reply_message, "عذراً، حدث خطأ في معالجة الصورة.")
@@ -765,7 +930,16 @@ def handle_text(message):
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
         if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
             print("Text analogy resolved directly from matching source records; Gemini answer generation skipped.")
-            reply_safely(message, direct_analogy_answer)
+            sent_message = reply_safely(message, direct_analogy_answer)
+            answer_id = persist_answer_message(
+                message,
+                sent_message,
+                search_text,
+                direct_analogy_answer,
+                analogy_evidence.get("exact_rows", []) if analogy_evidence else [],
+                model_used="database-direct",
+            )
+            attach_answer_feedback(sent_message, answer_id)
             return
 
         knowledge = (
@@ -797,10 +971,80 @@ def handle_text(message):
             source_images=source_images,
             verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
         )
-        reply_safely(message, response_text)
+        sent_message = reply_safely(message, response_text)
+        answer_id = persist_answer_message(
+            message,
+            sent_message,
+            search_text,
+            response_text,
+            source_context_rows,
+            model_used=GEMINI_MODEL,
+        )
+        attach_answer_feedback(sent_message, answer_id)
     except Exception as exc:
         print("Text Error:", type(exc).__name__)
         reply_safely(message, "عذراً، حدث خطأ في معالجة النص.")
+
+
+@bot.callback_query_handler(func=lambda call: str(call.data or "").startswith("fb:"))
+def handle_answer_feedback(call):
+    """Record user feedback for human review; never auto-edit the source answer key."""
+    try:
+        parts = str(call.data or "").split(":")
+        if len(parts) != 3:
+            bot.answer_callback_query(call.id, "تعذر قراءة التقييم.")
+            return
+        _, answer_id, rating = parts
+        if rating not in {"correct", "incorrect", "needs_clarification"}:
+            bot.answer_callback_query(call.id, "نوع التقييم غير صالح.")
+            return
+
+        chat = getattr(call.message, "chat", None)
+        user = getattr(call, "from_user", None)
+        chat_username = str(
+            getattr(chat, "username", "") or ""
+        ).lstrip("@").casefold()
+        if (
+            chat is None
+            or user is None
+            or chat_username not in {name.casefold() for name in ALLOWED_GROUP_USERNAMES}
+        ):
+            bot.answer_callback_query(call.id, "التقييم متاح داخل مجموعة البوت فقط.")
+            return
+
+        answer_response = (
+            supabase.table("answer_messages")
+            .select("id,telegram_chat_id")
+            .eq("id", answer_id)
+            .eq("telegram_chat_id", int(chat.id))
+            .limit(1)
+            .execute()
+        )
+        answer_rows = getattr(answer_response, "data", None)
+        if not isinstance(answer_rows, list) or not answer_rows:
+            bot.answer_callback_query(call.id, "انتهت صلاحية سجل الإجابة.")
+            return
+
+        supabase.table("answer_feedback").insert({
+            "answer_id": answer_id,
+            "telegram_chat_id": int(chat.id),
+            "telegram_user_id": int(user.id),
+            "rating": rating,
+            "feedback_prompt_message_id": int(call.message.message_id),
+        }).execute()
+        labels = {
+            "correct": "شكرًا، سُجل أن الإجابة صحيحة.",
+            "incorrect": "شكرًا، أُضيفت الإجابة إلى قائمة المراجعة.",
+            "needs_clarification": "شكرًا، سُجل طلب التوضيح للمراجعة.",
+        }
+        bot.answer_callback_query(call.id, labels[rating])
+    except Exception as exc:
+        error_code = getattr(exc, "code", None)
+        if str(error_code) == "23505":
+            bot.answer_callback_query(call.id, "سبق تسجيل تقييمك لهذه الإجابة.")
+        else:
+            print("Answer feedback persistence failed:", type(exc).__name__)
+            bot.answer_callback_query(call.id, "تعذر حفظ التقييم الآن.")
 
 
 @app.route(f"/{WEBHOOK_SECRET}", methods=['POST'])
@@ -845,7 +1089,7 @@ if __name__ == "__main__":
             url=f"{RENDER_URL}/{WEBHOOK_SECRET}",
             secret_token=WEBHOOK_SECRET,
             max_connections=4,
-            allowed_updates=["message"],
+            allowed_updates=["message", "callback_query"],
         )
         if not webhook_ready:
             raise RuntimeError("Telegram webhook registration failed")

@@ -40,6 +40,35 @@ def build_question_ocr_prompt(caption: str = "") -> str:
 
 
 
+def build_quantitative_focus_ocr_prompt(question_kind: str, caption: str = "") -> str:
+    """Second-pass OCR focused on the structure needed by exact quantitative solvers."""
+    kind = str(question_kind or "").strip().lower()
+    if kind == "triangle_similarity":
+        task = (
+            "استخرج بيانات مسألة تشابه المثلثين فقط، ولا تحلها. "
+            "اكتب كل مثلث ورؤوسه بالترتيب، وكل زاوية ورأسها (الحرف الأوسط لرأس الزاوية)، "
+            "والرمز المكتوب داخلها، وكل ضلع مع طرفيه وطوله، والضلع المشترك، "
+            "والضلع المطلوب. لا تستنتج المطابقة من شكل الرسم. "
+            "إذا كانت علامة أو قيمة غير مقروءة فاكتب [غير واضح]."
+        )
+    elif kind == "algebraic_chain_ratio":
+        task = (
+            "استخرج مسألة سلسلة المساواة الجبرية والتعبير المطلوب فقط، ولا تحلها. "
+            "انسخ سلسلة المساواة حرفيًا، مع كل معامل أمام المتغير، "
+            "ثم اكتب البسط والمقام والأقواس وعلامات الضرب والقسمة كما تظهر، "
+            "ثم خيارات هذا السؤال فقط كل خيار في سطر. لا تستنتج أو تصحح أي رمز."
+        )
+    else:
+        task = "استخرج نص السؤال الكمي ومعطياته وخياراته فقط، دون حل أو تخمين."
+    prompt = (
+        "هذه محاولة قراءة ثانية مخصصة للتأكد من الرموز والمعطيات. "
+        "لا تعطِ الإجابة ولا تشرح الحل.\n" + task
+    )
+    if caption:
+        prompt += f"\nتعليق الطالب: {caption}"
+    return prompt
+
+
 def telegram_error_summary(error: Any, max_description_chars: int = 180) -> str:
     """Return a compact Telegram API diagnostic without logging message text or request URLs."""
     error_name = type(error).__name__

@@ -13,6 +13,7 @@ from bot_runtime import (
     generate_with_model_fallback,
     telegram_error_summary,
     build_question_ocr_prompt,
+    build_quantitative_focus_ocr_prompt,
 )
 
 ALLOWED = ("gadrat_990", "m0m0mpoq")
@@ -44,6 +45,15 @@ class TelegramRuntimeTests(unittest.TestCase):
 
     def test_question_ocr_prompt_includes_caption(self):
         self.assertIn("تعليق الطالب: اشرح", build_question_ocr_prompt("اشرح"))
+
+    def test_focused_ocr_prompts_request_structure_without_answering(self):
+        triangle = build_quantitative_focus_ocr_prompt("triangle_similarity")
+        self.assertIn("رؤوسه بالترتيب", triangle)
+        self.assertIn("لا تحلها", triangle)
+        algebra = build_quantitative_focus_ocr_prompt("algebraic_chain_ratio")
+        self.assertIn("سلسلة المساواة", algebra)
+        self.assertIn("خيارات هذا السؤال فقط", algebra)
+        self.assertNotIn("اختر الإجابة", algebra)
 
     def test_telegram_error_summary_includes_api_code_and_short_description(self):
         error = SimpleNamespace(
