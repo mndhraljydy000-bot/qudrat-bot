@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from bot_runtime import (
     sanitize_telegram_html,
+    normalize_math_output_for_telegram,
     should_respond_to_message,
     should_redirect_group_message,
     strip_telegram_html,
@@ -238,6 +239,22 @@ class TelegramRuntimeTests(unittest.TestCase):
 
     def test_plain_text_fallback_strips_formatting(self):
         self.assertEqual(strip_telegram_html("<b>إجابة</b> &amp; شرح"), "إجابة & شرح")
+
+
+    def test_latex_fractions_are_converted_to_readable_telegram_text(self):
+        result = normalize_math_output_for_telegram(
+            r"بما أن $\frac{٨ \times ١}{٢ \times ٤} = \frac{٨}{٨}$"
+        )
+        self.assertIn("(٨ × ١) ÷ (٢ × ٤)", result)
+        self.assertIn("(٨) ÷ (٨)", result)
+        self.assertNotIn(r"\frac", result)
+        self.assertNotIn("$", result)
+
+    def test_latex_text_and_bold_wrappers_are_unwrapped(self):
+        result = normalize_math_output_for_telegram(
+            r"\mathbf{٨} \times \text{س} \div \mathrm{٢}"
+        )
+        self.assertEqual(result, "٨ × س ÷ ٢")
 
 
 class FakeGeminiServerError(Exception):
