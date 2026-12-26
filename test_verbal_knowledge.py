@@ -188,10 +188,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (
-            "سيارة : طيارة\\n"
-            "أ) الزهرة : الأرض\\n"
-            "ب) قلم : كتابة\\n"
-            "ج) كتاب : مؤلف\\n"
+            "سيارة : طيارة\n"
+            "أ) الزهرة : الأرض\n"
+            "ب) قلم : كتابة\n"
+            "ج) كتاب : مؤلف\n"
             "د) باب : مفتاح"
         )
         reversed_category_row = row(
@@ -217,7 +217,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("أ) الزهرة : الأرض", format_direct_analogy_answer(result))
 
     def test_reversed_directional_stem_is_not_promoted_to_exact(self):
-        query = "قلم : يكتب\\nأ) كتاب : يقرأ\\nب) باب : يفتح"
+        query = "قلم : يكتب\nأ) كتاب : يقرأ\nب) باب : يفتح"
         reversed_row = row(
             9102, "يكتب : قلم",
             ["كتاب : يقرأ", "باب : يفتح"],
@@ -236,6 +236,43 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertFalse(
             result["rows"][0]["analogy_evidence"]["exact_stem_match"]
         )
+
+    def test_single_uncontradicted_category_hint_can_resolve_duplicate_exact_stems(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) كتابة : نحو\n"
+            "ج) طباعة : تأليف\n"
+            "د) حدث : زمان"
+        )
+        first = row(
+            5019, "كان : صار",
+            ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "سيارة : طيارة", None,
+        )
+        second = row(
+            5045, "كان : صار",
+            ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "طيارة : سيارة", "فئة",
+        )
+        responses = {
+            query: [first, second],
+            "كان صار": [first, second],
+            "سيارة طيارة": [first, second],
+            "كتابة نحو": [first, second],
+            "طباعة تأليف": [first, second],
+            "حدث زمان": [first, second],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        self.assertEqual(decision["support_count"], 2)
+        formatted = format_direct_analogy_answer(result)
+        self.assertIn("الإجابة المدعومة بالسجلات المطابقة", formatted)
+        self.assertIn("أ) سيارة : طيارة", formatted)
+        self.assertIn("غير موثقة", formatted)
+
 
     def test_direct_source_answer_is_kept_for_detailed_explanations(self):
         self.assertTrue(should_use_direct_analogy_answer("متأكد؟"))
