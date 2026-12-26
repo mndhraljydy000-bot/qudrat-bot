@@ -1,4 +1,5 @@
 import ast
+import re
 import unittest
 from pathlib import Path
 
@@ -276,8 +277,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("ك", result)
         self.assertIn("ن", result)
         self.assertIn("(ك × ن) ÷ (ل × م)", result)
-        self.assertIn("2  ×  1", result)
-        self.assertIn("1  ×  2", result)
+        # Multiplication signs now belong on the fraction-bar row only.
+        fraction_blocks = re.findall(r"<pre>(.*?)</pre>", result, flags=re.DOTALL)
+        self.assertIn("×", fraction_blocks[2].splitlines()[1])
+        self.assertIn("×", fraction_blocks[3].splitlines()[1])
         self.assertIn("1) من المعادلة ك = 2م نستنتج:", result)
         self.assertIn("2) من المعادلة 4ل = 8ن نستنتج:", result)
         self.assertIn("3) نعيد ترتيب التعبير المطلوب: (ك × ن) ÷ (ل × م)", result)
@@ -285,6 +288,27 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertNotIn(r"\n", result)
         self.assertIn("3) نعيد ترتيب التعبير المطلوب: (ك × ن) ÷ (ل × م)\n<pre>", result)
         self.assertIn("4) نعوض بالنسب المستخرجة:\n<pre>", result)
+
+    def test_stacked_fraction_operators_are_between_fraction_bars_only(self):
+        question = (
+            "إذا كان ك = 2م، و4ل = 8ن، أوجد قيمة "
+            "(ك × ن) ÷ (ل × م). الخيارات: أ) 1 ب) 2 ج) 4 د) 8"
+        )
+        result = solve_algebraic_chain_ratio(question)
+        blocks = re.findall(r"<pre>(.*?)</pre>", result, flags=re.DOTALL)
+        self.assertEqual(len(blocks), 4)
+        for block in blocks:
+            rows = block.splitlines()
+            self.assertEqual(len(rows), 3)
+            self.assertNotIn("=", rows[0])
+            self.assertNotIn("=", rows[2])
+        self.assertIn("=", blocks[0].splitlines()[1])
+        self.assertIn("=", blocks[1].splitlines()[1])
+        self.assertIn("×", blocks[2].splitlines()[1])
+        self.assertIn("×", blocks[3].splitlines()[1])
+        self.assertNotIn("ك = 2", blocks[0])
+        self.assertNotIn("م = 1", blocks[0])
+
 
     def test_triangle_similarity_supports_contiguous_latin_vertex_labels(self):
         question = (

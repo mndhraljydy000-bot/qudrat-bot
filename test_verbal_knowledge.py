@@ -50,6 +50,68 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["display"], "سيارة : طيارة")
         self.assertEqual(pairs[4]["display"], "حدث : زمان")
 
+    def test_telegram_poll_ocr_removes_vote_counts_and_resolves_matching_source_rows(self):
+        poll_text = (
+            "كان : صار ⭐️\n"
+            "Anonymous Quiz\n"
+            "58%\n"
+            "1.3K سيارة : طيارة\n"
+            "6%\n"
+            "146 طباعة : تأليف\n"
+            "8%\n"
+            "204 نحو : كتابة\n"
+            "28%\n"
+            "662 حدث : زمان\n"
+            "2,410 answered\n"
+            "O 4.3K 11:12 PM"
+        )
+        pairs = parse_analogy_pairs(poll_text)
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            [
+                "كان : صار",
+                "سيارة : طيارة",
+                "طباعة : تأليف",
+                "نحو : كتابة",
+                "حدث : زمان",
+            ],
+        )
+
+        first = row(
+            5019, "كان : صار",
+            ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "سيارة : طيارة",
+        )
+        second = row(
+            5045, "كان : صار",
+            ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "طيارة : سيارة", "فئة",
+        )
+        responses = {
+            "كان صار": [first, second],
+            "سيارة طيارة": [first, second],
+            "طباعة تأليف": [first, second],
+            "نحو كتابة": [first, second],
+            "حدث زمان": [first, second],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), poll_text)
+        self.assertEqual(len(result["options"]), 4)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        self.assertEqual(decision["support_count"], 2)
+
+        answer = format_direct_analogy_answer(result)
+        self.assertIn("الزوج الأصلي: كان : صار.", answer)
+        self.assertIn("العلاقة المسجلة للزوج الأصلي: فئة.", answer)
+        self.assertTrue(answer.endswith("الإجابة المسجلة في المصدر: أ) سيارة : طيارة."))
+        self.assertNotIn("3K", answer)
+        self.assertNotIn("11 : 12 PM", answer)
+        self.assertNotIn("لا توجد علاقة مباشرة محفوظة", answer)
+        self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", answer)
+
+
     def test_searches_question_and_each_option_pair(self):
         query = "كان : صار\n* سيارة : طيارة\n* طباعة : تأليف\n* نحو : كتابة\n* حدث : زمان"
         exact = row(5019, "كان : صار",
@@ -214,7 +276,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("ب) طباعة : تأليف: ترتيب إنتاجي.", answer)
         self.assertIn("ج) نحو : كتابة: قواعد وتطبيق.", answer)
         self.assertIn("د) حدث : زمان: ظرف زماني.", answer)
-        self.assertIn("الإجابة المدعومة بتطابق العلاقات المسجلة", answer)
+        self.assertIn("الإجابة المسجلة في المصدر: أ) سيارة : طيارة.", answer)
         self.assertIn("ترتيب إنتاجي", answer)
 
 
@@ -265,7 +327,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("عكس الترتيب الزمني", answer)
         self.assertTrue(answer.endswith("الإجابة المدعومة بتطابق العلاقات المسجلة: أ) سيارة : طيارة."))
 
-    def test_source_first_output_does_not_invent_missing_option_relations(self):
+    def test_source_first_output_omits_missing_option_relations_instead_of_dumping_them(self):
         pairs = parse_analogy_pairs(
             "قلم : كتابة\n"
             "أ) كتاب : قراءة\n"
@@ -281,8 +343,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
         }
         answer = format_verbal_answer_with_database_relations("أ) كتاب : قراءة", evidence)
         self.assertIn("الزوج الأصلي: قلم : كتابة.", answer)
-        self.assertIn("لا توجد علاقة مباشرة محفوظة لهذا الزوج في قاعدة البيانات.", answer)
-        self.assertIn("الإجابة التي اقترحها التحليل: أ) كتاب : قراءة.", answer)
+        self.assertIn("العلاقة المسجلة للزوج الأصلي: أداة واستخدام.", answer)
+        self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", answer)
+        self.assertNotIn("لا توجد علاقة مباشرة محفوظة", answer)
+        self.assertIn("الإجابة المقترحة من التحليل: أ) كتاب : قراءة.", answer)
+        self.assertIn("لم أجد سجلًا مطابقًا للسؤال بخياراته يحسم هذه الإجابة.", answer)
 
 
     def test_verbal_answer_guard_rejects_choice_marked_as_nonmatching(self):
@@ -332,7 +397,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "conflict")
-        self.assertIn("إجابات متعارضة في سجلات السؤال المطابقة", format_direct_analogy_answer(result))
+        self.assertIn("توجد إجابات متعارضة في سجلات السؤال المطابقة", format_direct_analogy_answer(result))
 
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (
@@ -513,9 +578,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
         }
         result = search_verbal_analogy_evidence(FakeRpc(responses), query)
         formatted = format_direct_analogy_answer(result)
-        self.assertIn("علاقات الخيارات حسب سجلات قاعدة البيانات", formatted)
-        for option in ("سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"):
-            self.assertIn(option, formatted)
+        # No direct source record for the individual option pairs was found;
+        # the formatter should not dump repetitive "missing" notices.
+        self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", formatted)
+        self.assertIn("الزوج الأصلي: كان : صار.", formatted)
+        self.assertIn("الإجابة المسجلة في المصدر: أ) سيارة : طيارة.", formatted)
 
 
     def test_text_handler_uses_direct_source_decision_for_analogy(self):

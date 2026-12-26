@@ -145,21 +145,28 @@ def _stacked_fraction_chain(
         for numerator, denominator in fractions
     ]
 
-    def join_cells(cells: list[str]) -> str:
+    def join_cells(cells: list[str], cell_separators: list[str]) -> str:
         output = cells[0]
-        for separator, cell in zip(separators, cells[1:]):
+        for separator, cell in zip(cell_separators, cells[1:]):
             output += separator + cell
         return output
 
-    top = join_cells([
+    top_cells = [
         str(numerator).center(width)
         for (numerator, _), width in zip(fractions, widths)
-    ])
-    bars = join_cells(["─" * width for width in widths])
-    bottom = join_cells([
+    ]
+    bar_cells = ["─" * width for width in widths]
+    bottom_cells = [
         str(denominator).center(width)
         for (_, denominator), width in zip(fractions, widths)
-    ])
+    ]
+
+    # Operators belong between the fraction bars, never beside numerators
+    # or denominators. Blank separators above/below keep the columns aligned.
+    blank_separators = [" " * len(separator) for separator in separators]
+    top = join_cells(top_cells, blank_separators)
+    bars = join_cells(bar_cells, separators)
+    bottom = join_cells(bottom_cells, blank_separators)
     return f"<pre>{top}\n{bars}\n{bottom}</pre>"
 
 
@@ -428,7 +435,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]\\s*([0-9]+(?:\\.[0-9]+)?)"
+        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
         try:
