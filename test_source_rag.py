@@ -1192,7 +1192,8 @@ class SourceRagTests(unittest.TestCase):
         self.assertIn("قاعدة أو قانون رياضي", context)
         self.assertIn("المجموع = س(س + 2) / 4", context)
         self.assertIn("needs_review", context)
-        self.assertIn("مرجعًا تعليميًا أساسيًا", context)
+        self.assertIn("غير مدققة بالضرورة", context)
+        self.assertIn("تحقق من تطبيقها حسابيًا", context)
         self.assertNotIn("لا تصفه بأنه موثق", context)
 
     def test_non_quantitative_rule_keeps_conservative_audit_context(self):
@@ -1566,7 +1567,7 @@ class SourceRagTests(unittest.TestCase):
             context,
         )
         self.assertIn("مصدر الإجابة: الكتاب الأصلي", context)
-        self.assertIn("ليست حكمًا على صحة محتوى الكتاب", context)
+        self.assertIn("لا تعتبر مفتاح الإجابة مؤكدًا دون تحقق مستقل", context)
         self.assertNotIn("غير موثقة", context)
         self.assertNotIn("لا تعتمد عليها كحقيقة", context)
 
