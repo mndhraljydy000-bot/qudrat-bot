@@ -139,7 +139,7 @@ def is_verbal_analogy_question(text: Any) -> bool:
         return False
     # A stem plus at least two choices is needed; incidental colon phrases
     # in OCR descriptions must not trigger verbal-answer retrieval.
-    return len(parse_analogy_pairs(cleaned_text)) >= 3
+    return len(parse_analogy_pairs(cleaned_text)) >= 2
 
 
 def _as_option_texts(options: Any) -> List[str]:
