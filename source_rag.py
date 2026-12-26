@@ -197,6 +197,10 @@ def _rank_retrieved_questions(
             state for state in records.values()
             if (
                 state["best_score"] >= 0.30
+                or (
+                    state["row"].get("source_code") == "ihab_verbal"
+                    and state["row"].get("subcategory") == "reading_comprehension"
+                )
             )
         ),
         key=lambda state: (
