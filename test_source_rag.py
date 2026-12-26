@@ -1568,7 +1568,7 @@ class SourceRagTests(unittest.TestCase):
         )
         self.assertIn("مصدر الإجابة: الكتاب الأصلي", context)
         self.assertIn("لا تعتبر مفتاح الإجابة مؤكدًا دون تحقق مستقل", context)
-        self.assertNotIn("غير موثقة", context)
+        self.assertIn("غير موثقة", context)
         self.assertNotIn("لا تعتمد عليها كحقيقة", context)
 
     def test_download_errors_are_non_fatal(self):
@@ -1722,6 +1722,29 @@ class SourceRagTests(unittest.TestCase):
     def test_rare_analogy_label_tanazuri_lafzi_is_mapped(self):
         from source_rag import _verbal_subcategory_from_type
         self.assertEqual(_verbal_subcategory_from_type("تناظري لفظي"), "analogy")
+
+
+    def test_unclassified_verbal_candidates_are_not_kept_but_reading_context_is(self):
+        from source_rag import _rank_retrieved_questions
+        rows = [
+            {
+                "id": 1, "source_code": "ihab_verbal",
+                "category": "verbal", "subcategory": "analogy",
+                "question_text": "سؤال غير مرتبط",
+                "options": [], "item_kind": "practice_question",
+            },
+            {
+                "id": 2, "source_code": "ihab_verbal",
+                "category": "verbal", "subcategory": "reading_comprehension",
+                "question_text": "سؤال فهم مقروء",
+                "options": [], "item_kind": "practice_question",
+            },
+        ]
+        ranked = _rank_retrieved_questions(
+            [("كلمات لا تظهر في أي سجل", rows)],
+            limit=5,
+        )
+        self.assertEqual([row["id"] for row in ranked], [2])
 
 
     def test_triangle_similarity_rule_filter_rejects_unrelated_triangle_rules(self):
