@@ -18,6 +18,7 @@ from source_rag import (
     is_passage_only_text,
     _fallback_search_queries,
     _execute_source_search_rpc,
+    _attach_verbal_source_metadata,
 )
 
 
@@ -1690,6 +1691,35 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(_verbal_subcategory_from_type("تناظلفكري"), "analogy")
         self.assertEqual(_verbal_subcategory_from_type("تصحيح خطأ"), "contextual_error")
         self.assertIsNone(_verbal_subcategory_from_type("إكمال جمل / مفردة شاذة"))
+
+
+    def test_unclassified_analogy_shape_is_inferred_even_without_raw_page_data(self):
+        row = question(
+            "ihab_verbal",
+            id=9010,
+            category=None,
+            subcategory=None,
+            source_page_id=9010,
+            question_text="كان : صار",
+            options=[
+                "سيارة : طيارة",
+                "طباعة : تأليف",
+                "نحو : كتابة",
+                "حدث : زمان",
+            ],
+        )
+        client = FakeTableSupabase([], {"source_pages": []})
+        attached = _attach_verbal_source_metadata(client, [row])
+        self.assertEqual(attached[0]["category"], "verbal")
+        self.assertEqual(attached[0]["subcategory"], "analogy")
+        self.assertEqual(
+            attached[0]["classification_origin"],
+            "high_confidence_question_shape",
+        )
+
+    def test_rare_analogy_label_tanazuri_lafzi_is_mapped(self):
+        from source_rag import _verbal_subcategory_from_type
+        self.assertEqual(_verbal_subcategory_from_type("تناظري لفظي"), "analogy")
 
 
 if __name__ == "__main__":
