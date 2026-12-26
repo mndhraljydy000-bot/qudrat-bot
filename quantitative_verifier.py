@@ -115,6 +115,13 @@ def _eval_numeric_expression(expression: str) -> Fraction | None:
         return None
 
 
+def _format_ratio_fraction(value: Fraction) -> str:
+    """Keep terminating ratios as common fractions instead of decimal approximations."""
+    if value.denominator == 1:
+        return str(value.numerator)
+    return f"{value.numerator}/{value.denominator}"
+
+
 def _format_fraction(value: Fraction) -> str:
     denominator = value.denominator
     reduced = denominator
@@ -491,8 +498,8 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
             return None
 
         source_ratio = (
-            f"{_format_fraction(source_numerator)} ÷ "
-            f"{_format_fraction(source_denominator)}"
+            f"{_format_ratio_fraction(source_numerator)} ÷ "
+            f"{_format_ratio_fraction(source_denominator)}"
         )
         equation_prefix = f"من المعادلة {source_equation}: " if source_equation else ""
         ratio_steps.append(
@@ -510,7 +517,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         for numerator_name, denominator_name, _ in factor_relationships
     ]
     factor_product = " × ".join(
-        _format_fraction(factor)
+        _format_ratio_fraction(factor)
         for _, _, factor in factor_relationships
     )
     return (
