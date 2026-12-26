@@ -484,7 +484,7 @@ def format_verbal_answer_with_database_relations(
         lines.extend(known_option_lines)
 
     if decision and decision.get("status") == "conflict":
-        lines.append("الإجابة النهائية: لم أحسم الاختيار؛ سجلات السؤال المطابقة متعارضة.")
+        lines.append("توجد إجابات متعارضة في سجلات السؤال المطابقة؛ لم أحسم الاختيار.")
     elif selected_index is not None:
         option = options[selected_index]
         label = _LETTERS[selected_index] if selected_index < len(_LETTERS) else str(selected_index + 1)
