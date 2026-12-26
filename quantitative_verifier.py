@@ -807,3 +807,59 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
         + f"إذن س = {_format_fraction(corresponding_length)} × {ratio_text} "
         + f"= {answer_text} سم."
     )
+
+
+
+def format_quantitative_explanation(value: Any) -> str:
+    """Put quantitative answers first and render each explanation step on its own numbered line.
+
+    This is a presentation-only pass: it preserves the model's mathematical wording
+    and values, but does not alter or validate the calculation itself.
+    """
+    raw = str(value or "").replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    lines = [line.strip() for line in raw.split("\\n") if line.strip()]
+    if not lines:
+        return ""
+
+    def plain_text(line: str) -> str:
+        return re.sub(r"<[^>]*>", "", line).strip()
+
+    answer_indexes = [
+        index
+        for index, line in enumerate(lines)
+        if re.match(r"^(?:الإجابة|الجواب)(?:\\s+(?:الصحيحة|النهائية|المعتمدة))?\\s*[:：]", plain_text(line))
+    ]
+    if answer_indexes:
+        answer = plain_text(lines.pop(answer_indexes[-1]))
+        answer = re.sub(
+            r"^(?:الإجابة|الجواب)\\s*[:：]",
+            "الإجابة الصحيحة:",
+            answer,
+        )
+        lines.insert(0, answer)
+
+    headings = {
+        "الحل:",
+        "الحل",
+        "الخطوات:",
+        "الخطوات",
+        "خطوات الحل:",
+        "طريقة الحل:",
+    }
+    lines = [line for line in lines if plain_text(line) not in headings]
+    if not lines:
+        return ""
+
+    output = [lines[0]]
+    for line in lines[1:]:
+        step = plain_text(line)
+        step = re.sub(
+            r"^\\s*(?:(?:[0-9٠-٩]+)\\s*[).:：\\-]\\s*|[-*•]\\s*)",
+            "",
+            step,
+        ).strip()
+        if not step:
+            continue
+        output.append(f"{len(output)}) {step}")
+
+    return "\\n".join(output)
