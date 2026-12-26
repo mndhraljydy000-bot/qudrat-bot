@@ -2,12 +2,6 @@ name: Einstein open-answer live evaluation
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - test/gemini-live-eval-20261224
-    paths:
-      - '.github/workflows/open-answer-live-eval.yml'
-      - 'scripts/gemini_open_answer_eval.py'
 
 permissions:
   contents: read
