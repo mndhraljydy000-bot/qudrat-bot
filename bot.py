@@ -594,6 +594,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         instruction = (student_instruction or "").strip()
         has_explicit_instruction = bool(instruction)
         extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
+        retrieval_text = extracted_text
         auto_section_lookup = (
             not has_explicit_instruction
             and is_passage_only_text(extracted_text)
@@ -637,6 +638,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                     combined_text = "\n".join(
                         part for part in (extracted_text, focused_text) if part.strip()
                     )
+                    # Preserve both OCR reads for source retrieval and the visual model.
+                    retrieval_text = combined_text or extracted_text
                     deterministic_photo_answer = (
                         solve_algebraic_chain_ratio(combined_text)
                         if protected_kind == "algebraic_chain_ratio"
@@ -666,7 +669,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             )
         section_lookup = auto_section_lookup or is_section_lookup_request(instruction)
 
-        search_text = extracted_text or caption
+        search_text = retrieval_text or caption
         analogy_evidence = (
             search_verbal_analogy_evidence(supabase, search_text)
             if search_text.strip()
@@ -759,7 +762,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         student_prompt = (
             "طلب الطالب:\n" + instruction
             + "\n\nالنص المستخرج من الصورة للاستدلال والبحث فقط:\n"
-            + (extracted_text or "تعذر استخراج النص؛ اقرأ الصورة مباشرة.")
+            + (retrieval_text or "تعذر استخراج النص؛ اقرأ الصورة مباشرة.")
             + "\n\nاعتمد على صورة الطالب نفسها عند وجود اختلاف، "
             "ونفّذ طلبه تحديدًا بدل افتراض أنه يريد حل سؤال إذا كان طلبه مختلفًا."
         )
@@ -790,7 +793,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         answer_id = persist_answer_message(
             reply_message,
             sent_message,
-            extracted_text or caption or student_prompt,
+            retrieval_text or caption or student_prompt,
             response_text,
             source_context_rows,
             model_used=answer_engine,
