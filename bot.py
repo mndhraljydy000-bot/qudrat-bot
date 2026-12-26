@@ -13,6 +13,7 @@ from google.genai import types, errors
 from gemini_key_pool import GeminiKeyPool
 from bot_runtime import (
     sanitize_telegram_html,
+    normalize_math_output_for_telegram,
     should_respond_to_message,
     should_redirect_group_message,
     strip_telegram_html,
@@ -36,12 +37,17 @@ from source_rag import (
 
 from verbal_knowledge import (
     build_verbal_analogy_context,
+    build_direct_analogy_decision,
     format_analogy_section_lookup,
     format_direct_analogy_answer,
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
 )
-from quantitative_verifier import solve_simple_numeric_comparison
+from quantitative_verifier import (
+    solve_simple_numeric_comparison,
+    solve_algebraic_chain_ratio,
+    solve_triangle_similarity_from_text,
+)
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -254,9 +260,13 @@ def search_similar_questions(query_text, expand_query=False):
         match_count=5,
         expand_query=expand_query,
     )
+    source_summary = [
+        f"{row.get('source_code')}:{row.get('id')}"
+        for row in rows[:5] if isinstance(row, dict)
+    ]
     print(
         f"Source retrieval completed in {time.perf_counter() - started:.3f}s "
-        f"({len(rows)} matches)."
+        f"({len(rows)} matches; sources={source_summary})."
     )
     return rows
 
@@ -270,10 +280,16 @@ def ask_gemini(
     # without an LLM. Skip this path for student photos so image-dependent
     # details are never inferred from OCR text alone.
     if allow_deterministic and image_bytes is None and not image_b64:
-        deterministic_answer = solve_simple_numeric_comparison(user_text)
+        deterministic_answer = (
+            solve_algebraic_chain_ratio(user_text)
+            or solve_triangle_similarity_from_text(user_text)
+            or solve_simple_numeric_comparison(user_text)
+        )
         if deterministic_answer:
-            print("Exact numeric comparison solved deterministically; Gemini call skipped.")
-            return sanitize_telegram_html(deterministic_answer)
+            print("Supported quantitative solver handled the question deterministically; Gemini call skipped.")
+            return sanitize_telegram_html(
+                normalize_math_output_for_telegram(deterministic_answer)
+            )
 
     prompt = (
         "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. أجب بالعربية الفصحى المبسطة.\n"
@@ -303,7 +319,10 @@ def ask_gemini(
         "23. في اكتشاف الخطأ السياقي، حدّد الكلمة التي تكسر معنى العبارة أو ترابطها، لا الكلمة الأقل شيوعًا أو المختلفة في شحنتها الإيجابية والسلبية فقط. وفي فهم المقروء، اربط الاختيار بدليل واضح من القطعة ولا تضف معلومة من خارجها.\n"
         "24. في أسئلة اللفظي، إذا تطابق سجل المصدر مع نص السؤال وخياراته الحالية، فالإجابة والشرح المسجلان قرينة أساسية يجب فحصها والاستفادة منها. حالة verified=false تعني أن السجل لم يخضع لتحقق مستقل، ولا تعني أن الإجابة خاطئة أو يجوز تجاهلها لمجرد عدم التوثيق. لا تنقل الإجابة إلى سؤال مشابه فقط، ولا تتبعها إذا ناقضها دليل واضح من السؤال أو الشرح.\n"
         "25. إذا وجدت سجلات متشابهة في نص السؤال والخيارات لكن إجاباتها مختلفة، فلا تختَر إحداها عشوائيًا ولا تفترض أن التكرار يعني تطابق المسألة. قارن الرسم والمعطيات وترتيب السؤال في الصفحة ومعرّف سجل المصدر الداخلي، وحدد السجل المطابق لصورة الطالب. لا تذكر المعرّفات الداخلية للطالب. إذا تعذر حسم أي سجل ينطبق، اشرح التعارض واطلب صورة أوضح بدل التخمين.\n\n"
-        "26. قبل إرسال أي إجابة اختيار من متعدد، طابق حرف الخيار مع نصه في ترتيب الخيارات المعروض. يجب أن يطابق الحرف والنص بعضهما تمامًا؛ لا تكتب حرفًا لخيار ثم تذكر نص خيار آخر. في الخطأ السياقي، حدّد الكلمة التي تكسر المعنى ثم اختر الحرف المقابل لهذه الكلمة نفسها، ولا تخلطها بالتصحيح المقترح. وفي المفردة الشاذة، تأكد أن حرف الإجابة يشير إلى الكلمة التي وصفتها بأنها المختلفة. إذا تعارض الحرف والنص، صحّح الإجابة قبل إرسالها.\\n\\n"
+        "26. قبل إرسال أي إجابة اختيار من متعدد، طابق حرف الخيار مع نصه في ترتيب الخيارات المعروض. يجب أن يطابق الحرف والنص بعضهما تمامًا؛ لا تكتب حرفًا لخيار ثم تذكر نص خيار آخر. في الخطأ السياقي، حدّد الكلمة التي تكسر المعنى ثم اختر الحرف المقابل لهذه الكلمة نفسها، ولا تخلطها بالتصحيح المقترح. وفي المفردة الشاذة، تأكد أن حرف الإجابة يشير إلى الكلمة التي وصفتها بأنها المختلفة. إذا تعارض الحرف والنص، صحّح الإجابة قبل إرسالها.\\n"
+        "27. في تشابه المثلثات، لا تفترض تناظر الأضلاع بحسب ترتيبها أو قربها في الرسم. ابدأ بتحديد الرؤوس المتناظرة من الزوايا المتساوية، واكتب المطابقة (رأس ↔ رأس)، ثم استخرج الأضلاع المتناظرة من هذه المطابقة فقط. استخدم كل زوج أضلاع معلوم للتحقق من ثبات معامل التشابه؛ إذا تعارضت النسب أو لم تتضح زاوية/قيمة لازمة، اذكر موضع النقص ولا تخترع تناسبًا. لا تعتبر الضلع المشترك مناظرًا لنفسه تلقائيًا.\\n"
+        "28. في سلسلة مثل ك = ٢م = ٤ل = ٨ن، لا تفترض أن قيم المتغيرات كلها متساوية. افترض قيمة مشتركة واحدة للسلسلة، ثم حل كل متغير من معاملِه، وبعدها عوّض في التعبير المطلوب واختصر العامل المشترك مع التنبيه إلى شرط عدم انعدام المقام.\\n"
+        "29. في عرض الرياضيات داخل تيليجرام، استخدم نصًا عاديًا واضحًا ورموزًا مثل × و÷ و√ والأقواس. ممنوع استخدام LaTeX أو علامات الدولار أو أوامر مثل \\frac و\\mathbf.\\n\\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -343,7 +362,9 @@ def ask_gemini(
             ])
         response = generate_gemini_content(contents)
         return sanitize_telegram_html(
-            fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+            normalize_math_output_for_telegram(
+                fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+            )
         )
     except GeminiTemporarilyUnavailable:
         return "عذراً، توجد ضغوط مؤقتة على خادم الذكاء الاصطناعي أو مفاتيح الخدمة. حاول مرة أخرى بعد قليل."
@@ -461,6 +482,18 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             not has_explicit_instruction
             and is_passage_only_text(extracted_text)
         )
+        if not auto_section_lookup and extracted_text.strip():
+            deterministic_photo_answer = (
+                solve_algebraic_chain_ratio(extracted_text)
+                or solve_triangle_similarity_from_text(extracted_text)
+            )
+            if deterministic_photo_answer:
+                print("OCR provided a complete supported quantitative structure; deterministic solver used.")
+                reply_safely(
+                    reply_message,
+                    normalize_math_output_for_telegram(deterministic_photo_answer),
+                )
+                return
         if auto_section_lookup:
             instruction = "حدد اسم القسم ورقمه من بيانات المصدر المطابقة لنص القطعة."
         elif not instruction:
@@ -518,12 +551,24 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             reply_safely(reply_message, direct_analogy_answer)
             return
 
+        direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
+        if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
+            print("Text analogy resolved directly from matching source records; Gemini answer generation skipped.")
+            reply_safely(message, direct_analogy_answer)
+            return
+
         knowledge = (
             search_source_knowledge(supabase, search_text)
             if not (analogy_evidence and analogy_evidence.get("rows"))
             and should_retrieve_quantitative_knowledge(search_text, similar)
             else []
         )
+        if knowledge:
+            print(
+                "Quantitative knowledge retrieval: "
+                f"{len(knowledge)} rules/examples; ids="
+                f"{[row.get('record_id') for row in knowledge]}."
+            )
         source_context_rows = list(similar) + knowledge
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
@@ -677,6 +722,16 @@ def handle_text(message):
         search_text = target_question_text or user_prompt
         section_lookup = is_section_lookup_request(current_instruction)
         analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
+        if analogy_evidence:
+            decision = build_direct_analogy_decision(analogy_evidence)
+            exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
+            print(
+                "Verbal analogy evidence: "
+                f"queries={analogy_evidence.get('query_count')}, "
+                f"errors={analogy_evidence.get('query_errors')}, "
+                f"exact_ids={exact_ids}, "
+                f"decision={decision.get('status') if decision else 'unresolved'}."
+            )
         if analogy_evidence and analogy_evidence.get("rows"):
             similar = []
         else:
@@ -718,6 +773,12 @@ def handle_text(message):
             and should_retrieve_quantitative_knowledge(search_text, similar)
             else []
         )
+        if knowledge:
+            print(
+                "Photo quantitative knowledge retrieval: "
+                f"{len(knowledge)} rules/examples; ids="
+                f"{[row.get('record_id') for row in knowledge]}."
+            )
         source_context_rows = list(similar) + knowledge
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
