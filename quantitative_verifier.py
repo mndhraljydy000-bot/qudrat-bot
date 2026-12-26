@@ -250,7 +250,7 @@ def is_algebraic_chain_ratio_question(text: Any) -> bool:
     term = rf"(?:\d+(?:\.\d+)?\s*)?{variable}"
     has_chain = bool(re.search(rf"(?<![\w]){term}(?:\s*=\s*{term}){{2,}}", value))
     equation = re.compile(
-        rf"(?<![\w])(?:\d+(?:\.\d+)?\s*)?{variable}\s*=\s*"
+        rf"(?<![\w])(?:و\s*)?(?:\d+(?:\.\d+)?\s*)?{variable}\s*=\s*"
         rf"(?:\d+(?:\.\d+)?\s*)?{variable}(?![\w])"
     )
     has_multiple_equalities = len(list(equation.finditer(value))) >= 2
@@ -263,7 +263,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
     normalized = str(text or "").translate(_DIGIT_TRANSLATION).replace("٫", ".")
     variable = r"[A-Za-z\u0621-\u064A]"
     equation_pattern = re.compile(
-        rf"(?<![\w])(?:(?P<lc>\d+(?:\.\d+)?)\s*)?(?P<lv>{variable})\s*=\s*"
+        rf"(?<![\w])(?:و\s*)?(?:(?P<lc>\d+(?:\.\d+)?)\s*)?(?P<lv>{variable})\s*=\s*"
         rf"(?:(?P<rc>\d+(?:\.\d+)?)\s*)?(?P<rv>{variable})(?![\w])"
     )
     equations = []
