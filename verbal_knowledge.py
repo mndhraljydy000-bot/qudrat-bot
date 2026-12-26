@@ -171,10 +171,13 @@ def _resolved_stored_answer(row: Dict[str, Any]) -> Optional[str]:
 
 def _is_category_relation(value: Any) -> bool:
     normalized = normalize_phrase(value)
-    return normalized in {
-        "فئة", "فئه", "فئة واحدة", "فئه واحده",
-        "تصنيف", "نوع", "مجموعة", "المجموعة نفسها",
-    }
+    return (
+        normalized in {
+            "فئة", "فئه", "فئة واحدة", "فئه واحده",
+            "تصنيف", "نوع", "مجموعة", "المجموعة نفسها",
+        }
+        or normalized.startswith(("فئه ", "تصنيف "))
+    )
 
 
 def _undirected_pair_signature(pair: Dict[str, str]) -> Tuple[str, str]:
@@ -417,13 +420,20 @@ def search_verbal_analogy_evidence(
         row_pairs = _row_pairs(row)
         signatures = {item["signature"] for item in row_pairs}
         reverse_signatures = {item["reverse_signature"] for item in row_pairs}
-        # A stem is an exact question match only when it is the question_text
-        # itself. Seeing the student's stem among another record's options is
-        # cross-question evidence, never proof that the record is the same item.
+        # Directed matches are the default. Reverse order is accepted only for
+        # an explicitly categorical/symmetric relation; directional relations
+        # must never be reversed. A pair found only among another question's
+        # options remains cross-question evidence, not an exact question match.
         question_pair = _parse_pair_line(row.get("question_text") or "")
-        exact_stem = bool(
+        direct_stem_match = bool(
             question_pair and question_pair["signature"] == stem["signature"]
         )
+        reversed_stem_match = bool(
+            question_pair
+            and question_pair["reverse_signature"] == stem["signature"]
+            and _is_category_relation(_relation_hint(row))
+        )
+        exact_stem = direct_stem_match or reversed_stem_match
         matched_options, reversed_options = [], []
         for index, option in enumerate(option_pairs):
             if option["signature"] in signatures:
@@ -436,6 +446,7 @@ def search_verbal_analogy_evidence(
             continue
         row["analogy_evidence"] = {
             "exact_stem_match": exact_stem,
+            "reversed_stem_match": reversed_stem_match,
             "matched_option_indexes": matched_options,
             "reversed_option_indexes": reversed_options,
             "query_roles": [item["role"] for item in evidence_queries],
@@ -524,6 +535,10 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
             f"سجل دليل {number} — {relation}.",
             f"معرّف السجل: {row.get('id', 'غير متاح')}; القسم: {section}.",
             f"سؤال ذلك السجل: {row.get('question_text') or 'غير متاح'}.",
+            (
+                "تنبيه: عُكس ترتيب طرفَي الزوج في هذا السجل، وقُبلت المطابقة فقط لأن العلاقة المسجلة فئة متناظرة."
+                if evidence.get("reversed_stem_match") else ""
+            ),
             f"خيارات ذلك السجل: {' | '.join(_as_option_texts(row.get('options'))) or 'غير متاحة'}.",
             f"الإجابة المسجلة في ذلك السجل فقط: {row.get('stored_answer') or 'غير محفوظة'}.",
             f"نص الخيار الذي تشير إليه الإجابة المسجلة: {_resolved_stored_answer(row) or 'لم يمكن ربط الإجابة بخيار نصي'}.",
