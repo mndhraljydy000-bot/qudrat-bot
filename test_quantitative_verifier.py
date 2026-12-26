@@ -232,10 +232,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
 
     def test_quantitative_fallback_is_answer_first_and_numbers_each_step(self):
         raw = (
-            "الإجابة: ج (٢٠)\\n"
-            "مطابقة الرؤوس: (ب، أ، ج) ↔ (أ، ج، د)\\n"
-            "نسبة التشابه: أ ب / أ ج = أ ج / ج د = 16 / 24 = 24 / 36 = 2 / 3\\n"
-            "ب ج / 30 = 2 / 3\\n"
+            "الإجابة: ج (٢٠)\n"
+            "مطابقة الرؤوس: (ب، أ، ج) ↔ (أ، ج، د)\n"
+            "نسبة التشابه: أ ب / أ ج = أ ج / ج د = 16 / 24 = 24 / 36 = 2 / 3\n"
+            "ب ج / 30 = 2 / 3\n"
             "طول ب ج = (2 / 3) × 30 = 20 سم"
         )
         formatted = format_quantitative_explanation(raw)
