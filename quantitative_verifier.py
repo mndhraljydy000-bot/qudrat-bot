@@ -131,27 +131,47 @@ def _format_fraction(value: Fraction) -> str:
     return f"{value.numerator}/{value.denominator}"
 
 
+def _stacked_fraction_chain(
+    fractions: list[tuple[str, str]],
+    separators: list[str],
+) -> str:
+    """Render a sequence of stacked fractions with independently chosen operators."""
+    if not fractions:
+        return "<pre></pre>"
+    if len(separators) != len(fractions) - 1:
+        raise ValueError("A separator is required between each adjacent fraction.")
+    widths = [
+        max(3, len(str(numerator)), len(str(denominator)))
+        for numerator, denominator in fractions
+    ]
+
+    def join_cells(cells: list[str]) -> str:
+        output = cells[0]
+        for separator, cell in zip(separators, cells[1:]):
+            output += separator + cell
+        return output
+
+    top = join_cells([
+        str(numerator).center(width)
+        for (numerator, _), width in zip(fractions, widths)
+    ])
+    bars = join_cells(["─" * width for width in widths])
+    bottom = join_cells([
+        str(denominator).center(width)
+        for (_, denominator), width in zip(fractions, widths)
+    ])
+    return f"<pre>{top}\n{bars}\n{bottom}</pre>"
+
+
 def _stacked_fraction_block(
     fractions: list[tuple[str, str]],
     separator: str = " = ",
 ) -> str:
     """Render aligned numerator/bar/denominator rows inside Telegram monospace."""
-    if not fractions:
-        return "<pre></pre>"
-    widths = [
-        max(3, len(str(numerator)), len(str(denominator)))
-        for numerator, denominator in fractions
-    ]
-    top = separator.join(
-        str(numerator).center(width)
-        for (numerator, _), width in zip(fractions, widths)
+    return _stacked_fraction_chain(
+        fractions,
+        [separator] * max(0, len(fractions) - 1),
     )
-    bars = separator.join("─" * width for width in widths)
-    bottom = separator.join(
-        str(denominator).center(width)
-        for (_, denominator), width in zip(fractions, widths)
-    )
-    return f"<pre>{top}\n{bars}\n{bottom}</pre>"
 
 
 def _relation_for_option(option_text: str) -> str | None:
@@ -389,8 +409,6 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
     result = numerator_scale / denominator_scale
 
     remaining_denominators = list(denominator_variables)
-    factor_steps = []
-    factor_values = []
     factor_relationships: list[tuple[str, str, Fraction]] = []
     for numerator_name in numerator_variables:
         matches = [
@@ -402,13 +420,6 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         denominator_name = matches[0]
         remaining_denominators.remove(denominator_name)
         factor = scales[numerator_name] / scales[denominator_name]
-        exact_factor = (
-            str(factor.numerator)
-            if factor.denominator == 1
-            else f"{factor.numerator}/{factor.denominator}"
-        )
-        factor_steps.append(f"({numerator_name} ÷ {denominator_name})")
-        factor_values.append(exact_factor)
         factor_relationships.append(
             (numerator_name, denominator_name, factor)
         )
@@ -417,7 +428,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+        r"([أإآاابجدد]|[A-Da-d])\\s*[).:：\\-]\\s*([0-9]+(?:\\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
         try:
@@ -433,36 +444,113 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         f"الإجابة الصحيحة: {option_matches[0]}) {answer}"
         if option_matches else f"الإجابة: {answer}"
     )
-    equation_steps = []
-    for left_var, right_var, left_coefficient, right_coefficient in equations:
-        ratio = right_coefficient / left_coefficient
-        equation_steps.append(
-            f"{left_var} ÷ {right_var} = {_format_fraction(ratio)}"
+
+    ratio_steps = []
+    for step_number, (numerator_name, denominator_name, factor) in enumerate(
+        factor_relationships, start=1
+    ):
+        source_numerator = Fraction(factor.numerator)
+        source_denominator = Fraction(factor.denominator)
+        source_equation = None
+        for left_var, right_var, left_coefficient, right_coefficient in equations:
+            if left_var == numerator_name and right_var == denominator_name:
+                source_numerator = right_coefficient
+                source_denominator = left_coefficient
+                left_term = (
+                    ("" if left_coefficient == 1 else _format_fraction(left_coefficient))
+                    + left_var
+                )
+                right_term = (
+                    ("" if right_coefficient == 1 else _format_fraction(right_coefficient))
+                    + right_var
+                )
+                source_equation = f"{left_term} = {right_term}"
+                break
+            if left_var == denominator_name and right_var == numerator_name:
+                source_numerator = left_coefficient
+                source_denominator = right_coefficient
+                left_term = (
+                    ("" if left_coefficient == 1 else _format_fraction(left_coefficient))
+                    + left_var
+                )
+                right_term = (
+                    ("" if right_coefficient == 1 else _format_fraction(right_coefficient))
+                    + right_var
+                )
+                source_equation = f"{left_term} = {right_term}"
+                break
+
+        if source_denominator == 0 or source_numerator / source_denominator != factor:
+            return None
+
+        def ratio_cell(value: Fraction) -> str:
+            if value.denominator == 1:
+                return str(value.numerator)
+            return _format_fraction(value)
+
+        fractions = [
+            (numerator_name, denominator_name),
+            (ratio_cell(source_numerator), ratio_cell(source_denominator)),
+        ]
+        if source_numerator / source_denominator != factor:
+            fractions.append((str(factor.numerator), str(factor.denominator)))
+        elif (
+            source_numerator != factor.numerator
+            or source_denominator != factor.denominator
+        ):
+            fractions.append((str(factor.numerator), str(factor.denominator)))
+
+        equation_label = (
+            f"من المعادلة {source_equation} نستنتج:"
+            if source_equation
+            else f"من العلاقة بين {numerator_name} و{denominator_name} نستنتج:"
         )
+        ratio_steps.append(
+            f"{step_number}) {equation_label}\\n"
+            + _stacked_fraction_chain(
+                fractions,
+                [" = "] * (len(fractions) - 1),
+            )
+        )
+
     ratio_display = (
         f"({' × '.join(numerator_variables)}) ÷ "
         f"({' × '.join(denominator_variables)})"
     )
-    factor_expression = " × ".join(factor_steps)
-    factor_blocks = [
-        _stacked_fraction_block([
-            (numerator_name, denominator_name),
-            (str(factor.numerator), str(factor.denominator)),
-        ])
-        for numerator_name, denominator_name, factor in factor_relationships
+    expression_fractions = [
+        (
+            "(" + " × ".join(numerator_variables) + ")",
+            "(" + " × ".join(denominator_variables) + ")",
+        )
+    ] + [
+        (numerator_name, denominator_name)
+        for numerator_name, denominator_name, _ in factor_relationships
     ]
-    product_block = _stacked_fraction_block([
-        (str(factor.numerator), str(factor.denominator))
-        for _, _, factor in factor_relationships
-    ], separator=" × ")
+    expression_block = (
+        _stacked_fraction_chain(
+            expression_fractions,
+            [" = "] + [" × "] * (len(expression_fractions) - 2),
+        )
+        if len(factor_relationships) >= 1
+        else ratio_display
+    )
+
+    product_block = _stacked_fraction_chain(
+        [
+            (str(factor.numerator), str(factor.denominator))
+            for _, _, factor in factor_relationships
+        ],
+        [" × "] * max(0, len(factor_relationships) - 1),
+    )
+
     return (
-        f"{answer_prefix}\n"
-        "1) النسب المستخرجة من المعادلات (كل كسر معروض بسطًا ومقامًا):\n"
-        + "\n".join(factor_blocks)
-        + "\n2) نعيد ترتيب التعبير المطلوب:\n"
-        + f"{ratio_display} = {factor_expression}.\n"
-        + "3) نضرب النسب بعد التعويض:\n"
-        + f"{product_block} = {answer}."
+        f"{answer_prefix}\\n"
+        + "\\n".join(ratio_steps)
+        + f"\\n3) نعيد ترتيب التعبير المطلوب: {ratio_display}"
+        + expression_block
+        + "\\n4) نعوض بالنسب المستخرجة:"
+        + product_block
+        + f" = {answer}."
     )
 
 

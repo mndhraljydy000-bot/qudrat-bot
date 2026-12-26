@@ -173,6 +173,49 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("أ) سيارة : طيارة", formatted)
         self.assertNotIn("غير موثقة", formatted)
 
+
+    def test_each_verbal_option_uses_its_own_source_stem_relationship(self):
+        query = (
+            "كان : صار\\n"
+            "أ) سيارة : طيارة\\n"
+            "ب) طباعة : تأليف\\n"
+            "ج) نحو : كتابة\\n"
+            "د) حدث : زمان"
+        )
+        original = row(
+            8100,
+            "كان : صار",
+            ["سيارة : طيارة", "طباعة : تأليف", "نحو : كتابة", "حدث : زمان"],
+            "سيارة : طيارة",
+            "العلاقة: فئة",
+        )
+        option_records = [
+            row(8101, "سيارة : طيارة", [], None, "العلاقة: فئة وسائل نقل"),
+            row(8102, "طباعة : تأليف", [], None, "العلاقة: ترتيب إنتاجي"),
+            row(8103, "نحو : كتابة", [], None, "العلاقة: قواعد وتطبيق"),
+            row(8104, "حدث : زمان", [], None, "العلاقة: ظرف زماني"),
+        ]
+        responses = {
+            query: [original],
+            "كان صار": [original],
+            "سيارة طيارة": [original, option_records[0]],
+            "طباعة تأليف": [original, option_records[1]],
+            "نحو كتابة": [original, option_records[2]],
+            "حدث زمان": [original, option_records[3]],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        self.assertEqual(
+            [item["relation"] for item in result["option_relation_evidence"]],
+            ["فئة وسائل نقل", "ترتيب إنتاجي", "قواعد وتطبيق", "ظرف زماني"],
+        )
+        answer = format_direct_analogy_answer(result)
+        self.assertIn("أ) سيارة : طيارة — العلاقة المسجلة: فئة وسائل نقل", answer)
+        self.assertIn("ب) طباعة : تأليف — العلاقة المسجلة: ترتيب إنتاجي", answer)
+        self.assertIn("ج) نحو : كتابة — العلاقة المسجلة: قواعد وتطبيق", answer)
+        self.assertIn("د) حدث : زمان — العلاقة المسجلة: ظرف زماني", answer)
+        self.assertIn("يطابق علاقة الزوج الأصلي", answer)
+        self.assertIn("لا يطابق الإجابة المسجلة", answer)
+
     def test_verbal_answer_guard_rejects_choice_marked_as_nonmatching(self):
         from verbal_knowledge import guard_verbal_answer_consistency
 

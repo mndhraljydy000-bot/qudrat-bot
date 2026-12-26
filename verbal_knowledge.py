@@ -351,6 +351,7 @@ def format_direct_analogy_answer(
         lines.append(
             f"عدد السجلات المباشرة المؤيدة: {decision['support_count']}."
         )
+        _append_option_relation_lines(lines, result, index)
         return "\n".join(lines)
 
     is_kan_sara = (
@@ -376,16 +377,62 @@ def format_direct_analogy_answer(
     for explanation in decision.get("supporting_explanations") or []:
         if explanation and explanation not in {"فئة", "العلاقة: فئة"}:
             lines.append(f"شرح المصدر: {explanation}")
-    lines.append("فحص بقية الخيارات:")
-    for option_index, option_pair in enumerate(result.get("options") or []):
-        option_label = _LETTERS[option_index] if option_index < len(_LETTERS) else str(option_index + 1)
-        if option_index == index:
-            status = "يطابق علاقة الفئة المسجلة في المصدر."
-        else:
-            status = "لا توجد مطابقة مصدرية محفوظة له مع علاقة الفئة؛ ولا توجد علاقة تفصيلية مسجلة له في السجلات المطابقة."
-        lines.append(f"{option_label}) {option_pair['display']} — {status}")
+    _append_option_relation_lines(lines, result, index)
     return "\n".join(lines)
 
+
+
+def _append_option_relation_lines(
+    lines: List[str], result: Dict[str, Any], selected_index: int
+) -> None:
+    """Append database-backed relation labels for each option without inventing missing ones."""
+    lines.append("العلاقة المسجلة لكل خيار في قاعدة البيانات:")
+    evidence_items = result.get("option_relation_evidence") or []
+    for index, pair in enumerate(result.get("options") or []):
+        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        evidence = next(
+            (item for item in evidence_items if item.get("option_index") == index),
+            None,
+        )
+        if evidence and evidence.get("conflict"):
+            status = "توجد سجلات مباشرة متعارضة على علاقة هذا الزوج؛ لا أجزم بعلاقة واحدة."
+            lines.append(f"{label}) {pair['display']} — {status}")
+            for record in evidence.get("records", [])[:2]:
+                if record.get("relation"):
+                    lines.append(f"العلاقة في سجل المصدر: {record['relation']}.")
+                if record.get("explanation"):
+                    lines.append(f"شرح المصدر: {record['explanation']}")
+        elif evidence and evidence.get("relation"):
+            lines.append(
+                f"{label}) {pair['display']} — العلاقة المسجلة: {evidence['relation']}."
+            )
+            first_explanation = next(
+                (record.get("explanation") for record in evidence.get("records", [])
+                 if record.get("explanation")),
+                None,
+            )
+            if first_explanation:
+                lines.append(f"شرح المصدر: {first_explanation}")
+        elif evidence and evidence.get("records"):
+            lines.append(
+                f"{label}) {pair['display']} — يوجد سجل مباشر، لكن لا توجد تسمية واضحة للعلاقة فيه."
+            )
+            first_explanation = next(
+                (record.get("explanation") for record in evidence.get("records", [])
+                 if record.get("explanation")),
+                None,
+            )
+            if first_explanation:
+                lines.append(f"شرح المصدر: {first_explanation}")
+        else:
+            lines.append(
+                f"{label}) {pair['display']} — لم أعثر على سجل مباشر لهذا الزوج في قاعدة البيانات؛ لن أخترع له علاقة."
+            )
+
+        if index == selected_index:
+            lines.append("الحكم: يطابق علاقة الزوج الأصلي وفق الإجابة المسجلة للسؤال المطابق.")
+        else:
+            lines.append("الحكم: لا يطابق الإجابة المسجلة للسؤال المطابق.")
 
 
 def guard_verbal_answer_consistency(answer_text: Any) -> str:
@@ -563,14 +610,34 @@ def search_verbal_analogy_evidence(
                 evidence.append(marker)
 
     stem, option_pairs = pairs[0], pairs[1:]
-    # The approved source key is authoritative: retrieve exact-stem rows directly
-    # instead of relying only on embedding rank to surface them.
-    for row in _query_exact_stem_rows(supabase_client, stem["display"], safe_count):
-        row_id = row.get("id")
-        key = row_id if row_id is not None else (
-            row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
-        )
-        records.setdefault(key, dict(row))
+    # The approved source key is authoritative: retrieve the original pair and
+    # each choice pair as a standalone question stem. This lets us retrieve the
+    # relationship that the source recorded for every choice, not just the key.
+    direct_pairs = [stem] + option_pairs
+    unique_direct_pairs = []
+    seen_direct_pairs = set()
+    for pair in direct_pairs:
+        if pair["signature"] not in seen_direct_pairs:
+            seen_direct_pairs.add(pair["signature"])
+            unique_direct_pairs.append(pair)
+    direct_futures = [
+        (pair, _SEARCH_POOL.submit(
+            _query_exact_stem_rows, supabase_client, pair["display"], safe_count
+        ))
+        for pair in unique_direct_pairs
+    ]
+    for pair, future in direct_futures:
+        try:
+            direct_rows = future.result()
+        except Exception:
+            query_errors += 1
+            continue
+        for row in direct_rows:
+            row_id = row.get("id")
+            key = row_id if row_id is not None else (
+                row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
+            )
+            records.setdefault(key, dict(row))
 
     scored, exact_rows = [], []
     for row in records.values():
@@ -591,14 +658,28 @@ def search_verbal_analogy_evidence(
             and _is_category_relation(_relation_hint(row))
         )
         exact_stem = direct_stem_match or reversed_stem_match
-        matched_options, reversed_options = [], []
+        matched_options, reversed_options, option_stem_matches = [], [], []
         for index, option in enumerate(option_pairs):
             if option["signature"] in signatures:
                 matched_options.append(index)
             elif option["signature"] in reverse_signatures:
                 reversed_options.append(index)
+            if question_pair and question_pair["signature"] == option["signature"]:
+                option_stem_matches.append(index)
+            elif (
+                question_pair
+                and question_pair["reverse_signature"] == option["signature"]
+                and _is_category_relation(_relation_hint(row))
+            ):
+                option_stem_matches.append(index)
         evidence_queries = row.get("_evidence_queries", [])
-        score = 100 * int(exact_stem) + 18 * len(matched_options) + 7 * len(reversed_options) + 2 * len(evidence_queries)
+        score = (
+            100 * int(exact_stem)
+            + 45 * len(option_stem_matches)
+            + 18 * len(matched_options)
+            + 7 * len(reversed_options)
+            + 2 * len(evidence_queries)
+        )
         if not exact_stem and not matched_options and not reversed_options:
             continue
         row["analogy_evidence"] = {
@@ -606,6 +687,7 @@ def search_verbal_analogy_evidence(
             "reversed_stem_match": reversed_stem_match,
             "matched_option_indexes": matched_options,
             "reversed_option_indexes": reversed_options,
+            "option_stem_match_indexes": option_stem_matches,
             "query_roles": [item["role"] for item in evidence_queries],
             "relation_hint": _relation_hint(row),
             "score": score,
@@ -617,22 +699,99 @@ def search_verbal_analogy_evidence(
 
     scored.sort(key=lambda row: (
         -int(row["analogy_evidence"]["exact_stem_match"]),
+        -len(row["analogy_evidence"].get("option_stem_match_indexes", [])),
         -len(row["analogy_evidence"]["matched_option_indexes"]),
         -len(row["analogy_evidence"]["reversed_option_indexes"]),
         -int(row["analogy_evidence"]["score"]),
         int(row.get("id") or 0),
     ))
     exact_ids = {row.get("id") for row in exact_rows}
-    selected = exact_rows + [
+    option_stem_rows = []
+    option_priority_ids = set(exact_ids)
+    # Keep a small, balanced sample for each option so one frequently repeated
+    # pair cannot crowd the other choices out of the evidence context.
+    for option_index in range(len(option_pairs)):
+        matches = [
+            row for row in scored
+            if row.get("id") not in option_priority_ids
+            and not row["analogy_evidence"]["exact_stem_match"]
+            and option_index in row["analogy_evidence"].get("option_stem_match_indexes", [])
+        ]
+        for row in matches[:3]:
+            option_stem_rows.append(row)
+            option_priority_ids.add(row.get("id"))
+    priority_ids = exact_ids | option_priority_ids
+    selected = exact_rows + option_stem_rows + [
         row for row in scored
-        if row.get("id") not in exact_ids and not row["analogy_evidence"]["exact_stem_match"]
-    ][:max(0, 14 - len(exact_rows))]
+        if row.get("id") not in priority_ids
+        and not row["analogy_evidence"]["exact_stem_match"]
+    ][:max(0, 14 - len(exact_rows) - len(option_stem_rows))]
     selected = selected[:24]
+    option_relation_evidence = _build_option_relation_evidence(option_pairs, selected)
     return {
         "stem": stem, "options": option_pairs, "rows": selected,
         "exact_rows": [row for row in selected if row["analogy_evidence"]["exact_stem_match"]],
+        "option_relation_evidence": option_relation_evidence,
         "query_count": len(candidates), "query_errors": query_errors,
     }
+
+
+def _build_option_relation_evidence(
+    options: List[Dict[str, str]], rows: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Find the source relationship for each choice only when that pair is itself a source stem."""
+    output = []
+    for option_index, option in enumerate(options):
+        matching_rows = []
+        for row in rows:
+            question_pair = _parse_pair_line(row.get("question_text") or "")
+            if not question_pair:
+                continue
+            direct_match = question_pair["signature"] == option["signature"]
+            reversed_match = (
+                question_pair["reverse_signature"] == option["signature"]
+                and _is_category_relation(_relation_hint(row))
+            )
+            if not (direct_match or reversed_match):
+                continue
+            matching_rows.append({
+                "id": row.get("id"),
+                "question_text": row.get("question_text"),
+                "relation": _relation_hint(row),
+                "explanation": str(row.get("explanation") or "").strip() or None,
+                "reversed": reversed_match,
+                "section_name": row.get("section_name"),
+                "section_number": row.get("section_number"),
+            })
+
+        counts = Counter(
+            normalize_phrase(item["relation"])
+            for item in matching_rows
+            if item.get("relation")
+        )
+        display = {}
+        for item in matching_rows:
+            if item.get("relation"):
+                display.setdefault(normalize_phrase(item["relation"]), item["relation"])
+        ranked = counts.most_common()
+        relation = None
+        conflict = False
+        if ranked:
+            top_count = ranked[0][1]
+            next_count = ranked[1][1] if len(ranked) > 1 else 0
+            if top_count > next_count:
+                relation = display[ranked[0][0]]
+            elif top_count == next_count:
+                conflict = True
+
+        output.append({
+            "option_index": option_index,
+            "option": option,
+            "relation": relation,
+            "conflict": conflict,
+            "records": matching_rows,
+        })
+    return output
 
 
 def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -650,7 +809,36 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
     lines.extend([
         "",
         "السجل الذي يطابق الزوج الأصلي دليل مباشر. سجلات الأزواج الموجودة داخل خيارات أسئلة أخرى أدلة مقارنة فقط؛ لا تنقل إجابة السؤال الآخر إلى السؤال الحالي.",
+        "علاقات الخيارات التالية جُمعت فقط من سجلات يكون فيها الزوج نفسه نص السؤال الأصلي. لا تستنتج علاقة خيار من مجرد ظهوره ضمن خيارات سؤال آخر.",
+        "العلاقات المحفوظة لكل خيار:",
     ])
+    option_evidence = result.get("option_relation_evidence") or []
+    for index, pair in enumerate(options):
+        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        evidence = next(
+            (item for item in option_evidence if item.get("option_index") == index),
+            None,
+        )
+        if not evidence or not evidence.get("records"):
+            lines.append(
+                f"{label}) {pair['display']}: لا يوجد سجل مباشر في قاعدة البيانات يجعل هذا الزوج نص السؤال الأصلي؛ لا تخترع له علاقة."
+            )
+            continue
+        if evidence.get("conflict"):
+            lines.append(
+                f"{label}) {pair['display']}: توجد علاقات مصدرية متعارضة لهذا الزوج؛ اعرض التعارض ولا تحسم العلاقة بالتخمين."
+            )
+        elif evidence.get("relation"):
+            lines.append(
+                f"{label}) {pair['display']}: العلاقة المسجلة في مصدر هذا الزوج هي: {evidence['relation']}."
+            )
+        else:
+            lines.append(
+                f"{label}) {pair['display']}: يوجد سجل مباشر لكن لا توجد تسمية صريحة للعلاقة."
+            )
+        for record in evidence["records"][:2]:
+            if record.get("explanation"):
+                lines.append(f"شرح سجل هذا الزوج: {record['explanation']}")
     direct_decision = build_direct_analogy_decision(result)
     if direct_decision and direct_decision.get("status") == "supported":
         option_index = direct_decision["option_index"]
