@@ -211,7 +211,12 @@ def persist_answer_message(
         "conversation_context": [],
     }
     try:
-        response = supabase.table("answer_messages").insert(payload).execute()
+        response = (
+            supabase.table("answer_messages")
+            .insert(payload)
+            .select("id")
+            .execute()
+        )
         rows = getattr(response, "data", None)
         if isinstance(rows, list) and rows and isinstance(rows[0], dict):
             return rows[0].get("id")
