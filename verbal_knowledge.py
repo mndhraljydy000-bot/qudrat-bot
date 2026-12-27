@@ -184,6 +184,8 @@ def _relation_hint(row: Dict[str, Any]) -> Optional[str]:
         match = _RELATION_RE.search(raw_value)
         if match:
             hint = re.sub(r"\s+", " ", match.group(1)).strip(" :-—؛")
+            hint = re.split(r"\s*[（(\[【]|\s+لأن\b", hint, maxsplit=1)[0]
+            hint = hint.strip(" :-—؛،.؛")
             if hint:
                 return hint[:100]
 
@@ -253,12 +255,64 @@ def _undirected_pair_signature(pair: Dict[str, str]) -> Tuple[str, str]:
     return tuple(sorted((normalize_phrase(pair["left"]), normalize_phrase(pair["right"]))))
 
 
-def _option_pair_set(options: Any) -> Optional[Tuple[Tuple[str, str], ...]]:
+def _relation_semantic_key(value: Any) -> str:
+    """Group only known wording variants that carry the same directed relation."""
+    normalized = normalize_phrase(value)
+    movement_phrases = (
+        "يتحرك في",
+        "يسير في",
+        "يمشي في",
+        "يجري في",
+        "يتنقل في",
+    )
+    if any(
+        normalized == phrase or normalized.startswith(phrase + " ")
+        for phrase in movement_phrases
+    ):
+        return "movement-in"
+    return normalized
+
+
+def _summarize_relations(values: List[Any]) -> Dict[str, Any]:
+    """Keep all distinct source labels, combining only explicitly synonymous meanings."""
+    variants: List[str] = []
+    seen_displays = set()
+    groups: Dict[str, List[str]] = {}
+    for value in values or []:
+        display = re.sub(r"\s+", " ", str(value or "")).strip(" :-—؛،.")
+        if not display:
+            continue
+        display_key = normalize_phrase(display)
+        if display_key in seen_displays:
+            continue
+        seen_displays.add(display_key)
+        variants.append(display)
+        semantic_key = _relation_semantic_key(display)
+        groups.setdefault(semantic_key, []).append(display)
+
+    semantic_keys = list(groups)
+    conflict = len(semantic_keys) > 1
+    relation = None
+    if len(semantic_keys) == 1:
+        relation = " / ".join(groups[semantic_keys[0]])
+    return {
+        "relation": relation,
+        "relations": variants,
+        "semantic_keys": semantic_keys,
+        "conflict": conflict,
+    }
+
+
+def _option_pair_set(
+    options: Any, *, undirected: bool = False
+) -> Optional[Tuple[Any, ...]]:
     parsed = []
     for value in _as_option_texts(options):
         pair = _parse_pair_line(value)
         if pair:
-            parsed.append(_undirected_pair_signature(pair))
+            parsed.append(
+                _undirected_pair_signature(pair) if undirected else pair["signature"]
+            )
     if not parsed or len(parsed) != len(_as_option_texts(options)):
         return None
     return tuple(sorted(parsed))
@@ -298,15 +352,18 @@ def build_direct_analogy_decision(
         if first_count > second_count:
             relation_hint = relation_display[ranked_relations[0][0]]
 
+    category_relation = _is_category_relation(relation_hint)
     current_option_set = tuple(sorted(
-        _undirected_pair_signature(pair) for pair in current_options
+        _undirected_pair_signature(pair) if category_relation else pair["signature"]
+        for pair in current_options
     ))
     matching_set_rows = []
     votes: Dict[int, List[Dict[str, Any]]] = {}
-    category_relation = _is_category_relation(relation_hint)
 
     for row in exact_rows:
-        row_option_set = _option_pair_set(row.get("options"))
+        row_option_set = _option_pair_set(
+            row.get("options"), undirected=category_relation
+        )
         if row_option_set != current_option_set:
             continue
         matching_set_rows.append(row)
@@ -374,22 +431,12 @@ def should_use_direct_analogy_answer(instruction: Any) -> bool:
 
 
 def _source_relation_for_stem(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Return a majority source relation for the original pair, without model inference."""
-    counts = Counter()
-    displays = {}
-    for row in rows or []:
-        relation = row.get("analogy_evidence", {}).get("relation_hint") or _relation_hint(row)
-        if not relation:
-            continue
-        normalized = normalize_phrase(relation)
-        counts[normalized] += 1
-        displays.setdefault(normalized, str(relation).strip())
-    ranked = counts.most_common()
-    if not ranked:
-        return {"relation": None, "conflict": False}
-    if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
-        return {"relation": None, "conflict": True}
-    return {"relation": displays[ranked[0][0]], "conflict": False}
+    """Aggregate exact ordered-pair relation labels without collapsing real conflicts."""
+    relations = [
+        row.get("analogy_evidence", {}).get("relation_hint") or _relation_hint(row)
+        for row in rows or []
+    ]
+    return _summarize_relations(relations)
 
 
 def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]) -> Optional[int]:
@@ -442,20 +489,19 @@ def format_verbal_answer_with_database_relations(
         selection_state = "conflict"
     else:
         relation = stem_evidence.get("relation")
+        stem_semantic_keys = set(stem_evidence.get("semantic_keys") or [])
         candidates = []
-        if relation:
+        if relation and stem_semantic_keys:
             for evidence in result.get("option_relation_evidence") or []:
-                option_relation = evidence.get("relation")
-                if evidence.get("conflict") or not option_relation:
+                if evidence.get("conflict") or not evidence.get("relation"):
                     continue
-                exact_relation_match = (
-                    normalize_phrase(option_relation) == normalize_phrase(relation)
-                )
+                option_semantic_keys = set(evidence.get("semantic_keys") or [])
+                same_semantic_relation = bool(stem_semantic_keys & option_semantic_keys)
                 category_match = (
                     _is_category_relation(relation)
-                    and _is_category_relation(option_relation)
+                    and _is_category_relation(evidence.get("relation"))
                 )
-                if exact_relation_match or category_match:
+                if same_semantic_relation or category_match:
                     candidates.append(int(evidence["option_index"]))
         if len(candidates) == 1:
             selected_index = candidates[0]
@@ -467,7 +513,8 @@ def format_verbal_answer_with_database_relations(
 
     lines = [stem["display"]]
     if stem_evidence.get("conflict"):
-        lines.append("العلاقة: توجد تسميات متعارضة في السجلات.")
+        variants = " / ".join(stem_evidence.get("relations") or [])
+        lines.append(f"العلاقة: توجد علاقات مختلفة مسجلة: {variants}.")
     elif stem_evidence.get("relation"):
         lines.append(f"العلاقة: {stem_evidence['relation']}")
     else:
@@ -486,7 +533,8 @@ def format_verbal_answer_with_database_relations(
         if not evidence:
             continue
         if evidence.get("conflict"):
-            lines.append("العلاقة: توجد تسميات متعارضة في السجلات.")
+            variants = " / ".join(evidence.get("relations") or [])
+            lines.append(f"العلاقة: توجد علاقات مختلفة مسجلة: {variants}.")
         elif evidence.get("relation"):
             lines.append(f"العلاقة: {evidence['relation']}")
 
@@ -853,31 +901,17 @@ def _build_option_relation_evidence(
                 "section_number": row.get("section_number"),
             })
 
-        counts = Counter(
-            normalize_phrase(item["relation"])
-            for item in matching_rows
-            if item.get("relation")
+        relation_summary = _summarize_relations(
+            [item.get("relation") for item in matching_rows]
         )
-        display = {}
-        for item in matching_rows:
-            if item.get("relation"):
-                display.setdefault(normalize_phrase(item["relation"]), item["relation"])
-        ranked = counts.most_common()
-        relation = None
-        conflict = False
-        if ranked:
-            top_count = ranked[0][1]
-            next_count = ranked[1][1] if len(ranked) > 1 else 0
-            if top_count > next_count:
-                relation = display[ranked[0][0]]
-            elif top_count == next_count:
-                conflict = True
 
         output.append({
             "option_index": option_index,
             "option": option,
-            "relation": relation,
-            "conflict": conflict,
+            "relation": relation_summary["relation"],
+            "relations": relation_summary["relations"],
+            "semantic_keys": relation_summary["semantic_keys"],
+            "conflict": relation_summary["conflict"],
             "records": matching_rows,
         })
     return output
@@ -914,12 +948,13 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
             )
             continue
         if evidence.get("conflict"):
+            variants = " / ".join(evidence.get("relations") or [])
             lines.append(
-                f"{label}) {pair['display']}: توجد علاقات مصدرية متعارضة لهذا الزوج؛ اعرض التعارض ولا تحسم العلاقة بالتخمين."
+                f"{label}) {pair['display']}: توجد علاقات مختلفة في السجلات: {variants}؛ لا تحسمها بالتخمين."
             )
         elif evidence.get("relation"):
             lines.append(
-                f"{label}) {pair['display']}: العلاقة المسجلة في مصدر هذا الزوج هي: {evidence['relation']}."
+                f"{label}) {pair['display']}: العلاقات المسجلة لهذا الزوج: {evidence['relation']}."
             )
         else:
             lines.append(
@@ -964,7 +999,7 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
                 matched.append(f"مطابقة بنفس الاتجاه: {options[index]['display']}")
         for index in evidence.get("reversed_option_indexes", []):
             if index < len(options):
-                matched.append(f"مطابقة معكوسة الاتجاه: {options[index]['display']}")
+                matched.append(f"مطابقة معكوسة الاتجاه لفئة متناظرة فقط: {options[index]['display']}")
         lines.extend([
             f"سجل دليل {number} — {relation}.",
             f"القسم: {section}.",
