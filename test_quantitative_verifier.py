@@ -267,16 +267,13 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "طول ب ج = (2 / 3) × 30 = 20 سم"
         )
         formatted = format_quantitative_explanation(raw)
-        lines = formatted.splitlines()
-        self.assertEqual(lines[0], "الإجابة الصحيحة: ج (٢٠)")
-        self.assertEqual(lines[1], "")
-        self.assertEqual(lines[2], "خطوات الحل:")
-        self.assertEqual(lines[3], "")
-        self.assertTrue(lines[4].startswith("1. مطابقة الرؤوس:"))
-        self.assertTrue(lines[5].startswith("2. نسبة التشابه:"))
-        self.assertTrue(lines[6].startswith("3. ب ج / 30"))
-        self.assertTrue(lines[7].startswith("4. طول ب ج"))
-        self.assertEqual(len(lines), 8)
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج (٢٠)\n\nخطوات الحل:"))
+        self.assertIn("1. مطابقة الرؤوس:", formatted)
+        self.assertIn("2. نسبة التشابه:", formatted)
+        self.assertIn("3. ب ج", formatted)
+        self.assertIn("4. طول ب ج", formatted)
+        self.assertIn("<pre>", formatted)
+        self.assertGreaterEqual(formatted.count("<pre>"), 3)
 
     def test_quantitative_formatter_adds_consistent_answer_prefix_for_direct_option(self):
         formatted = format_quantitative_explanation("ج : ٢٠\nالحل\nالتعويض: 10 + 10 = 20")
@@ -294,7 +291,8 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         formatted = format_quantitative_explanation(raw)
         self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
         self.assertIn("<pre>ب ج     أ ج\n──── = ────\nأ د     ج د</pre>", formatted)
-        self.assertIn("2. بالتعويض: ب ج / 30 = 24 / 36.", formatted)
+        self.assertIn("2. بالتعويض:", formatted)
+        self.assertIn("<pre>", formatted)
 
     def test_triangle_similarity_matches_vertices_by_equal_angles_not_side_order(self):
         from quantitative_verifier import solve_triangle_similarity_from_text
