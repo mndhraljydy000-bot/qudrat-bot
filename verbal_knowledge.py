@@ -409,7 +409,7 @@ def build_direct_analogy_decision(
     option_evidence = next(
         (
             item for item in (result.get("option_relation_evidence") or [])
-            if int(item.get("option_index", -1)) == option_index
+            if item.get("option_index") == option_index
         ),
         None,
     )
