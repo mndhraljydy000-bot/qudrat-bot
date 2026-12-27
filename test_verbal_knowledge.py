@@ -441,12 +441,12 @@ class VerbalKnowledgeTests(unittest.TestCase):
         from verbal_knowledge import _selected_option_from_answer
 
         pairs = parse_analogy_pairs(
-            "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع\\nج) قدم : حذاء\\nد) خشب : طاولة"
+            "حصان : مضمار\nأ) اتحاد : قوة\nب) سيارة : شارع\nج) قدم : حذاء\nد) خشب : طاولة"
         )
         response = (
-            "أ) اتحاد : قوة: قوة وصفة (لا يطابق)\\n"
-            "ب) سيارة : شارع: يتحرك في (يطابق)\\n"
-            "ج) قدم : حذاء: يلبس في (لا يطابق)\\n"
+            "أ) اتحاد : قوة: قوة وصفة (لا يطابق)\n"
+            "ب) سيارة : شارع: يتحرك في (يطابق)\n"
+            "ج) قدم : حذاء: يلبس في (لا يطابق)\n"
             "د) خشب : طاولة: مصنوع من (لا يطابق)"
         )
         self.assertIsNone(_selected_option_from_answer(response, pairs[1:]))
@@ -455,11 +455,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
         from verbal_knowledge import _selected_option_from_answer
 
         pairs = parse_analogy_pairs(
-            "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع"
+            "حصان : مضمار\nأ) اتحاد : قوة\nب) سيارة : شارع"
         )
         response = (
-            "أ) اتحاد : قوة: لا يطابق\\n"
-            "ب) سيارة : شارع: يطابق\\n"
+            "أ) اتحاد : قوة: لا يطابق\n"
+            "ب) سيارة : شارع: يطابق\n"
             "الإجابة الصحيحة: ب) سيارة : شارع"
         )
         self.assertEqual(_selected_option_from_answer(response, pairs[1:]), 1)
