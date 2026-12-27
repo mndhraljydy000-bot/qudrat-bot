@@ -1994,6 +1994,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         verbal = dict(
             self.saved,
             id=71002,
+            source_page_id=82,
             question_text="الكلمة المختلفة بين الكلمات",
             options=["أ", "ب", "ج", "د"],
             stored_answer="ج",
@@ -2045,9 +2046,9 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_clear_majority_wins_but_tie_is_withheld(self):
-        first = dict(self.saved, id=71011, stored_answer="ب")
-        second = dict(self.saved, id=71012, stored_answer="ب")
-        third = dict(self.saved, id=71013, stored_answer="ج")
+        first = dict(self.saved, id=71011, source_code="muaser", stored_answer="ب")
+        second = dict(self.saved, id=71012, source_code="muaser", stored_answer="ب")
+        third = dict(self.saved, id=71013, source_code="muaser", stored_answer="ج")
         majority = resolve_exact_source_answer(self.query, [first, second, third])
         self.assertEqual(majority["status"], "supported")
         self.assertEqual(majority["label"], "ب")
