@@ -39,6 +39,8 @@ from source_rag import (
     build_source_context,
     section_metadata_from_matches,
     is_passage_only_text,
+    resolve_exact_source_answer,
+    format_exact_source_answer,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
 )
@@ -791,6 +793,30 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             attach_answer_feedback(sent_message, answer_id)
             return
 
+        if not deterministic_photo_answer:
+            exact_source_answer = resolve_exact_source_answer(search_text, similar)
+            if exact_source_answer and exact_source_answer.get("status") == "conflict":
+                reply_safely(
+                    reply_message,
+                    format_exact_source_answer(exact_source_answer),
+                )
+                return
+            if exact_source_answer and exact_source_answer.get("status") == "supported":
+                response_text = normalize_math_output_for_telegram(
+                    fix_bidi(format_exact_source_answer(exact_source_answer))
+                )
+                sent_message = reply_safely(reply_message, response_text)
+                answer_id = persist_answer_message(
+                    reply_message,
+                    sent_message,
+                    search_text,
+                    response_text,
+                    similar,
+                    model_used="database-direct",
+                )
+                attach_answer_feedback(sent_message, answer_id)
+                return
+
         knowledge = (
             search_source_knowledge(supabase, search_text)
             if not analogy_evidence
@@ -831,7 +857,9 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             )
         if deterministic_photo_answer:
             response_text = normalize_math_output_for_telegram(
-                fix_bidi(format_quantitative_explanation(deterministic_photo_answer))
+                fix_bidi(
+                    format_quantitative_explanation(deterministic_photo_answer)
+                )
             )
             answer_engine = "deterministic"
         else:
@@ -1037,6 +1065,26 @@ def handle_text(message):
                 search_text,
                 direct_analogy_answer,
                 analogy_evidence.get("exact_rows", []) if analogy_evidence else [],
+                model_used="database-direct",
+            )
+            attach_answer_feedback(sent_message, answer_id)
+            return
+
+        exact_source_answer = resolve_exact_source_answer(search_text, similar)
+        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+            reply_safely(message, format_exact_source_answer(exact_source_answer))
+            return
+        if exact_source_answer and exact_source_answer.get("status") == "supported":
+            response_text = normalize_math_output_for_telegram(
+                fix_bidi(format_exact_source_answer(exact_source_answer))
+            )
+            sent_message = reply_safely(message, response_text)
+            answer_id = persist_answer_message(
+                message,
+                sent_message,
+                search_text,
+                response_text,
+                similar,
                 model_used="database-direct",
             )
             attach_answer_feedback(sent_message, answer_id)
