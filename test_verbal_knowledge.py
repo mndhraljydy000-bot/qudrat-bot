@@ -381,7 +381,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_parser_preserves_duplicate_options_and_original_positions(self):
         pairs = parse_analogy_pairs(
-            "قلم : كتابة\\nأ) سيارة : شارع\\nب) سيارة : شارع\\nج) بيت : باب"
+            "قلم : كتابة\nأ) سيارة : شارع\nب) سيارة : شارع\nج) بيت : باب"
         )
         self.assertEqual(len(pairs), 4)
         self.assertEqual(pairs[1]["signature"], pairs[2]["signature"])
@@ -389,7 +389,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_parser_refuses_to_shift_labels_when_a_labelled_choice_is_unreadable(self):
         pairs = parse_analogy_pairs(
-            "قلم : كتابة\\nأ) سيارة : شارع\\nب) ؟؟؟\\nج) بيت : باب"
+            "قلم : كتابة\nأ) سيارة : شارع\nب) ؟؟؟\nج) بيت : باب"
         )
         self.assertEqual(pairs, [])
 
@@ -404,7 +404,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         result = {
             "exact_rows": [source],
             "options": parse_analogy_pairs(
-                "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع"
+                "حصان : مضمار\nأ) اتحاد : قوة\nب) سيارة : شارع"
             )[1:],
             "option_relation_evidence": [{
                 "option_index": 0,
@@ -432,7 +432,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         result = {
             "exact_rows": [source],
             "options": parse_analogy_pairs(
-                "كان : صار\\nأ) سيارة : شارع\\nب) بيت : باب"
+                "كان : صار\nأ) سيارة : شارع\nب) بيت : باب"
             )[1:],
         }
         self.assertIsNone(build_direct_analogy_decision(result))
@@ -441,8 +441,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         from verbal_knowledge import guard_verbal_answer_consistency
 
         response = (
-            "أ) سيارة : شارع: علاقة انتقال (لا يطابق)\\n"
-            "ب) حصان : مضمار: علاقة انتقال (يطابق)\\n"
+            "أ) سيارة : شارع: علاقة انتقال (لا يطابق)\n"
+            "ب) حصان : مضمار: علاقة انتقال (يطابق)\n"
             "الإجابة الصحيحة: أ) سيارة : شارع"
         )
         guarded = guard_verbal_answer_consistency(response)
@@ -452,8 +452,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         from verbal_knowledge import guard_verbal_answer_consistency
 
         response = (
-            "أ) سيارة : شارع: علاقة انتقال (يطابق)\\n"
-            "ب) حصان : مضمار: علاقة انتقال (يطابق)\\n"
+            "أ) سيارة : شارع: علاقة انتقال (يطابق)\n"
+            "ب) حصان : مضمار: علاقة انتقال (يطابق)\n"
             "الإجابة الصحيحة: أ) سيارة : شارع"
         )
         guarded = guard_verbal_answer_consistency(response)
@@ -463,7 +463,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         from verbal_knowledge import format_verbal_answer_with_database_relations
 
         pairs = parse_analogy_pairs(
-            "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع"
+            "حصان : مضمار\nأ) اتحاد : قوة\nب) سيارة : شارع"
         )
         evidence = {
             "stem": pairs[0],
