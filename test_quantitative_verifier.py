@@ -166,12 +166,23 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         def unexpected_gemini_call(*args, **kwargs):
             raise AssertionError("Gemini should not be called for an exact numeric comparison")
 
+        def test_fix_bidi(value):
+            def process_pre(match):
+                content = re.sub(
+                    r"([\\u0600-\\u06FF]+)",
+                    lambda item: f"\\u200E{item.group(1)}\\u200E",
+                    match.group(1),
+                )
+                return f"<pre>{content}</pre>"
+            return re.sub(r"<pre>(.*?)</pre>", process_pre, value, flags=re.DOTALL)
+
         namespace = {
             "solve_simple_numeric_comparison": solve_simple_numeric_comparison,
             "solve_algebraic_chain_ratio": solve_algebraic_chain_ratio,
             "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
             "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
             "format_quantitative_explanation": format_quantitative_explanation,
+            "fix_bidi": test_fix_bidi,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
