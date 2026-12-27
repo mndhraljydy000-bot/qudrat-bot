@@ -379,6 +379,103 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertTrue(answer.endswith("الإجابة: أ) كتاب : قراءة"))
 
 
+    def test_parser_strips_repeated_trailing_option_label_without_losing_pair_text(self):
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\\n"
+            "أ) قرية : مدينة أ\\n"
+            "ب) حديقة : زهور ب\\n"
+            "ج) انكسار : انعكاس ج\\n"
+            "د) شجاعة : قوة د"
+        )
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(pairs[1]["display"], "قرية : مدينة")
+        self.assertEqual(pairs[2]["display"], "حديقة : زهور")
+        self.assertEqual(pairs[3]["display"], "انكسار : انعكاس")
+        self.assertEqual(pairs[4]["display"], "شجاعة : قوة")
+
+    def test_formatter_preserves_linguistic_relation_when_source_has_no_complete_relation(self):
+        pairs = parse_analogy_pairs(
+            "ماء : ثلج\\n"
+            "أ) فضة : ذهب\\n"
+            "ب) خبز : دقيق\\n"
+            "ج) تفاح : عصير\\n"
+            "د) مسمار : حديد"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        model_answer = (
+            "العلاقة: يتحول من سائل إلى صلب (استنتاج لغوي غير موثق مباشرة في القاعدة)\\n"
+            "أ) فضة : ذهب: معدنان من الفئة نفسها (لا يطابق)\\n"
+            "ب) خبز : دقيق: منتج ومادة خام (لا يطابق)\\n"
+            "ج) تفاح : عصير: مادة تتحول إلى منتج (يطابق)\\n"
+            "د) مسمار : حديد: مصنوع من مادة (لا يطابق)\\n"
+            "الإجابة الصحيحة: ج) تفاح : عصير"
+        )
+        guarded = guard_verbal_answer_consistency(model_answer)
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("العلاقة: يتحول من سائل إلى صلب", formatted)
+        self.assertIn("استنتاج لغوي، غير موثق مباشرة", formatted)
+        self.assertIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
+        self.assertIn("التقييم: يطابق", formatted)
+        self.assertTrue(formatted.endswith("الإجابة: ج) تفاح : عصير"))
+        self.assertNotIn("العلاقة: غير مسجلة.", formatted)
+
+    def test_formatter_can_resolve_one_uniquely_matching_model_analysis_without_final_line(self):
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\\n"
+            "أ) قرية : مدينة أ\\n"
+            "ب) حديقة : زهور ب\\n"
+            "ج) انكسار : انعكاس ج\\n"
+            "د) شجاعة : قوة د"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        model_answer = (
+            "العلاقة: جزء من\\n"
+            "أ) قرية : مدينة: جزء من مدينة (يطابق)\\n"
+            "ب) حديقة : زهور: كل يحتوي أجزاءً (لا يطابق)\\n"
+            "ج) انكسار : انعكاس: ظاهرتان مختلفتان (لا يطابق)\\n"
+            "د) شجاعة : قوة: صفة ودرجة (لا يطابق)"
+        )
+        guarded = guard_verbal_answer_consistency(model_answer)
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("العلاقة: جزء من", formatted)
+        self.assertTrue(formatted.endswith("الإجابة: أ) قرية : مدينة"))
+        self.assertNotIn("العلاقة: غير مسجلة.", formatted)
+
+    def test_formatter_keeps_database_relation_ahead_of_model_inference(self):
+        pairs = parse_analogy_pairs("حصان : مضمار\\nأ) سيارة : شارع\\nب) قدم : حذاء")
+        source = row(9400, "حصان : مضمار", [], None, "العلاقة: يتحرك في")
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [source],
+            "stem_relation_evidence": {
+                "relation": "يتحرك في", "relations": ["يتحرك في"],
+                "semantic_keys": ["movement-in"], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        answer = format_verbal_answer_with_database_relations(
+            "العلاقة: انتقال (استنتاج لغوي غير موثق مباشرة في القاعدة)", evidence
+        )
+        self.assertIn("العلاقة: يتحرك في (مسجلة في قاعدة البيانات)", answer)
+        self.assertNotIn("العلاقة: انتقال", answer)
+
     def test_parser_preserves_duplicate_options_and_original_positions(self):
         pairs = parse_analogy_pairs(
             "قلم : كتابة\nأ) سيارة : شارع\nب) سيارة : شارع\nج) بيت : باب"
