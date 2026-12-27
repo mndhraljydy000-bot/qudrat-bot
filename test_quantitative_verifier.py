@@ -288,9 +288,38 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "2) بالتعويض: ب ج / 30 = 24 / 36."
         )
         formatted = format_quantitative_explanation(raw)
-        self.assertTrue(formatted.startswith("ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
         self.assertIn("<pre>ب ج     أ ج\n──── = ────\nأ د     ج د</pre>", formatted)
         self.assertIn("2. بالتعويض: ب ج / 30 = 24 / 36.", formatted)
+
+    def test_fraction_chains_are_stacked_without_rewriting_non_fraction_steps(self):
+        raw = (
+            "الإجابة: ج (٢٠)\n"
+            "نسبة التشابه: أ ب / أ ج = أ ج / ج د = 16 / 24 = 24 / 36 = 2 / 3\n"
+            "طول ب ج = (2 / 3) × 30 = 20 سم"
+        )
+        formatted = format_quantitative_explanation(raw)
+        self.assertIn("نسبة التشابه:", formatted)
+        self.assertIn("<pre>", formatted)
+        self.assertIn("أ ب", formatted)
+        self.assertIn("أ ج", formatted)
+        self.assertIn("16", formatted)
+        self.assertIn("24", formatted)
+        self.assertIn("2", formatted)
+        self.assertIn("طول ب ج = (2 / 3) × 30 = 20 سم", formatted)
+
+    def test_quantitative_formatter_preserves_a_leading_negative_sign(self):
+        formatted = format_quantitative_explanation(
+            "الإجابة: ب\n-3 + 5 = 2\n1) نتحقق من الناتج"
+        )
+        self.assertIn("-3 + 5 = 2", formatted)
+        self.assertNotIn("3 + 5 = 2", formatted.replace("-3 + 5 = 2", ""))
+
+    def test_quantitative_formatter_accepts_fifth_and_sixth_option_labels(self):
+        fifth = format_quantitative_explanation("هـ : ٢٠\nخطوة الحل")
+        sixth = format_quantitative_explanation("و) ٢٠\nخطوة الحل")
+        self.assertTrue(fifth.startswith("الإجابة الصحيحة: هـ) ٢٠"))
+        self.assertTrue(sixth.startswith("الإجابة الصحيحة: و) ٢٠"))
 
     def test_triangle_similarity_matches_vertices_by_equal_angles_not_side_order(self):
         from quantitative_verifier import solve_triangle_similarity_from_text
