@@ -1925,7 +1925,8 @@ _OPTION_LABEL_INDEX = {
     "A": 0, "B": 1, "C": 2, "D": 3, "E": 4, "F": 5,
 }
 _OPTION_LINE_RE = re.compile(
-    r"^\s*[\(\[]?(أ|إ|آ|ا|ب|ج|د|هـ|ه|و|[A-Fa-f])[\)\]]?\s*[).:：\-–—]\s*(.*?)\s*$",
+    r"^\s*[\(\[]?(أ|إ|آ|ا|ب|ج|د|هـ|ه|و|[A-Fa-f])"
+    r"(?:[\)\]]\s*|[).:：\-–—]\s*|\s+)(.*?)\s*$",
     re.IGNORECASE,
 )
 _ARABIC_DIGIT_TRANSLATION = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
@@ -2011,9 +2012,21 @@ def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
         return None
 
     normalized_answer = _normalize_source_option(answer)
+    answer_without_label = _strip_option_label(answer)
+    answer_text_key = _normalize_source_option(answer_without_label)
     option_texts = _source_option_texts(raw_options)
     if not option_texts:
         return None
+
+    # Some imports store the full labelled option ("أ ٥") rather than only
+    # the letter. Resolve its text before interpreting the answer as a label.
+    if answer_text_key and answer_text_key != normalized_answer:
+        exact_text_matches = [
+            option for option in option_texts
+            if _normalize_source_option(option) == answer_text_key
+        ]
+        if len(exact_text_matches) == 1:
+            return exact_text_matches[0]
 
     # Prefer explicit labels carried on object-shaped choices.
     for option in raw_options:
