@@ -258,6 +258,8 @@ def _undirected_pair_signature(pair: Dict[str, str]) -> Tuple[str, str]:
 def _relation_semantic_key(value: Any) -> str:
     """Group only known wording variants that carry the same directed relation."""
     normalized = normalize_phrase(value)
+    if _is_category_relation(value):
+        return "category"
     movement_phrases = (
         "يتحرك في",
         "يسير في",
@@ -334,23 +336,8 @@ def build_direct_analogy_decision(
     if not exact_rows or not current_options:
         return None
 
-    relation_counts = Counter(
-        normalize_phrase(row.get("analogy_evidence", {}).get("relation_hint"))
-        for row in exact_rows
-        if row.get("analogy_evidence", {}).get("relation_hint")
-    )
-    relation_display: Dict[str, str] = {}
-    for row in exact_rows:
-        hint = row.get("analogy_evidence", {}).get("relation_hint")
-        if hint:
-            relation_display.setdefault(normalize_phrase(hint), str(hint).strip())
-    ranked_relations = relation_counts.most_common()
-    relation_hint = None
-    if ranked_relations:
-        first_count = ranked_relations[0][1]
-        second_count = ranked_relations[1][1] if len(ranked_relations) > 1 else 0
-        if first_count > second_count:
-            relation_hint = relation_display[ranked_relations[0][0]]
+    stem_relation_summary = _source_relation_for_stem(exact_rows)
+    relation_hint = stem_relation_summary.get("relation")
 
     category_relation = _is_category_relation(relation_hint)
     current_option_set = tuple(sorted(
@@ -477,7 +464,10 @@ def format_verbal_answer_with_database_relations(
     stem = result["stem"]
     options = result["options"]
     exact_rows = result.get("exact_rows") or []
-    stem_evidence = _source_relation_for_stem(exact_rows)
+    stem_evidence = (
+        result.get("stem_relation_evidence")
+        or _source_relation_for_stem(exact_rows)
+    )
     decision = build_direct_analogy_decision(result)
 
     selected_index = None
@@ -864,10 +854,13 @@ def search_verbal_analogy_evidence(
         and not row["analogy_evidence"]["exact_stem_match"]
     ][:max(0, 14 - len(exact_rows) - len(option_stem_rows))]
     selected = selected[:24]
-    option_relation_evidence = _build_option_relation_evidence(option_pairs, selected)
+    # Aggregate relationship labels before trimming explanatory context rows,
+    # so every direct relation found by the source queries can be displayed.
+    option_relation_evidence = _build_option_relation_evidence(option_pairs, scored)
     return {
         "stem": stem, "options": option_pairs, "rows": selected,
         "exact_rows": [row for row in selected if row["analogy_evidence"]["exact_stem_match"]],
+        "stem_relation_evidence": _source_relation_for_stem(exact_rows),
         "option_relation_evidence": option_relation_evidence,
         "query_count": len(candidates), "query_errors": query_errors,
     }
