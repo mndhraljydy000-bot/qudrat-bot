@@ -128,6 +128,76 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", answer)
 
 
+    def test_recovers_missing_ocr_options_from_one_exact_complete_source_set(self):
+        stem_only_ocr = "البر : صلة الرحم"
+        source = row(
+            3774,
+            "البر : صلة الرحم",
+            [
+                "قتال : مبارزة",
+                "إصلاح : إحسان",
+                "اجتهاد : علم",
+                "سحاب : نجوم",
+            ],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            stem_only_ocr,
+            source_rows=[source],
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
+        self.assertEqual(len(result["options"]), 4)
+        self.assertEqual(result["exact_rows"][0]["id"], 3774)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertIn("البر : صلة الرحم", answer)
+        self.assertIn("العلاقة: من أنواعه", answer)
+        self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
+
+    def test_source_option_fallback_abstains_when_same_stem_has_different_choice_sets(self):
+        first = row(
+            3774,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : علم", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        second = row(
+            3775,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : معرفة", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "البر : صلة الرحم",
+            source_rows=[first, second],
+        )
+        self.assertIsNone(result)
+
+    def test_source_option_fallback_never_uses_incomplete_source_rows(self):
+        incomplete = row(
+            3774,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : علم", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        incomplete["incomplete"] = True
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "البر : صلة الرحم",
+            source_rows=[incomplete],
+        )
+        self.assertIsNone(result)
+
+
     def test_searches_question_and_each_option_pair(self):
         query = "كان : صار\n* سيارة : طيارة\n* طباعة : تأليف\n* نحو : كتابة\n* حدث : زمان"
         exact = row(5019, "كان : صار",
