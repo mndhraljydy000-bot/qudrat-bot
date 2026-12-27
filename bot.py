@@ -532,9 +532,10 @@ def ask_gemini(
                 response.text or "", verbal_evidence
             )
         else:
-            answer_text = fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+            answer_text = response.text or "تعذر إنشاء إجابة نصية واضحة."
             if quantitative_response:
                 answer_text = format_quantitative_explanation(answer_text)
+        answer_text = fix_bidi(answer_text)
         return sanitize_telegram_html(
             normalize_math_output_for_telegram(answer_text)
         )
