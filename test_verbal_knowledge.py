@@ -575,6 +575,40 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         self.assertEqual(_selected_option_from_answer(response, pairs[1:]), 1)
 
+    def test_guard_veto_preserves_relation_analysis_for_final_formatter(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        pairs = parse_analogy_pairs(
+            "ماء : ثلج\\n"
+            "أ) فضة : ذهب\\n"
+            "ب) خبز : دقيق"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+            ],
+        }
+        response = (
+            "العلاقة: تحول من سائل إلى صلب\\n"
+            "أ) فضة : ذهب: تصنيف مواد (لا يطابق)\\n"
+            "ب) خبز : دقيق: مادة خام ومنتج (يطابق)\\n"
+            "الإجابة الصحيحة: أ) فضة : ذهب"
+        )
+        guarded = guard_verbal_answer_consistency(response)
+        self.assertTrue(guarded.startswith("لا أستطيع اعتماد الخيار أ"))
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("العلاقة: تحول من سائل إلى صلب", formatted)
+        self.assertIn("العلاقة المستنتجة: تصنيف مواد", formatted)
+        self.assertIn("الإجابة: غير محسومة", formatted)
+        self.assertNotIn("الإجابة: أ) فضة : ذهب", formatted)
+
     def test_guard_rejects_answer_when_another_option_is_the_only_match(self):
         from verbal_knowledge import guard_verbal_answer_consistency
 
