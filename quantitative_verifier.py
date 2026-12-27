@@ -921,14 +921,15 @@ def format_quantitative_explanation(value: Any) -> str:
     # Render simple textual fractions as stacked Telegram <pre> blocks. This
     # changes only presentation: numerator, denominator, and operator order
     # are copied verbatim from the model's text.
-    atom = r"[A-Za-z\u0621-\u064A0-9٠-٩]+(?:\s+[A-Za-z\u0621-\u064A0-٩]+)?"
-    fraction = rf"(?<![\w/])(?P<num>{atom})\s*/\s*(?P<den>{atom})(?![\w/])"
-    chain_fraction = rf"({atom})\s*/\s*({atom})"
+    # Keep fractions within a single line; do not absorb the next option or step.
+    atom = r"[A-Za-z\u0621-\u064A0-9٠-٩]+(?:[ \t]+[A-Za-z\u0621-\u064A0-٩]+)?"
+    fraction = rf"(?<![\w/])(?P<num>{atom})[ \t]*/[ \t]*(?P<den>{atom})(?![\w/])"
+    chain_fraction = rf"({atom})[ \t]*/[ \t]*({atom})"
     fraction_chain = re.compile(
-        rf"(?P<chain>{chain_fraction}(?:\s*(?:=|×)\s*{chain_fraction})+)"
+        rf"(?P<chain>{chain_fraction}(?:[ \t]*(?:=|×)[ \t]*{chain_fraction})+)"
     )
     single_fraction = re.compile(fraction)
-    fraction_piece = re.compile(rf"({atom})\\s*/\\s*({atom})")
+    fraction_piece = re.compile(rf"({atom})[ \t]*/[ \t]*({atom})")
 
     def render_fraction_text(segment: str) -> str:
         def render_chain(match: re.Match[str]) -> str:
