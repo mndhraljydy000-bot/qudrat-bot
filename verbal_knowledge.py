@@ -495,7 +495,7 @@ def _source_relation_for_stem(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     for row in rows or []:
         hint = row.get("analogy_evidence", {}).get("relation_hint") or _relation_hint(row)
         evidence = row.get("analogy_evidence") or {}
-        if evidence.get("reversed_stem_match"):
+        if evidence.get("reversed_stem_match") and not _is_category_relation(hint):
             hint = _inverse_relation(hint)
         if hint:
             relations.append(hint)
@@ -999,12 +999,18 @@ def search_verbal_analogy_evidence(
         direct_stem_match = bool(
             question_pair and question_pair["signature"] == stem["signature"]
         )
+        source_relation = _relation_hint(row)
         reversed_stem_match = bool(
             question_pair
             and question_pair["reverse_signature"] == stem["signature"]
-            and _inverse_relation(_relation_hint(row)) is not None
+            and (
+                _is_category_relation(source_relation)
+                or _inverse_relation(source_relation) is not None
+            )
         )
-        exact_stem = direct_stem_match or reversed_stem_match
+        # A reversed relation supplies relationship evidence only; it is never
+        # promoted to an exact question record or an answer-key row.
+        exact_stem = direct_stem_match
         matched_options, reversed_options, option_stem_matches = [], [], []
         for index, option in enumerate(option_pairs):
             if option["signature"] in signatures:
@@ -1027,7 +1033,7 @@ def search_verbal_analogy_evidence(
             + 7 * len(reversed_options)
             + 2 * len(evidence_queries)
         )
-        if not exact_stem and not matched_options and not reversed_options:
+        if not exact_stem and not reversed_stem_match and not matched_options and not reversed_options:
             continue
         row["analogy_evidence"] = {
             "exact_stem_match": exact_stem,
@@ -1107,7 +1113,10 @@ def _build_option_relation_evidence(
             direct_match = question_pair["signature"] == option["signature"]
             reversed_match = (
                 question_pair["reverse_signature"] == option["signature"]
-                and _is_category_relation(_relation_hint(row))
+                and (
+                    _is_category_relation(_relation_hint(row))
+                    or _inverse_relation(_relation_hint(row)) is not None
+                )
             )
             if not (direct_match or reversed_match):
                 continue
@@ -1116,7 +1125,8 @@ def _build_option_relation_evidence(
                 "question_text": row.get("question_text"),
                 "relation": (
                     _inverse_relation(_relation_hint(row))
-                    if reversed_match else _relation_hint(row)
+                    if reversed_match and not _is_category_relation(_relation_hint(row))
+                    else _relation_hint(row)
                 ),
                 "explanation": str(row.get("explanation") or "").strip() or None,
                 "reversed": reversed_match,
