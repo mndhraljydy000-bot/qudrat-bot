@@ -945,22 +945,92 @@ def _candidate_queries(raw_text: str, pairs: List[Dict[str, str]]) -> List[Tuple
     return unique[:6]
 
 
+def _recover_analogy_query_from_source_rows(
+    query_text: str,
+    source_rows: Optional[List[Dict[str, Any]]],
+) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
+    """Recover unread OCR choices only from complete source rows with the exact stem.
+
+    This fallback is intentionally strict: OCR must identify exactly one word-pair
+    stem, every recovered choice must itself parse as a pair, and every eligible
+    complete source row for that stem must have the same option set.
+    """
+    parsed = parse_analogy_pairs(query_text)
+    if len(parsed) != 1:
+        return None
+    stem = parsed[0]
+    candidates: List[Tuple[Dict[str, Any], List[Dict[str, str]]]] = []
+    option_sets = set()
+    for row in source_rows or []:
+        if not isinstance(row, dict) or bool(row.get("incomplete")) or bool(row.get("needs_image")):
+            continue
+        source_stem = _parse_pair_line(row.get("question_text") or "")
+        if not source_stem or source_stem["signature"] != stem["signature"]:
+            continue
+        option_texts = _as_option_texts(row.get("options"))
+        option_pairs = [_parse_pair_line(value) for value in option_texts]
+        if len(option_pairs) < 2 or any(pair is None for pair in option_pairs):
+            continue
+        normalized_pairs = [pair for pair in option_pairs if pair is not None]
+        option_set = tuple(sorted(pair["signature"] for pair in normalized_pairs))
+        option_sets.add(option_set)
+        candidates.append((row, normalized_pairs))
+
+    # A same-stem question with multiple saved choice sets is not safe to rebuild.
+    if not candidates or len(option_sets) != 1:
+        return None
+
+    canonical_stem = _parse_pair_line(candidates[0][0].get("question_text") or "")
+    if not canonical_stem:
+        return None
+    canonical_options = candidates[0][1]
+    lines = [canonical_stem["display"]]
+    for index, pair in enumerate(canonical_options):
+        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        lines.append(f"{label}) {pair['display']}")
+    return "\\n".join(lines), [item[0] for item in candidates]
+
+
 def search_verbal_analogy_evidence(
-    supabase_client: Any, query_text: str, match_count: int = 18
+    supabase_client: Any,
+    query_text: str,
+    match_count: int = 18,
+    source_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Retrieve exact-stem records and cross-question evidence for every choice pair."""
-    if not is_verbal_analogy_question(query_text):
-        return None
-    pairs = parse_analogy_pairs(query_text)
+    working_query = query_text
+    pairs = parse_analogy_pairs(working_query)
+    source_option_fallback = False
+    source_seed_rows: List[Dict[str, Any]] = []
     if len(pairs) < 2:
+        recovered = _recover_analogy_query_from_source_rows(query_text, source_rows)
+        if not recovered:
+            return None
+        working_query, source_seed_rows = recovered
+        pairs = parse_analogy_pairs(working_query)
+        source_option_fallback = True
+    elif not is_verbal_analogy_question(working_query):
+        return None
+    if len(pairs) < 2 or not is_verbal_analogy_question(working_query):
         return None
     safe_count = max(4, min(int(match_count or 18), 24))
-    candidates = _candidate_queries(query_text, pairs)
+    candidates = _candidate_queries(working_query, pairs)
     futures = [
         (query, role, option_index, _SEARCH_POOL.submit(_query_rpc, supabase_client, query, min(8, safe_count)))
         for query, role, option_index in candidates
     ]
     records: Dict[Any, Dict[str, Any]] = {}
+    for row in source_seed_rows:
+        row_id = row.get("id")
+        key = row_id if row_id is not None else (
+            row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
+        )
+        records[key] = dict(row)
+        records[key]["_evidence_queries"] = [{
+            "query": str(row.get("question_text") or "")[:120],
+            "role": "exact_source_option_fallback",
+            "option_index": None,
+        }]
     query_errors = 0
     for query, role, option_index, future in futures:
         try:
@@ -1111,6 +1181,7 @@ def search_verbal_analogy_evidence(
         ]),
         "option_relation_evidence": option_relation_evidence,
         "query_count": len(candidates), "query_errors": query_errors,
+        "source_option_fallback": source_option_fallback,
     }
 
 
