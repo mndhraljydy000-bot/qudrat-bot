@@ -264,8 +264,8 @@ class NumericComparisonVerifierTests(unittest.TestCase):
     def test_photo_instruction_wrapper_does_not_replace_raw_ocr_classification(self):
         ocr_text = "احسب مساحة المثلث"
         wrapped_prompt = (
-            "طلب الطالب: حل السؤال الظاهر في الصورة بإيجاز.\\n"
-            "النص المستخرج من الصورة للاستدلال والبحث فقط:\\n"
+            "طلب الطالب: حل السؤال الظاهر في الصورة بإيجاز.\n"
+            "النص المستخرج من الصورة للاستدلال والبحث فقط:\n"
             + ocr_text
         )
         self.assertFalse(is_quantitative_question(wrapped_prompt))
@@ -336,10 +336,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
 
     def test_quantitative_formatter_wraps_unmarked_stacked_fraction_rows(self):
         raw = (
-            "الإجابة الصحيحة: أ) 1\\n"
-            "2) من المعادلة 4ل = 8ن:\\n"
-            " ‎ن‎     4     1 \\n"
-            "─── = ─── = ───\\n"
+            "الإجابة الصحيحة: أ) 1\n"
+            "2) من المعادلة 4ل = 8ن:\n"
+            " ‎ن‎     4     1 \n"
+            "─── = ─── = ───\n"
             " ‎ل‎     8     2 "
         )
         formatted = format_quantitative_explanation(raw)
@@ -414,10 +414,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("2) من المعادلة 4ل = 8ن:", result)
         self.assertIn("3) تفكيك التعبير المطلوب:", result)
         self.assertIn("4) نعوّض بالقيم:", result)
-        self.assertIn(" = 1\\n", result)
+        self.assertIn(" = 1\n", result)
         formatted = format_quantitative_explanation(result)
         self.assertTrue(formatted.startswith(
-            "الإجابة الصحيحة: أ) 1\\n\\nخطوات الحل:\\n\\n1. من المعادلة ك = 2م:"
+            "الإجابة الصحيحة: أ) 1\n\nخطوات الحل:\n\n1. من المعادلة ك = 2م:"
         ))
         self.assertIn("2. من المعادلة 4ل = 8ن:", formatted)
         self.assertIn("3. تفكيك التعبير المطلوب:", formatted)
