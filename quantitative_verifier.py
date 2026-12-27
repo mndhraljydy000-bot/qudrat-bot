@@ -895,7 +895,9 @@ def _stack_simple_fraction_chain_in_line(
         separator = ":" if ":" in raw_line else "："
         prefix, expression = raw_line.split(separator, 1)
         expression = expression.strip()
-    if "=" not in expression:
+    # Only transform a fraction chain when it has a textual step label.
+    # Unlabelled blocks can otherwise be merged into the preceding step.
+    if not prefix.strip() or "=" not in expression:
         return raw_line
 
     terms = [term.strip() for term in expression.split("=")]
@@ -988,7 +990,15 @@ def format_quantitative_explanation(value: Any) -> str:
 
         is_pre_token = any(token in visible for token in pre_blocks)
         if is_pre_token:
-            if steps:
+            labelled_block = visible
+            for token in pre_blocks:
+                labelled_block = labelled_block.replace(token, "")
+            if labelled_block.strip():
+                if steps and plain_text(steps[-1][-1]).rstrip().endswith((":", "=")):
+                    steps[-1].append(line)
+                else:
+                    steps.append([line])
+            elif steps:
                 steps[-1].append(line)
             else:
                 steps.append([line])
