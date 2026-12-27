@@ -541,15 +541,27 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         if source_denominator == 0 or source_numerator / source_denominator != factor:
             return None
 
-        source_ratio = (
-            f"{_format_ratio_fraction(source_numerator)} ÷ "
-            f"{_format_ratio_fraction(source_denominator)}"
-        )
         equation_prefix = f"من المعادلة {source_equation}: " if source_equation else ""
+        if (
+            source_numerator.denominator == 1
+            and source_denominator.denominator == 1
+            and factor.denominator != 1
+        ):
+            source_ratio = _stacked_fraction_block([
+                (str(source_numerator.numerator), str(source_denominator.numerator)),
+                (str(factor.numerator), str(factor.denominator)),
+            ])
+            result_suffix = ""
+        else:
+            source_ratio = (
+                f"{_format_ratio_fraction(source_numerator)} ÷ "
+                f"{_format_ratio_fraction(source_denominator)}"
+            )
+            result_suffix = f" = {_format_ratio_fraction(factor)}"
         ratio_steps.append(
             f"{step_number}) {equation_prefix}"
             f"{numerator_name} ÷ {denominator_name} = "
-            f"{source_ratio} = {_format_ratio_fraction(factor)}."
+            f"{source_ratio}{result_suffix}."
         )
 
     ratio_display = (
@@ -560,10 +572,19 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         f"({numerator_name} ÷ {denominator_name})"
         for numerator_name, denominator_name, _ in factor_relationships
     ]
-    factor_product = " × ".join(
-        _format_ratio_fraction(factor)
-        for _, _, factor in factor_relationships
-    )
+    if any(factor.denominator != 1 for _, _, factor in factor_relationships):
+        factor_product = _stacked_fraction_chain(
+            [
+                (str(factor.numerator), str(factor.denominator))
+                for _, _, factor in factor_relationships
+            ],
+            [" × "] * (len(factor_relationships) - 1),
+        )
+    else:
+        factor_product = " × ".join(
+            _format_ratio_fraction(factor)
+            for _, _, factor in factor_relationships
+        )
     return (
         f"{answer_prefix}\n"
         + "\n".join(ratio_steps)
@@ -660,8 +681,19 @@ def solve_algebraic_chain_ratio(text: str) -> str | None:
     power = "²" if len(numerator_variables) == 2 else f"^{len(numerator_variables)}"
     numerator_constant = _format_fraction(numerator_scale_denominator)
     denominator_constant = _format_fraction(denominator_scale_denominator)
-    numerator_work = f"س{power} ÷ {numerator_constant}"
-    denominator_work = f"س{power} ÷ {denominator_constant}"
+    if (
+        numerator_scale_denominator.denominator == 1
+        and denominator_scale_denominator.denominator == 1
+    ):
+        numerator_work = _stacked_fraction_block([
+            (f"س{power}", str(numerator_scale_denominator.numerator))
+        ])
+        denominator_work = _stacked_fraction_block([
+            (f"س{power}", str(denominator_scale_denominator.numerator))
+        ])
+    else:
+        numerator_work = f"س{power} ÷ {numerator_constant}"
+        denominator_work = f"س{power} ÷ {denominator_constant}"
     ratio_display = f"({numerator_display}) ÷ ({denominator_display})"
     answer = _format_fraction(result)
 
@@ -891,7 +923,7 @@ def format_quantitative_explanation(value: Any) -> str:
     def hold_pre_block(match: re.Match[str]) -> str:
         token = f"\uFFF0PRE{len(pre_blocks)}\uFFF1"
         pre_blocks[token] = match.group(1).strip("\n")
-        return f"\n{token}\n"
+        return token
 
     raw = re.sub(
         r"<pre(?:\s[^>]*)?>(.*?)</pre>",
@@ -910,7 +942,7 @@ def format_quantitative_explanation(value: Any) -> str:
         r"^(?:الإجابة|الجواب)(?:\s+(?:الصحيحة|النهائية|المعتمدة))?\s*[:：]\s*(.+)$"
     )
     option_answer_pattern = re.compile(
-        r"^([أإآاابجد])\s*[:：).\-]\s*(.+)$"
+        r"^([أإآاابجدهـو])\s*[:：).\-]\s*(.+)$"
     )
     headings = {
         "الحل", "الحل:", "الخطوات", "الخطوات:", "خطوات الحل",
@@ -928,7 +960,10 @@ def format_quantitative_explanation(value: Any) -> str:
         if answer is None and not body_lines:
             option_match = option_answer_pattern.match(visible)
             if option_match:
-                answer = f"{option_match.group(1)}) {option_match.group(2).strip()}"
+                answer = (
+                    f"الإجابة الصحيحة: {option_match.group(1)}) "
+                    f"{option_match.group(2).strip()}"
+                )
                 continue
         body_lines.append(line)
 
