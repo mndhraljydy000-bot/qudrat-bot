@@ -412,7 +412,7 @@ def ask_gemini(
             print("Supported quantitative solver handled the question deterministically; Gemini call skipped.")
             return sanitize_telegram_html(
                 normalize_math_output_for_telegram(
-                    format_quantitative_explanation(deterministic_answer)
+                    fix_bidi(format_quantitative_explanation(deterministic_answer))
                 )
             )
 
@@ -517,7 +517,9 @@ def ask_gemini(
         )
         answer_text = fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
         if quantitative_response:
-            answer_text = format_quantitative_explanation(answer_text)
+            # The formatter can create new <pre> fraction blocks; apply RTL
+            # protection after formatting so generated Arabic labels are covered.
+            answer_text = fix_bidi(format_quantitative_explanation(answer_text))
         if verbal_evidence_context:
             guarded_text = guard_verbal_answer_consistency(answer_text)
             if guarded_text != answer_text:
@@ -824,7 +826,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             )
         if deterministic_photo_answer:
             response_text = normalize_math_output_for_telegram(
-                format_quantitative_explanation(deterministic_photo_answer)
+                fix_bidi(format_quantitative_explanation(deterministic_photo_answer))
             )
             answer_engine = "deterministic"
         else:
