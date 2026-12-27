@@ -278,7 +278,7 @@ def _relation_semantic_key(value: Any) -> str:
             "يتكون من", "مكون من", "يتالف من",
         },
         "part-of": {
-            "جزء من", "ينتمي الى", "تابع ل",
+            "جزء من",
         },
     }
     for relation_key, phrases in aliases.items():
