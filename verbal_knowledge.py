@@ -14,9 +14,9 @@ _LETTERS = ("أ", "ب", "ج", "د", "هـ", "و")
 _RELATION_RE = re.compile(r"(?:العلاقة|علاقة)\s*[:：]?\s*([^\n،؛;]{1,100})", re.IGNORECASE)
 _PAIR_SPLIT_RE = re.compile(r"\s*(?::|：|→|->)\s*", re.UNICODE)
 _PREFIX_RE = re.compile(r"^\s*(?:(?:سؤال(?:\s+التناظر)?|السؤال(?:\s+الأصلي)?|التناظر)\s*[:：]\s*)", re.IGNORECASE)
-_OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:[أإآابجدد]|[A-Da-d]|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
+_OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
 _INLINE_OPTION_SPLIT_RE = re.compile(
-    r"\s+(?=(?:[أإآابجدد]|هـ|و|[A-Da-d]|[1-6])\s*[\).:\-])"
+    r"\s+(?=(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]|[1-6])\s*[\).:\-])"
 )
 
 
@@ -112,12 +112,16 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
         )
     lines = expanded_lines
     pairs: List[Dict[str, str]] = []
-    seen = set()
-    for line in lines:
+    for index, line in enumerate(lines):
         pair = _parse_pair_line(line)
-        if pair and pair["signature"] not in seen:
+        if pair:
+            # Preserve duplicate choices: their original positions determine
+            # the answer letters, and duplicates make a direct answer ambiguous.
             pairs.append(pair)
-            seen.add(pair["signature"])
+        elif index > 0 and _OPTION_LABEL_RE.match(line.strip()):
+            # Do not silently drop a malformed labelled choice and shift every
+            # later option letter to the left.
+            return []
     return pairs
 
 
@@ -192,7 +196,9 @@ def _relation_hint(row: Dict[str, Any]) -> Optional[str]:
     # A few source imports store a one-word relation note (e.g. "فئة")
     # directly in explanation instead of prefixing it with "العلاقة:".
     explanation = re.sub(r"\s+", " ", str(row.get("explanation") or "")).strip(" .،؛:")
-    if explanation and len(explanation) <= 35 and len(explanation.split()) <= 3:
+    # A short free-form explanation is not automatically a relation label.
+    # Keep only the explicitly supported shorthand category label.
+    if explanation and _is_category_relation(explanation):
         return explanation
     return None
 
@@ -331,13 +337,24 @@ def build_direct_analogy_decision(
     """
     if not result:
         return None
-    exact_rows = result.get("exact_rows") or []
+    exact_rows = [
+        row for row in (result.get("exact_rows") or [])
+        if isinstance(row, dict) and not bool(row.get("incomplete"))
+    ]
     current_options = result.get("options") or []
     if not exact_rows or not current_options:
         return None
 
     stem_relation_summary = _source_relation_for_stem(exact_rows)
     relation_hint = stem_relation_summary.get("relation")
+    if stem_relation_summary.get("conflict"):
+        return {
+            "status": "conflict",
+            "reason": "conflicting_stem_relations",
+            "relation_hint": None,
+            "relations": stem_relation_summary.get("relations") or [],
+            "matching_option_set_record_ids": [row.get("id") for row in exact_rows],
+        }
 
     category_relation = _is_category_relation(relation_hint)
     current_option_set = tuple(sorted(
@@ -389,6 +406,39 @@ def build_direct_analogy_decision(
 
     option_index = leading_options[0]
     supporting_rows = votes[option_index]
+    option_evidence = next(
+        (
+            item for item in (result.get("option_relation_evidence") or [])
+            if item.get("option_index") == option_index
+        ),
+        None,
+    )
+    if option_evidence:
+        option_relation = option_evidence.get("relation")
+        option_keys = set(option_evidence.get("semantic_keys") or [])
+        stem_keys = set(stem_relation_summary.get("semantic_keys") or [])
+        relation_conflict = bool(option_evidence.get("conflict"))
+        relation_mismatch = bool(
+            relation_hint
+            and stem_keys
+            and option_relation
+            and option_keys
+            and not (stem_keys & option_keys)
+            and not (
+                _is_category_relation(relation_hint)
+                and _is_category_relation(option_relation)
+            )
+        )
+        if relation_conflict or relation_mismatch:
+            return {
+                "status": "conflict",
+                "reason": "stored_answer_conflicts_with_relation_evidence",
+                "relation_hint": relation_hint,
+                "option_relation": option_relation,
+                "option_index": option_index,
+                "matching_option_set_record_ids": [row.get("id") for row in matching_set_rows],
+                "supporting_record_ids": [row.get("id") for row in supporting_rows],
+            }
     return {
         "status": "supported",
         "relation_hint": relation_hint,
@@ -429,29 +479,35 @@ def _source_relation_for_stem(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]) -> Optional[int]:
     """Read a model-selected option label only when it maps to the current option list."""
     text = str(answer_text or "")
-    patterns = [
-        re.compile(
-            r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
-            r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
-            r"[^\n]{0,100}?([أإآاابجدد])\s*[).:：]"
-        ),
-        re.compile(r"^\s*([أإآاابجدد])\s*[).:：]\s*(.+)$", re.MULTILINE),
-    ]
-    for pattern_index, pattern in enumerate(patterns):
-        matches = list(pattern.finditer(text))
-        if not matches:
-            continue
-        # A named final-answer line is authoritative; otherwise the first
-        # labelled pair is the leading answer, not a later options breakdown.
-        label = matches[-1 if pattern_index == 0 else 0].group(1)
-        normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
-        try:
-            index = _LETTERS.index(normalized)
-        except ValueError:
-            continue
-        if index < len(options):
-            return index
-    return None
+    # Never infer a selected answer from the first option-description line.
+    # Only an explicit final-answer label is safe when the model has listed all
+    # choices, because the first listed choice is not necessarily its selection.
+    answer_pattern = re.compile(
+        r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
+        r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
+        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
+    )
+    matches = list(answer_pattern.finditer(text))
+    if matches:
+        label = matches[-1].group(1)
+    else:
+        # Permit a bare answer only when it is the sole labelled option line.
+        # If the model listed several choices but omitted a final answer, do
+        # not mistake the first or last item in that breakdown for its choice.
+        bare_pattern = re.compile(
+            r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]\s*(.+)$",
+            re.MULTILINE,
+        )
+        bare_matches = list(bare_pattern.finditer(text))
+        if len(bare_matches) != 1:
+            return None
+        label = bare_matches[0].group(1)
+    normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+    try:
+        index = _LETTERS.index(normalized)
+    except ValueError:
+        return None
+    return index if index < len(options) else None
 
 
 def format_verbal_answer_with_database_relations(
@@ -472,6 +528,7 @@ def format_verbal_answer_with_database_relations(
 
     selected_index = None
     selection_state = None
+    guard_blocked = str(answer_text or "").lstrip().startswith("لا أستطيع اعتماد الخيار")
     if decision and decision.get("status") == "supported":
         selected_index = int(decision["option_index"])
         selection_state = "source"
@@ -481,7 +538,9 @@ def format_verbal_answer_with_database_relations(
         relation = stem_evidence.get("relation")
         stem_semantic_keys = set(stem_evidence.get("semantic_keys") or [])
         candidates = []
-        if relation and stem_semantic_keys:
+        if guard_blocked:
+            selection_state = "guard"
+        if not guard_blocked and relation and stem_semantic_keys:
             for evidence in result.get("option_relation_evidence") or []:
                 if evidence.get("conflict") or not evidence.get("relation"):
                     continue
@@ -497,7 +556,7 @@ def format_verbal_answer_with_database_relations(
             selected_index = candidates[0]
             selection_state = "relation"
 
-    if selected_index is None and not selection_state:
+    if selected_index is None and not selection_state and not guard_blocked:
         selected_index = _selected_option_from_answer(answer_text, options)
         selection_state = "model" if selected_index is not None else None
 
@@ -530,7 +589,9 @@ def format_verbal_answer_with_database_relations(
 
     lines.append("")
     if selection_state == "conflict":
-        lines.append("الإجابة: غير محسومة؛ توجد إجابات متعارضة في سجلات السؤال المطابقة.")
+        lines.append("الإجابة: غير محسومة؛ توجد إجابات متعارضة في سجلات السؤال المطابقة أو تعارض بين مفتاح الإجابة والعلاقة.")
+    elif selection_state == "guard":
+        lines.append("الإجابة: غير محسومة؛ لم يثبت أن الخيار المختار يطابق العلاقة وحده.")
     elif selected_index is not None:
         option = options[selected_index]
         label = _LETTERS[selected_index] if selected_index < len(_LETTERS) else str(selected_index + 1)
@@ -561,29 +622,35 @@ def format_direct_analogy_answer(
 
 
 def guard_verbal_answer_consistency(answer_text: Any) -> str:
-    """Reject a final choice that the same generated explanation labels as non-matching."""
+    """Allow a model choice only when its own option analysis names it as the sole match."""
     text = str(answer_text or "")
     nonmatching_labels = set()
+    matching_labels = set()
     for line in text.splitlines():
         option_match = re.match(
-            r"^\s*([أإآاابجدد])\s*[).:：\-]\s*(.+)$",
+            r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：\-]\s*(.+)$",
             line,
         )
         if not option_match:
             continue
         label, description = option_match.groups()
-        if re.search(
-            r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق)",
+        normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+        negative = bool(re.search(
+            r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
             description,
-        ):
-            normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+        ))
+        if negative:
             nonmatching_labels.add(normalized_label)
+            matching_labels.discard(normalized_label)
+            continue
+        if re.search(r"(?:يطابق|تطابق|يتطابق|مطابق(?:ة)?)", description):
+            matching_labels.add(normalized_label)
 
     answer_pattern = re.compile(
         r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?"
         r"|الخيار\s+الأقرب(?:\s+أو\s+المعتمد)?"
         r"|الخيار\s+المعتمد|الاختيار\s+(?:الصحيح|المعتمد))"
-        r"[^\n]{0,100}?([أإآاابجدد])\s*[).:：]"
+        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
     )
     selected = list(answer_pattern.finditer(text))
     if not selected:
@@ -591,15 +658,17 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
 
     label = selected[-1].group(1)
     normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
-    if normalized_label not in nonmatching_labels:
-        return text
-
-    return (
-        f"لا أستطيع اعتماد الخيار {normalized_label})؛ لأن الشرح نفسه صنّفه بأنه لا يطابق العلاقة. "
-        "لذلك لا توجد إجابة صحيحة مثبتة في هذا التحليل، ولن أختار الخيار الأقرب بالتخمين. "
-        "يجب إعادة فحص علاقة الزوج الأصلي ومقارنتها بالخيارات أو الرجوع إلى نسخة السؤال في المصدر."
-    )
-
+    if (
+        normalized_label in nonmatching_labels
+        or len(matching_labels) != 1
+        or normalized_label not in matching_labels
+    ):
+        return (
+            f"لا أستطيع اعتماد الخيار {normalized_label})؛ لأن التحليل لم يثبت أن هذا الخيار "
+            "هو المطابق الوحيد لعلاقة الزوج الأصلي. لذلك لن أختار الخيار الأقرب بالتخمين، "
+            "ويجب إعادة فحص العلاقة ومقارنة الخيارات أو الرجوع إلى نسخة السؤال في المصدر."
+        )
+    return text
 
 def _query_exact_stem_rows(
     client: Any, stem_text: str, match_count: int
@@ -856,11 +925,16 @@ def search_verbal_analogy_evidence(
     selected = selected[:24]
     # Aggregate relationship labels before trimming explanatory context rows,
     # so every direct relation found by the source queries can be displayed.
-    option_relation_evidence = _build_option_relation_evidence(option_pairs, scored)
+    option_relation_evidence = _build_option_relation_evidence(option_pairs, selected)
     return {
         "stem": stem, "options": option_pairs, "rows": selected,
-        "exact_rows": [row for row in selected if row["analogy_evidence"]["exact_stem_match"]],
-        "stem_relation_evidence": _source_relation_for_stem(exact_rows),
+        "exact_rows": [
+            row for row in selected
+            if row["analogy_evidence"]["exact_stem_match"] and not bool(row.get("incomplete"))
+        ],
+        "stem_relation_evidence": _source_relation_for_stem([
+            row for row in exact_rows if not bool(row.get("incomplete"))
+        ]),
         "option_relation_evidence": option_relation_evidence,
         "query_count": len(candidates), "query_errors": query_errors,
     }
@@ -874,6 +948,8 @@ def _build_option_relation_evidence(
     for option_index, option in enumerate(options):
         matching_rows = []
         for row in rows:
+            if bool(row.get("incomplete")):
+                continue
             question_pair = _parse_pair_line(row.get("question_text") or "")
             if not question_pair:
                 continue
@@ -982,6 +1058,12 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
 
     for number, row in enumerate(rows, start=1):
         evidence = row.get("analogy_evidence", {})
+        if bool(row.get("incomplete")):
+            lines.append(
+                f"سجل دليل {number}: هذا السجل معلّم بأنه غير مكتمل؛ "
+                "لا تستخدم إجابته المخزنة أو استنتاجاته لحسم السؤال."
+            )
+            continue
         section = row.get("section_name") or "غير مسجل"
         if row.get("section_number") is not None:
             section += f" (رقم {row['section_number']})"

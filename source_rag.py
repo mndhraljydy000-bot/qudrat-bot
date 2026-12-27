@@ -1918,6 +1918,453 @@ def _option_text_for_letter_answer(answer: Any, options: Any) -> Optional[str]:
     return option_text or None
 
 
+
+_OPTION_LABEL_INDEX = {
+    "أ": 0, "إ": 0, "آ": 0, "ا": 0,
+    "ب": 1, "ج": 2, "د": 3, "هـ": 4, "ه": 4, "و": 5,
+    "A": 0, "B": 1, "C": 2, "D": 3, "E": 4, "F": 5,
+}
+_OPTION_LINE_RE = re.compile(
+    r"^\s*[\(\[]?(أ|إ|آ|ا|ب|ج|د|هـ|ه|و|[A-Fa-f])"
+    r"(?:[\)\]]\s*|[).:：\-–—]\s*|\s+)(.*?)\s*$",
+    re.IGNORECASE,
+)
+_ARABIC_DIGIT_TRANSLATION = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+
+def _normalize_source_option(value: Any) -> str:
+    normalized = str(value or "").translate(_ARABIC_DIGIT_TRANSLATION)
+    # Arabic punctuation is inside the Arabic Unicode block and is not removed
+    # by the general Arabic-letter normalizer. Treat it as punctuation, not text.
+    normalized = re.sub(r"[،؛؟٬٫ـ]", " ", normalized)
+    normalized = _normalize_arabic_search_text(normalized)
+    return normalized
+
+
+def _strip_option_label(value: Any) -> str:
+    text = str(value or "").strip()
+    for _ in range(2):
+        match = _OPTION_LINE_RE.match(text)
+        if not match:
+            break
+        text = match.group(2).strip()
+    return text
+
+
+def _parse_query_option_lines(query_text: str) -> List[Tuple[str, str]]:
+    """Read only explicit, one-option-per-line answer choices; ambiguous layouts abstain."""
+    parsed: List[Tuple[str, str]] = []
+    seen_labels = set()
+    for line in str(query_text or "").splitlines():
+        match = _OPTION_LINE_RE.match(line)
+        if not match:
+            continue
+        label, text = match.groups()
+        label = label.upper() if label.isascii() else label
+        if label in {"إ", "آ", "ا"}:
+            label = "أ"
+        elif label == "ه":
+            label = "هـ"
+        text = _strip_option_label(text)
+        if label in seen_labels or not _normalize_source_option(text):
+            return []
+        seen_labels.add(label)
+        parsed.append((label, text.strip()))
+    return parsed if len(parsed) >= 2 else []
+
+
+def _source_option_texts(options: Any) -> List[str]:
+    if isinstance(options, str):
+        try:
+            import json
+            decoded = json.loads(options)
+            if isinstance(decoded, list):
+                options = decoded
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(options, list) or len(options) < 2:
+        return []
+    values = []
+    for option in options:
+        if isinstance(option, dict):
+            value = option.get("text") or option.get("value") or option.get("label")
+        else:
+            value = option
+        text = _strip_option_label(value)
+        if not _normalize_source_option(text):
+            return []
+        values.append(text)
+    return values
+
+
+def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
+    """Map a saved label or exact option text to the actual saved option text."""
+    answer = str(row.get("stored_answer") or "").strip()
+    if not answer:
+        return None
+    raw_options = row.get("options")
+    if isinstance(raw_options, str):
+        try:
+            import json
+            decoded = json.loads(raw_options)
+            if isinstance(decoded, list):
+                raw_options = decoded
+        except (ValueError, TypeError):
+            return None
+    if not isinstance(raw_options, list):
+        return None
+
+    normalized_answer = _normalize_source_option(answer)
+    answer_without_label = _strip_option_label(answer)
+    answer_text_key = _normalize_source_option(answer_without_label)
+    option_texts = _source_option_texts(raw_options)
+    if not option_texts:
+        return None
+
+    # Some imports store the full labelled option ("أ ٥") rather than only
+    # the letter. Resolve its text before interpreting the answer as a label.
+    if answer_text_key and answer_text_key != normalized_answer:
+        exact_text_matches = [
+            option for option in option_texts
+            if _normalize_source_option(option) == answer_text_key
+        ]
+        if len(exact_text_matches) == 1:
+            return exact_text_matches[0]
+
+    # Prefer explicit labels carried on object-shaped choices.
+    for option in raw_options:
+        if not isinstance(option, dict):
+            continue
+        label = str(option.get("label") or "").strip()
+        text = _strip_option_label(option.get("text") or option.get("value") or "")
+        if label and _normalize_source_option(label) == normalized_answer and text:
+            return text
+
+    # Saved answer letters refer to the saved source option order.
+    normalized_label = answer.strip().strip("()[]").rstrip(").:：،-–—").strip()
+    normalized_label = normalized_label.upper() if normalized_label.isascii() else normalized_label
+    if normalized_label in {"إ", "آ", "ا"}:
+        normalized_label = "أ"
+    elif normalized_label == "ه":
+        normalized_label = "هـ"
+    option_index = _OPTION_LABEL_INDEX.get(normalized_label)
+    if option_index is not None and option_index < len(option_texts):
+        return option_texts[option_index]
+
+    # Some imports store the answer text rather than its letter.
+    matches = [
+        option for option in option_texts
+        if _normalize_source_option(option) == normalized_answer
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+
+def _source_query_stem(query_text: str) -> str:
+    """Separate the student's question stem from labelled options and wrapper headings."""
+    kept = []
+    for raw_line in str(query_text or "").replace("\r", "\n").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _OPTION_LINE_RE.match(line):
+            continue
+        if re.fullmatch(
+            r"(?:الخيارات|خيارات السؤال|الاختيارات|البدائل|options)\s*[:：]?",
+            line,
+            re.IGNORECASE,
+        ):
+            continue
+        line = re.sub(
+            r"^(?:السؤال|سؤال|نص السؤال)\s*[:：]\s*",
+            "",
+            line,
+        ).strip()
+        if not line or re.fullmatch(
+            r"(?:حل السؤال|اختر الإجابة الصحيحة|أجب عن السؤال|الإجابة)",
+            line,
+        ):
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def search_exact_source_questions(
+    supabase_client: Any,
+    query_text: str,
+    match_count: int = 100,
+) -> List[Dict[str, Any]]:
+    """Search the full questions table for an exact saved question stem.
+
+    This independent equality lookup is deliberately separate from the top-N
+    full-text RPC. Similarity ranking must never be the only chance to find an
+    exact source question.
+    """
+    stem = _source_query_stem(query_text)
+    if not stem or len(stem) > 5000:
+        return []
+
+    safe_count = max(1, min(int(match_count or 100), 500))
+    try:
+        response = (
+            supabase_client.table("questions")
+            .select(
+                "id,question_text,options,stored_answer,category,subcategory,"
+                "explanation,verified,needs_image,source_file,source_page_id,"
+                "passage_id,section_id,question_order,item_kind,incomplete,"
+                "incomplete_reason,answer_selection_method"
+            )
+            .eq("question_text", stem)
+            .limit(safe_count)
+            .execute()
+        )
+        raw_rows = getattr(response, "data", None)
+        query_options = _parse_query_option_lines(query_text)
+        query_option_keys = sorted(
+            _normalize_source_option(text) for _, text in query_options
+        )
+        exact_rows = [
+            dict(row)
+            for row in (raw_rows or [])
+            if (
+                isinstance(row, dict)
+                and row.get("id") is not None
+                and row.get("source_page_id") is not None
+                and _normalize_source_option(row.get("question_text"))
+                    == _normalize_source_option(stem)
+            )
+        ] if isinstance(raw_rows, list) else []
+        for row in exact_rows:
+            source_options = _source_option_texts(row.get("options"))
+            row["exact_stem_match"] = True
+            row["exact_option_set_match"] = (
+                sorted(_normalize_source_option(text) for text in source_options)
+                == query_option_keys
+                if query_options
+                else not source_options
+            )
+        if not exact_rows:
+            return []
+
+        page_ids = list(dict.fromkeys(row["source_page_id"] for row in exact_rows))
+        page_response = (
+            supabase_client.table("source_pages")
+            .select(
+                "id,source_code,scan_page,printed_page_label,"
+                "image_storage_path,audit_status"
+            )
+            .in_("id", page_ids)
+            .execute()
+        )
+        page_rows = getattr(page_response, "data", None)
+        pages = {
+            row["id"]: row
+            for row in (page_rows or [])
+            if isinstance(row, dict) and row.get("id") is not None
+        } if isinstance(page_rows, list) else {}
+
+        results = []
+        for row in exact_rows:
+            page = pages.get(row.get("source_page_id"))
+            if not page or page.get("source_code") not in SEARCH_SOURCE_CODES:
+                continue
+            merged = dict(row)
+            merged.update({
+                "source_code": page.get("source_code"),
+                "scan_page": page.get("scan_page"),
+                "printed_page_label": page.get("printed_page_label"),
+                "image_storage_path": page.get("image_storage_path"),
+                "page_audit_status": page.get("audit_status"),
+                "match_origin": "exact_question_text",
+                "retrieval_match_score": 1.0,
+                "retrieval_evidence_count": 1,
+            })
+            results.append(merged)
+        return results[:safe_count]
+    except Exception as exc:
+        logger.warning(
+            "Exact source question lookup unavailable (%s)", type(exc).__name__
+        )
+        return []
+
+
+def resolve_exact_source_answer(
+    query_text: str,
+    retrieved_rows: Optional[Iterable[Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Use a saved answer only for an exact question stem and, for MCQ, exact choices.
+
+    Similar records are learning context only. They are never eligible to become a
+    database-direct answer.
+    """
+    query_stem = _source_query_stem(query_text)
+    normalized_stem = _normalize_source_option(query_stem)
+    if not normalized_stem:
+        return None
+
+    query_options = _parse_query_option_lines(query_text)
+    query_option_keys = sorted(
+        _normalize_source_option(text) for _, text in query_options
+    )
+    if query_options and any(not key for key in query_option_keys):
+        return None
+
+    candidates = []
+    incomplete_candidates = []
+    image_required_candidates = []
+    for row in retrieved_rows or []:
+        if not isinstance(row, dict):
+            continue
+        if row.get("source_code") not in SEARCH_SOURCE_CODES:
+            continue
+        if row.get("record_type") == "passage" or row.get("item_kind") == "passage":
+            continue
+
+        row_stem = _normalize_source_option(row.get("question_text"))
+        if not row_stem or row_stem != normalized_stem:
+            continue
+
+        source_options = _source_option_texts(row.get("options"))
+        if query_options:
+            # An MCQ is exact only when every choice matches, including duplicates.
+            if not source_options:
+                continue
+            if sorted(_normalize_source_option(text) for text in source_options) != query_option_keys:
+                continue
+        elif source_options:
+            # Do not treat an MCQ as an open-answer question when OCR omitted choices.
+            continue
+
+        if bool(row.get("incomplete")):
+            incomplete_candidates.append(row)
+            continue
+        if bool(row.get("needs_image")):
+            image_required_candidates.append(row)
+            continue
+
+        if query_options:
+            answer_text = _resolve_saved_option_answer(row)
+            if not answer_text:
+                continue
+            current_labels = [
+                label for label, option_text in query_options
+                if _normalize_source_option(option_text)
+                    == _normalize_source_option(answer_text)
+            ]
+            if len(current_labels) != 1:
+                continue
+            candidates.append({
+                "row": row,
+                "answer_text": answer_text,
+                "current_label": current_labels[0],
+            })
+        else:
+            answer_text = str(row.get("stored_answer") or "").strip()
+            if not answer_text:
+                continue
+            candidates.append({
+                "row": row,
+                "answer_text": answer_text,
+                "current_label": None,
+            })
+
+    if not candidates:
+        if incomplete_candidates:
+            return {
+                "status": "incomplete",
+                "record_ids": [row.get("id") for row in incomplete_candidates],
+            }
+        if image_required_candidates:
+            return {
+                "status": "requires_image",
+                "record_ids": [row.get("id") for row in image_required_candidates],
+            }
+        return None
+
+    # The corpus is trusted, but not infallible. For duplicate exact records,
+    # accept a clear majority and abstain on a tie/no-majority disagreement.
+    answer_groups: Dict[str, List[Dict[str, Any]]] = {}
+    for item in candidates:
+        key = _normalize_source_option(item["answer_text"])
+        answer_groups.setdefault(key, []).append(item)
+    highest = max(len(group) for group in answer_groups.values())
+    leading = [
+        (key, group)
+        for key, group in answer_groups.items()
+        if len(group) == highest
+    ]
+    if len(leading) != 1 or highest <= len(candidates) / 2:
+        return {
+            "status": "conflict",
+            "record_ids": [item["row"].get("id") for item in candidates],
+            "candidate_answers": {
+                key: len(group) for key, group in answer_groups.items()
+            },
+        }
+
+    answer_key, winning_candidates = leading[0]
+    chosen = winning_candidates[0]
+    explanation = max(
+        (
+            str(item["row"].get("explanation") or "").strip()
+            for item in winning_candidates
+            if str(item["row"].get("explanation") or "").strip()
+        ),
+        key=len,
+        default="",
+    )
+    return {
+        "status": "supported",
+        "answer_kind": "multiple_choice" if query_options else "open",
+        "label": chosen["current_label"],
+        "option_text": chosen["answer_text"],
+        "explanation": explanation,
+        "record_ids": [item["row"].get("id") for item in winning_candidates],
+        "matching_record_count": len(candidates),
+        "support_count": len(winning_candidates),
+        "source_codes": sorted({
+            str(item["row"].get("source_code"))
+            for item in winning_candidates
+            if item["row"].get("source_code")
+        }),
+    }
+
+
+def format_exact_source_answer(result: Dict[str, Any]) -> str:
+    """Format a database-direct answer without inventing missing explanation text."""
+    status = str(result.get("status") or "")
+    if status == "incomplete":
+        return (
+            "وجدت سجلًا مطابقًا في قاعدة البيانات، لكنه معلّم بأنه غير مكتمل؛ "
+            "لذلك لم أعتمد إجابته أو أخمّن الجزء الناقص."
+        )
+    if status == "conflict":
+        return (
+            "وجدت سجلات مطابقة للسؤال والخيارات، لكن الإجابات المحفوظة بينها متعارضة؛ "
+            "لن أختار إجابة بالتخمين."
+        )
+    if status == "requires_image":
+        return (
+            "وجدت سجلًا مطابقًا، لكنه يعتمد على صورة أو رسم في المصدر. "
+            "لا تكفي البيانات النصية لاعتماد إجابته."
+        )
+    label = str(result.get("label") or "").strip()
+    option_text = str(result.get("option_text") or "").strip()
+    answer_line = (
+        f"الإجابة الصحيحة: {label}) {option_text}"
+        if label and option_text
+        else (
+            f"الإجابة المحفوظة في المصدر: {option_text}"
+            if result.get("answer_kind") == "open"
+            else f"الإجابة الصحيحة: {option_text}"
+        )
+    )
+    explanation = str(result.get("explanation") or "").strip()
+    if explanation:
+        return answer_line + "\n\nالشرح المحفوظ في المصدر:\n" + explanation
+    return answer_line + "\n\nلا يتوفر شرح محفوظ للسؤال المطابق في قاعدة البيانات."
+
+
 def build_source_context(
     similar_questions: Optional[Iterable[Dict[str, Any]]],
 ) -> str:
@@ -1996,9 +2443,13 @@ def build_source_context(
         answer = question.get("stored_answer")
         verified = bool(question.get("verified"))
         explanation = question.get("explanation")
-        relation_hint = _source_relation_hint(
-            question.get("question_text"),
-            explanation,
+        relation_hint = (
+            None
+            if bool(question.get("incomplete"))
+            else _source_relation_hint(
+                question.get("question_text"),
+                explanation,
+            )
         )
         audit_status = question.get("page_audit_status") or "unknown"
         needs_image = bool(question.get("needs_image"))
@@ -2017,21 +2468,56 @@ def build_source_context(
         answer_label = str(answer) if answer is not None else None
         if resolved_option:
             answer_label = f"{answer_label} (الخيار الموافق للحرف: {resolved_option})"
-        answer_line = (
-            f"الإجابة المسجلة في المصدر: {answer_label}."
-            if answer_label is not None
-            else "الإجابة المسجلة: لا توجد."
+        incomplete = bool(question.get("incomplete"))
+        exact_stem_match = bool(
+            question.get("exact_stem_match")
+            or question.get("match_origin") == "exact_question_text"
         )
-        answer_status_line = (
-            "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
-            "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
-            if source_code in SOURCE_NAMES
+        exact_option_unconfirmed = bool(
+            exact_stem_match
+            and options
+            and question.get("exact_option_set_match") is not True
+        )
+        answer_line = (
+            "لا تستخدم الإجابة المسجلة: هذا السجل معلّم بأنه غير مكتمل."
+            if incomplete
             else (
-                "حالة الإجابة: موثقة."
-                if verified
-                else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                "لا تعتمد حرف الإجابة المحفوظ: نص السؤال مطابق لكن تطابق الخيارات لم يثبت."
+                if exact_option_unconfirmed
+                else (
+                    f"الإجابة المسجلة في المصدر: {answer_label}."
+                    if answer_label is not None
+                    else "الإجابة المسجلة: لا توجد."
+                )
             )
         )
+        answer_status_line = (
+            "السجل معلّم بأنه غير مكتمل؛ لا تعتمد إجابته أو شرحه ولا تستنتج الجزء المفقود."
+            if incomplete
+            else (
+                "السؤال مطابق نصيًا، لكن خيارات الطالب لم تُطابق خيارات المصدر؛ لا تنقل حرف الإجابة قبل التحقق."
+                if exact_option_unconfirmed
+                else (
+                    "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
+                    "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
+                    if source_code in SOURCE_NAMES
+                    else (
+                        "حالة الإجابة: موثقة."
+                        if verified
+                        else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                    )
+                )
+            )
+        )
+        if exact_stem_match and question.get("exact_option_set_match") is True:
+            match_status_line = "نوع المطابقة: نص السؤال ومجموعة الخيارات مطابقان."
+        elif exact_stem_match:
+            match_status_line = "نوع المطابقة: نص السؤال مطابق، لكن تطابق مجموعة الخيارات غير مثبت."
+        else:
+            match_status_line = (
+                "نوع الاسترجاع: سؤال مشابه للاستفادة من طريقة الحل فقط؛ "
+                "لا تنقل إجابته المحفوظة إلى سؤال الطالب."
+            )
         page_audit_line = f"حالة تدقيق صورة الصفحة: {audit_status}."
         if source_code in SOURCE_NAMES:
             page_audit_line += " هذه حالة إدارية لمسار الاستخراج/فحص الصفحة، وليست حكمًا على موثوقية المصدر المعتمد."
@@ -2049,9 +2535,14 @@ def build_source_context(
                 else f"نص السؤال: {question.get('question_text') or 'غير متاح'}."
             ),
             f"الخيارات: {options_text}.",
+            match_status_line,
             answer_line,
             answer_status_line,
-            f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}",
+            (
+                "شرح المصدر المستخرج: غير مستخدم لأن السجل معلّم بأنه غير مكتمل."
+                if incomplete
+                else f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}"
+            ),
             (
                 f"ملاحظة العلاقة المسجلة في المصدر: {relation_hint}."
                 if relation_hint

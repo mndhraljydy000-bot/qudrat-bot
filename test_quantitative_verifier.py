@@ -166,12 +166,23 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         def unexpected_gemini_call(*args, **kwargs):
             raise AssertionError("Gemini should not be called for an exact numeric comparison")
 
+        def test_fix_bidi(value):
+            def process_pre(match):
+                content = re.sub(
+                    r"([\\u0600-\\u06FF]+)",
+                    lambda item: f"\\u200E{item.group(1)}\\u200E",
+                    match.group(1),
+                )
+                return f"<pre>{content}</pre>"
+            return re.sub(r"<pre>(.*?)</pre>", process_pre, value, flags=re.DOTALL)
+
         namespace = {
             "solve_simple_numeric_comparison": solve_simple_numeric_comparison,
             "solve_algebraic_chain_ratio": solve_algebraic_chain_ratio,
             "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
             "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
             "format_quantitative_explanation": format_quantitative_explanation,
+            "fix_bidi": test_fix_bidi,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
@@ -250,6 +261,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         self.assertTrue(is_quantitative_question("12 + 8 = ؟"))
 
+    def test_photo_instruction_wrapper_does_not_replace_raw_ocr_classification(self):
+        ocr_text = "احسب مساحة المثلث"
+        wrapped_prompt = (
+            "طلب الطالب: حل السؤال الظاهر في الصورة بإيجاز.\\n"
+            "النص المستخرج من الصورة للاستدلال والبحث فقط:\\n"
+            + ocr_text
+        )
+        self.assertFalse(is_quantitative_question(wrapped_prompt))
+        self.assertTrue(is_quantitative_question(ocr_text))
+
     def test_universal_quantitative_format_detector_does_not_misclassify_verbal_word_count(self):
         self.assertFalse(
             is_quantitative_question("احسب عدد الكلمات في الفقرة 12")
@@ -272,11 +293,13 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertEqual(lines[1], "")
         self.assertEqual(lines[2], "خطوات الحل:")
         self.assertEqual(lines[3], "")
-        self.assertTrue(lines[4].startswith("1. مطابقة الرؤوس:"))
-        self.assertTrue(lines[5].startswith("2. نسبة التشابه:"))
-        self.assertTrue(lines[6].startswith("3. ب ج / 30"))
-        self.assertTrue(lines[7].startswith("4. طول ب ج"))
-        self.assertEqual(len(lines), 8)
+        self.assertIn("1. مطابقة الرؤوس:", formatted)
+        self.assertIn("2. نسبة التشابه:", formatted)
+        self.assertIn("<pre>", formatted)
+        self.assertIn("16", formatted)
+        self.assertIn("24", formatted)
+        self.assertIn("3. ب ج / 30 = 2 / 3", formatted)
+        self.assertIn("4. طول ب ج = (2 / 3) × 30 = 20 سم", formatted)
 
     def test_quantitative_formatter_normalizes_direct_option_answer_and_preserves_stacked_fractions(self):
         raw = (
@@ -288,9 +311,41 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "2) بالتعويض: ب ج / 30 = 24 / 36."
         )
         formatted = format_quantitative_explanation(raw)
-        self.assertTrue(formatted.startswith("ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
         self.assertIn("<pre>ب ج     أ ج\n──── = ────\nأ د     ج د</pre>", formatted)
-        self.assertIn("2. بالتعويض: ب ج / 30 = 24 / 36.", formatted)
+        self.assertIn("2. بالتعويض:", formatted)
+        self.assertIn("<pre>ب ج    24", formatted)
+        self.assertIn("─── = ───", formatted)
+        self.assertIn(" 30    36</pre>", formatted)
+
+    def test_fraction_chains_are_stacked_without_rewriting_non_fraction_steps(self):
+        raw = (
+            "الإجابة: ج (٢٠)\n"
+            "نسبة التشابه: أ ب / أ ج = أ ج / ج د = 16 / 24 = 24 / 36 = 2 / 3\n"
+            "طول ب ج = (2 / 3) × 30 = 20 سم"
+        )
+        formatted = format_quantitative_explanation(raw)
+        self.assertIn("نسبة التشابه:", formatted)
+        self.assertIn("<pre>", formatted)
+        self.assertIn("أ ب", formatted)
+        self.assertIn("أ ج", formatted)
+        self.assertIn("16", formatted)
+        self.assertIn("24", formatted)
+        self.assertIn("2", formatted)
+        self.assertIn("طول ب ج = (2 / 3) × 30 = 20 سم", formatted)
+
+    def test_quantitative_formatter_preserves_a_leading_negative_sign(self):
+        formatted = format_quantitative_explanation(
+            "الإجابة: ب\n-3 + 5 = 2\n1) نتحقق من الناتج"
+        )
+        self.assertIn("-3 + 5 = 2", formatted)
+        self.assertNotIn("3 + 5 = 2", formatted.replace("-3 + 5 = 2", ""))
+
+    def test_quantitative_formatter_accepts_fifth_and_sixth_option_labels(self):
+        fifth = format_quantitative_explanation("هـ : ٢٠\nخطوة الحل")
+        sixth = format_quantitative_explanation("و) ٢٠\nخطوة الحل")
+        self.assertTrue(fifth.startswith("الإجابة الصحيحة: هـ) ٢٠"))
+        self.assertTrue(sixth.startswith("الإجابة الصحيحة: و) ٢٠"))
 
     def test_triangle_similarity_matches_vertices_by_equal_angles_not_side_order(self):
         from quantitative_verifier import solve_triangle_similarity_from_text

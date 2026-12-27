@@ -39,6 +39,9 @@ from source_rag import (
     build_source_context,
     section_metadata_from_matches,
     is_passage_only_text,
+    search_exact_source_questions,
+    resolve_exact_source_answer,
+    format_exact_source_answer,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
 )
@@ -397,31 +400,37 @@ def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
     image_bytes=None, image_mime_type="image/jpeg",
     verbal_evidence_context=None, verbal_evidence=None,
-    allow_deterministic=True,
+    allow_deterministic=True, question_text_for_classification=None,
 ):
+    # Use the original question/OCR text for classification and deterministic
+    # solving. A follow-up instruction wrapper must not hide the actual exercise.
+    classification_text = str(question_text_for_classification or user_text or "")
+
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
     # without an LLM. Skip this path for student photos so image-dependent
     # details are never inferred from OCR text alone.
     if allow_deterministic and image_bytes is None and not image_b64:
         deterministic_answer = (
-            solve_algebraic_chain_ratio(user_text)
-            or solve_triangle_similarity_from_text(user_text)
-            or solve_simple_numeric_comparison(user_text)
+            solve_algebraic_chain_ratio(classification_text)
+            or solve_triangle_similarity_from_text(classification_text)
+            or solve_simple_numeric_comparison(classification_text)
         )
         if deterministic_answer:
             print("Supported quantitative solver handled the question deterministically; Gemini call skipped.")
             return sanitize_telegram_html(
                 normalize_math_output_for_telegram(
-                    format_quantitative_explanation(deterministic_answer)
+                    fix_bidi(format_quantitative_explanation(deterministic_answer))
                 )
             )
 
+    # Classify the actual question/OCR text, not the instruction wrapper
+    # ("النص المستخرج من الصورة...") that is added for Gemini vision prompts.
     quantitative_response = (
         not verbal_evidence
-        and not is_verbal_analogy_question(user_text)
+        and not is_verbal_analogy_question(classification_text)
         and (
-            is_quantitative_question(user_text)
-            or should_retrieve_quantitative_knowledge(user_text, similar_questions)
+            is_quantitative_question(classification_text)
+            or should_retrieve_quantitative_knowledge(classification_text, similar_questions)
         )
     )
     prompt = (
@@ -456,10 +465,16 @@ def ask_gemini(
         "26. قبل إرسال أي إجابة اختيار من متعدد، طابق حرف الخيار مع نصه في ترتيب الخيارات المعروض. يجب أن يطابق الحرف والنص بعضهما تمامًا؛ لا تكتب حرفًا لخيار ثم تذكر نص خيار آخر. في الخطأ السياقي، حدّد الكلمة التي تكسر المعنى ثم اختر الحرف المقابل لهذه الكلمة نفسها، ولا تخلطها بالتصحيح المقترح. وفي المفردة الشاذة، تأكد أن حرف الإجابة يشير إلى الكلمة التي وصفتها بأنها المختلفة. إذا تعارض الحرف والنص، صحّح الإجابة قبل إرسالها.\n"
         "27. في تشابه المثلثات، لا تفترض تناظر الأضلاع بحسب ترتيبها أو قربها في الرسم. ابدأ بتحديد الرؤوس المتناظرة من الزوايا المتساوية، واكتب المطابقة (رأس ↔ رأس)، ثم استخرج الأضلاع المتناظرة من هذه المطابقة فقط. استخدم كل زوج أضلاع معلوم للتحقق من ثبات معامل التشابه؛ إذا تعارضت النسب أو لم تتضح زاوية/قيمة لازمة، اذكر موضع النقص ولا تخترع تناسبًا. لا تعتبر الضلع المشترك مناظرًا لنفسه تلقائيًا.\n"
         "28. في مسائل النسب الجبرية، قد تأتي العلاقات كسلسلة واحدة أو كمعادلتين منفصلتين مثل ك = ٢م و٤ل = ٨ن. استخرج النسبة من كل معادلة بدقة، ثم فكك حاصل ضرب المتغيرات إلى نسب متكافئة واختصرها. لا تفترض أن المتغيرات متساوية، ولا تكتفِ بحرف الخيار أو الناتج: اعرض خطوات الحل التي تبرر النتيجة.\n"
-        "29. في عرض الرياضيات داخل تيليجرام، استخدم رموزًا واضحة مثل × و÷ و√ والأقواس، ولا تستخدم LaTeX أو علامات الدولار أو أوامر مثل \\frac و\\mathbf. عند الحاجة إلى كسر عمودي أو معادلة متعددة الأسطر، استخدم كتلة <pre> مع محاذاة المسافات حتى يظهر البسط فوق خط الكسر والمقام تحته.\n"
+        "29. في عرض الرياضيات داخل تيليجرام، استخدم رموزًا واضحة مثل × و÷ و√ والأقواس، ولا تستخدم LaTeX أو علامات الدولار أو أوامر مثل \\frac و\\mathbf. عند الحاجة إلى كسر عمودي أو معادلة متعددة الأسطر، استخدم كتلة <pre> مع محاذاة المسافات حتى يظهر البسط فوق خط الكسر والمقام تحته. مثال حرفي لشكل الكسر:\n"
+        "<pre>  ٨\n"
+        "────\n"
+        "  ٢</pre>\n"
+        "حافظ على ترتيب الأسطر والمسافات داخل <pre> ولا تحوّل الكسر العمودي إلى قسمة أفقية بعد إنشائه.\n"
         "30. في جميع أسئلة الكمي دون استثناء: ابدأ بسطر الإجابة (حرف الخيار وقيمته إن وُجدا، وإلا الناتج)، ثم اكتب (خطوات الحل:) في سطر مستقل، واترك سطرًا فارغًا، وبعدها اعرض الحل في خطوات مرقمة بصيغة 1. ثم 2. ثم 3. كل فكرة حسابية مستقلة في خطوة واضحة، ولا تدمج الحل كله في سطر واحد. لا تكرر المعطيات ولا تضف عبارات إنشائية.\n"
         "31. في تشابه المثلثات، طابق الرؤوس أولًا واستخرج الأضلاع المتناظرة منها فقط. اكتب تناسب الضلع المطلوب مع ضلعه المناظر، ثم عوّض بالأطوال المعلومة، ثم احسب الطول المطلوب. استخدم الكسور العمودية داخل <pre> عندما تجعل التناسب أو العملية أوضح، على نمط: البسط في الأعلى، خط الكسر تحته، والمقام في السطر التالي. حافظ على أسماء الأضلاع واتجاه التناظر الصحيح، ولا تختصر خطوات المطابقة الضرورية.\n"
-        "32. في التناظر اللفظي، إذا وصفت خيارًا بأنه لا يطابق العلاقة، يُمنع اختيار الحرف نفسه في الخلاصة. وإذا لم يطابق أي خيار العلاقة الأصلية، قل صراحة إن الخيارات لا تتضمن إجابة مطابقة؛ لا تختر الأقرب ولا تقدمه كإجابة معتمدة.\n\n"
+        "32. في التناظر اللفظي، إذا وصفت خيارًا بأنه لا يطابق العلاقة، يُمنع اختيار الحرف نفسه في الخلاصة. وإذا لم يطابق أي خيار العلاقة الأصلية، قل صراحة إن الخيارات لا تتضمن إجابة مطابقة؛ لا تختر الأقرب ولا تقدمه كإجابة معتمدة.\n"
+        "33. لا تستخدم إجابة أو شرح أي سجل معلّم بأنه incomplete أو ناقص. لا تعتبر تشابه النص وحده تطابقًا؛ الإجابة المحفوظة لا تُنسب إلى السؤال الحالي إلا عند تطابق نص السؤال ومجموعة الخيارات، مع مطابقة حرف الإجابة لنص الخيار الحالي حتى لو اختلف ترتيب الخيارات. إذا تعارضت سجلات مباشرة مطابقة، أو تعارض المصدر المطابق مع الحل الحسابي الواضح، امتنع عن اعتماد إجابة واذكر التعارض بدل التخمين. النتائج التقريبية تصلح للاستفادة من القاعدة التعليمية فقط، ولا تنسبها إلى السؤال الحالي.\n"
+        "34. ميّز دائمًا بين السؤال المطابق والسؤال المشابه: عند التطابق النصي وتطابق مجموعة الخيارات، اعتمد إجابة المصدر وشرحه. إذا تطابق نص السؤال ولم تتطابق الخيارات أو لم تظهر كاملة، فلا تنقل حرف الإجابة؛ استفد من الشرح فقط. وإذا كان السجل لسؤال مشابه لا مطابق، فاستخرج منه العلاقة أو القانون أو خطوات الحل، ثم أعد تطبيقها على معطيات وخيارات سؤال الطالب من الصفر؛ لا تنقل إجابته المحفوظة أو ناتجه العددي إلى السؤال الحالي. صرّح عند الاستفادة من مثال مشابه بأنه مثال للاستدلال لا مفتاح الإجابة.\n\n"
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -480,9 +495,9 @@ def ask_gemini(
             "\n\nتعليمات ملزمة لتحليل علاقات خيارات التناظر:\n"
             "1. ابدأ بالزوج الأصلي، ثم اذكر علاقته كما وردت في قاعدة البيانات.\n"
             "2. بعد ذلك اذكر العلاقة المحفوظة لكل خيار من سجل يكون فيه زوج الخيار نفسه نص السؤال الأصلي؛ لا تعتبر ظهوره كخيار في سؤال آخر دليلاً على علاقته.\n"
-            "3. إذا لم يوجد سجل مباشر لزوج خيار، قل إن علاقته غير محفوظة مباشرة، ولا تنشئ علاقة من معرفتك أو من التخمين.\n"
+            "3. إذا لم يوجد سجل مباشر لزوج خيار، استنتج علاقته من المعنى اللغوي للزوج نفسه فقط، وسمّها بوضوح: (استنتاج لغوي غير موثق مباشرة في القاعدة). لا تنسب هذا الاستنتاج إلى المصدر، ولا تعتبر مجرد ظهور الزوج كخيار في سؤال آخر دليلًا على علاقته.\n"
             "4. إذا اختلفت السجلات المباشرة على علاقة الزوج، اذكر التعارض ولا تختَر وصفاً واحداً بالتخمين.\n"
-            "5. لا تخترع علاقة مثل (تتابع مرحلي) أو (وسائل نقل) إلا إذا وردت في المصدر.\n"
+            "5. اجعل العلاقة المستنتجة محددة ومبنية على معنى الطرفين واتجاههما، لا على تشابه الكلمات أو تصنيف عام فضفاض. إذا احتمل الزوج أكثر من علاقة ولم يمكن ترجيحها، صرّح بعدم اليقين.\n"
             "6. ضع الإجابة النهائية بعد عرض علاقات الخيارات كلها.\n"
             "\nأدلة التناظر المستخرجة من قاعدة البيانات:\n"
             + verbal_evidence_context
@@ -512,9 +527,13 @@ def ask_gemini(
             contents,
             thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
         )
-        answer_text = fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+        raw_response_text = response.text or "تعذر إنشاء إجابة نصية واضحة."
         if quantitative_response:
-            answer_text = format_quantitative_explanation(answer_text)
+            # Format first, then apply RTL protection exactly once to all <pre>
+            # blocks, including any fraction blocks created by the formatter.
+            answer_text = fix_bidi(format_quantitative_explanation(raw_response_text))
+        else:
+            answer_text = fix_bidi(raw_response_text)
         if verbal_evidence_context:
             guarded_text = guard_verbal_answer_consistency(answer_text)
             if guarded_text != answer_text:
@@ -715,6 +734,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         section_lookup = auto_section_lookup or is_section_lookup_request(instruction)
 
         search_text = retrieval_text or caption
+        # Independent exact question lookup across the full saved corpus.
+        exact_source_rows = search_exact_source_questions(supabase, search_text)
         analogy_evidence = (
             search_verbal_analogy_evidence(supabase, search_text)
             if search_text.strip()
@@ -781,10 +802,56 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             attach_answer_feedback(sent_message, answer_id)
             return
 
+        exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
+        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+            reply_safely(
+                reply_message,
+                format_exact_source_answer(exact_source_answer),
+            )
+            return
+        if exact_source_answer and exact_source_answer.get("status") == "supported":
+            deterministic_label = None
+            if deterministic_photo_answer:
+                label_match = re.search(
+                    r"الإجابة الصحيحة\s*[:：]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|ه|و)\s*[).:：]",
+                    deterministic_photo_answer,
+                )
+                if label_match:
+                    deterministic_label = label_match.group(1)
+                    if deterministic_label in {"إ", "آ", "ا"}:
+                        deterministic_label = "أ"
+                    elif deterministic_label == "ه":
+                        deterministic_label = "هـ"
+            if (
+                deterministic_label
+                and deterministic_label != exact_source_answer.get("label")
+            ):
+                reply_safely(
+                    reply_message,
+                    "يوجد تعارض بين ناتج الحل الحسابي والإجابة المحفوظة في سجل مطابق "
+                    "للسؤال والخيارات؛ لن أعتمد أحدهما قبل مراجعة المسألة.",
+                )
+                return
+            response_text = normalize_math_output_for_telegram(
+                fix_bidi(format_exact_source_answer(exact_source_answer))
+            )
+            sent_message = reply_safely(reply_message, response_text)
+            answer_id = persist_answer_message(
+                reply_message,
+                sent_message,
+                search_text,
+                response_text,
+                exact_source_rows,
+                model_used="database-direct",
+            )
+            attach_answer_feedback(sent_message, answer_id)
+            return
+
+        source_domain_rows = list(exact_source_rows) + list(similar)
         knowledge = (
             search_source_knowledge(supabase, search_text)
             if not analogy_evidence
-            and should_retrieve_quantitative_knowledge(search_text, similar)
+            and should_retrieve_quantitative_knowledge(search_text, source_domain_rows)
             else []
         )
         if knowledge:
@@ -793,11 +860,21 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 f"{len(knowledge)} rules/examples; ids="
                 f"{[row.get('record_id') for row in knowledge]}."
             )
-        source_context_rows = list(similar) + knowledge
+        exact_ids_for_context = {
+            row.get("id") for row in exact_source_rows if row.get("id") is not None
+        }
+        source_context_rows = (
+            list(exact_source_rows[:3])
+            + [
+                row for row in similar
+                if row.get("id") not in exact_ids_for_context
+            ]
+            + knowledge
+        )
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
             if analogy_evidence
-            else similar
+            else (exact_source_rows or similar)
         )
         source_images = load_source_images(
             supabase,
@@ -821,7 +898,9 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             )
         if deterministic_photo_answer:
             response_text = normalize_math_output_for_telegram(
-                format_quantitative_explanation(deterministic_photo_answer)
+                fix_bidi(
+                    format_quantitative_explanation(deterministic_photo_answer)
+                )
             )
             answer_engine = "deterministic"
         else:
@@ -833,6 +912,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 image_mime_type="image/jpeg",
                 verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
                 verbal_evidence=analogy_evidence,
+                question_text_for_classification=retrieval_text,
             )
             answer_engine = GEMINI_MODEL
         sent_message = reply_safely(reply_message, response_text)
@@ -969,6 +1049,8 @@ def handle_text(message):
     try:
         send_typing_action(message)
         search_text = target_question_text or user_prompt
+        # Independent exact question lookup across the full saved corpus.
+        exact_source_rows = search_exact_source_questions(supabase, search_text)
         section_lookup = is_section_lookup_request(current_instruction)
         analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
         if analogy_evidence:
@@ -1031,6 +1113,26 @@ def handle_text(message):
             attach_answer_feedback(sent_message, answer_id)
             return
 
+        exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
+        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+            reply_safely(message, format_exact_source_answer(exact_source_answer))
+            return
+        if exact_source_answer and exact_source_answer.get("status") == "supported":
+            response_text = normalize_math_output_for_telegram(
+                fix_bidi(format_exact_source_answer(exact_source_answer))
+            )
+            sent_message = reply_safely(message, response_text)
+            answer_id = persist_answer_message(
+                message,
+                sent_message,
+                search_text,
+                response_text,
+                exact_source_rows,
+                model_used="database-direct",
+            )
+            attach_answer_feedback(sent_message, answer_id)
+            return
+
         knowledge = (
             search_source_knowledge(supabase, search_text)
             if not analogy_evidence
@@ -1043,11 +1145,21 @@ def handle_text(message):
                 f"{len(knowledge)} rules/examples; ids="
                 f"{[row.get('record_id') for row in knowledge]}."
             )
-        source_context_rows = list(similar) + knowledge
+        exact_ids_for_context = {
+            row.get("id") for row in exact_source_rows if row.get("id") is not None
+        }
+        source_context_rows = (
+            list(exact_source_rows[:3])
+            + [
+                row for row in similar
+                if row.get("id") not in exact_ids_for_context
+            ]
+            + knowledge
+        )
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
             if analogy_evidence
-            else similar
+            else (exact_source_rows or similar)
         )
         source_images = load_source_images(
             supabase,
@@ -1060,6 +1172,7 @@ def handle_text(message):
             source_images=source_images,
             verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
             verbal_evidence=analogy_evidence,
+            question_text_for_classification=search_text,
         )
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(
