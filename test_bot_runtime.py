@@ -55,6 +55,13 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("إذا كان خيار واحد فقط يطابق العلاقة بوضوح", source)
         self.assertIn("لا تمتنع لمجرد غياب سجل الخيار من القاعدة", source)
 
+    def test_verbal_prompt_requires_directional_inference_and_full_option_comparison(self):
+        source = Path(__file__).with_name("bot.py").read_text(encoding="utf-8")
+        self.assertIn("لا تكتب (العلاقة: غير مسجلة) وتنتهي", source)
+        self.assertIn("صفحة : كتاب", source)
+        self.assertIn("حكمًا صريحًا (يطابق) أو (لا يطابق)", source)
+        self.assertIn("لا تترك الإجابة فارغة", source)
+
     def test_question_ocr_prompt_preserves_geometry_labels_without_solving(self):
         prompt = build_question_ocr_prompt("حل السؤال")
         self.assertIn("وصف معطيات الرسم", prompt)
