@@ -1008,9 +1008,11 @@ def search_verbal_analogy_evidence(
                 or _inverse_relation(source_relation) is not None
             )
         )
-        # A reversed relation supplies relationship evidence only; it is never
-        # promoted to an exact question record or an answer-key row.
-        exact_stem = direct_stem_match
+        # Symmetric category relations are safe in either direction. Other
+        # whitelisted inverses provide relation evidence only, never answer keys.
+        exact_stem = direct_stem_match or (
+            reversed_stem_match and _is_category_relation(source_relation)
+        )
         matched_options, reversed_options, option_stem_matches = [], [], []
         for index, option in enumerate(option_pairs):
             if option["signature"] in signatures:
