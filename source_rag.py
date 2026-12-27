@@ -1614,7 +1614,30 @@ def should_retrieve_quantitative_knowledge(
     query_text: str,
     similar_questions: Optional[Iterable[Dict[str, Any]]] = None,
 ) -> bool:
-    """Use the strongest retrieved question source to avoid cross-domain leakage."""
+    """Classify clear quantitative questions before considering possibly noisy retrieval results."""
+    normalized = _normalize_arabic_search_text(query_text)
+    strong_cues = (
+        "احسب", "اوجد", "قارن بين القيمه", "القيمه الاولي", "القيمه الثانيه",
+        "مجموع", "متوسط", "وسيط", "منوال", "احتمال", "مساحه", "محيط",
+        "معادله", "جذر", "زاويه", "نسبه مئويه", "نسبه", "عدد الاعداد",
+        "الاعداد الزوجيه", "الاعداد الفرديه", "ناتج", "باقي القسمه",
+        "سرعه", "مسافه", "زمن", "مضاعف", "قاسم", "كسر",
+        "مثلث", "تشابه", "متشابه", "تناسب", "ضلع", "مناظر", "متناظر",
+        "رسم بياني", "احصاء",
+    )
+    if any(cue in normalized for cue in strong_cues):
+        return True
+
+    raw_query = str(query_text or "")
+    if re.search(r"[ء-ي]\s*=\s*[0-9٠-٩]+\s*[ء-ي]", raw_query):
+        return True
+    if re.search(r"[0-9٠-٩]+\s*(?:[+−\-×÷*/=]|الى|من)\s*[0-9٠-٩ء-ي]", raw_query):
+        return True
+    if re.search(r"[0-9٠-٩]+\s*(?:سم|سنتيمتر|متر|كم|درجة|٪|%)", raw_query):
+        return True
+
+    # Ambiguous questions can still use source-domain metadata, but it must
+    # never override explicit quantitative wording or mathematical structure.
     verbal_subcategories = {
         "analogy", "reading_comprehension", "sentence_completion",
         "contextual_error", "odd_one_out", "vocabulary_candidate",
@@ -1625,29 +1648,11 @@ def should_retrieve_quantitative_knowledge(
         source_code = str(row.get("source_code") or "").strip().lower()
         category = str(row.get("category") or "").strip().lower()
         subcategory = str(row.get("subcategory") or "").strip().lower()
-
-        # Search results are already relevance-ranked. The first row with a
-        # known domain is the strongest clue for ambiguous or mixed matches.
         if source_code == "ihab_verbal" or category == "verbal" or subcategory in verbal_subcategories:
             return False
         if source_code in {"einstein", "muaser"} or category == "quantitative":
             return True
-
-    normalized = _normalize_arabic_search_text(query_text)
-    cues = (
-        "احسب", "اوجد", "قارن بين القيمه", "القيمه الاولي", "القيمه الثانيه",
-        "مجموع", "متوسط", "وسيط", "منوال", "احتمال", "مساحه", "محيط",
-        "معادله", "جذر", "زاويه", "نسبه مئويه", "نسبه", "عدد الاعداد",
-        "الاعداد الزوجيه", "الاعداد الفرديه", "ناتج", "باقي القسمه",
-        "سرعه", "مسافه", "زمن", "مضاعف", "قاسم", "كسر",
-        "مثلث", "تشابه", "متشابه", "تناسب", "ضلع", "مناظر", "متناظر",
-        "بيانات", "جدول", "رسم بياني", "احصاء",
-    )
-    if any(cue in normalized for cue in cues):
-        return True
-    if re.search(r"[ء-ي]\s*=\s*[0-9٠-٩]+\s*[ء-ي]", str(query_text or "")):
-        return True
-    return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
+    return False
 
 def _knowledge_topic_guard(query_text: str, item: Dict[str, Any]) -> bool:
     """Reject rules from a neighbouring topic even when generic words overlap."""
