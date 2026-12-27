@@ -182,9 +182,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "العلاقة: مجموعة من",
         )
         result = search_verbal_analogy_evidence(
-            FakeRpc({}),
+            FakeRpc({"سرب طير": [source]}),
             ocr_text,
-            source_rows=[source],
         )
         self.assertIsNotNone(result)
         self.assertTrue(result["source_option_fallback"])
