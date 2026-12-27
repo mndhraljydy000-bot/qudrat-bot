@@ -2056,5 +2056,55 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual(tie["status"], "conflict")
 
 
+
+class SourceContextMatchQualityTests(unittest.TestCase):
+    def test_similar_question_is_labelled_as_learning_example_not_answer_key(self):
+        row = question(
+            "muaser",
+            question_text="سؤال قريب في الفكرة",
+            options=["٣", "٤", "٥", "٦"],
+            stored_answer="ب",
+            explanation="نستخدم التناسب ثم نعوض بالقيم.",
+            match_origin="question_or_options",
+        )
+        context = build_source_context([row])
+        self.assertIn("سؤال مشابه للاستفادة من طريقة الحل فقط", context)
+        self.assertIn("لا تنقل إجابته المحفوظة إلى سؤال الطالب", context)
+        self.assertIn("نستخدم التناسب", context)
+
+    def test_exact_stem_without_matching_choices_does_not_expose_saved_letter(self):
+        row = question(
+            "muaser",
+            question_text="السؤال المطابق نصيًا",
+            options=["٣", "٤", "٥", "٦"],
+            stored_answer="ب",
+            explanation="نشرح الطريقة دون اعتماد حرف المصدر.",
+            match_origin="exact_question_text",
+            exact_stem_match=True,
+            exact_option_set_match=False,
+        )
+        context = build_source_context([row])
+        self.assertIn("نص السؤال مطابق، لكن تطابق مجموعة الخيارات غير مثبت", context)
+        self.assertIn("لا تعتمد حرف الإجابة المحفوظ", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: ب", context)
+        self.assertIn("نشرح الطريقة دون اعتماد حرف المصدر", context)
+
+    def test_exact_stem_and_choice_set_can_show_saved_answer(self):
+        row = question(
+            "muaser",
+            question_text="السؤال المطابق نصيًا",
+            options=["٣", "٤", "٥", "٦"],
+            stored_answer="ب",
+            explanation="الشرح الموثوق للسؤال المطابق.",
+            match_origin="exact_question_text",
+            exact_stem_match=True,
+            exact_option_set_match=True,
+        )
+        context = build_source_context([row])
+        self.assertIn("نص السؤال ومجموعة الخيارات مطابقان", context)
+        self.assertIn("الإجابة المسجلة في المصدر: ب", context)
+        self.assertIn("الشرح الموثوق", context)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
