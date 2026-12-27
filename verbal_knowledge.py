@@ -479,29 +479,24 @@ def _source_relation_for_stem(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]) -> Optional[int]:
     """Read a model-selected option label only when it maps to the current option list."""
     text = str(answer_text or "")
-    patterns = [
-        re.compile(
-            r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
-            r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
-            r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
-        ),
-        re.compile(r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]\s*(.+)$", re.MULTILINE),
-    ]
-    for pattern_index, pattern in enumerate(patterns):
-        matches = list(pattern.finditer(text))
-        if not matches:
-            continue
-        # A named final-answer line is authoritative; otherwise the first
-        # labelled pair is the leading answer, not a later options breakdown.
-        label = matches[-1 if pattern_index == 0 else 0].group(1)
-        normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
-        try:
-            index = _LETTERS.index(normalized)
-        except ValueError:
-            continue
-        if index < len(options):
-            return index
-    return None
+    # Never infer a selected answer from the first option-description line.
+    # Only an explicit final-answer label is safe when the model has listed all
+    # choices, because the first listed choice is not necessarily its selection.
+    answer_pattern = re.compile(
+        r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
+        r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
+        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
+    )
+    matches = list(answer_pattern.finditer(text))
+    if not matches:
+        return None
+    label = matches[-1].group(1)
+    normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+    try:
+        index = _LETTERS.index(normalized)
+    except ValueError:
+        return None
+    return index if index < len(options) else None
 
 
 def format_verbal_answer_with_database_relations(
