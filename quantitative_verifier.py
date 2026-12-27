@@ -15,10 +15,10 @@ _DIGIT_TRANSLATION = str.maketrans(
     "0123456789.,",
 )
 _OPTION_LINE = re.compile(
-    r"^\s*([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*(.+?)\s*$"
+    r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و)|[A-Fa-f])\s*[).:：\-]\s*(.+?)\s*$"
 )
 _DUPLICATE_OPTION_PREFIX = re.compile(
-    r"^\s*[أإآاابجدد]\s*[).:：\-]\s*"
+    r"^\s*(?:أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:：\-]\s*"
 )
 
 
@@ -486,7 +486,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+        r"((?:أ|إ|آ|ا|ب|ج|د|هـ|و)|[A-Fa-f])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
         try:
@@ -668,7 +668,7 @@ def solve_algebraic_chain_ratio(text: str) -> str | None:
     # Only attach an option letter when a unique explicit option matches.
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*"
+        r"((?:أ|إ|آ|ا|ب|ج|د|هـ|و)|[A-Fa-f])\s*[).:：\-]\s*"
         r"([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
@@ -812,7 +812,7 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد])\s*[:).：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+        r"((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[:).：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, value in option_pattern.findall(raw):
         if Fraction(Decimal(value)) == answer:
@@ -880,6 +880,44 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
         f"3. حساب طول ({requested_label}):\n"
         f"<pre>{step_three}</pre>"
     )
+def _stack_simple_fraction_chain_in_line(
+    line: str,
+    pre_blocks: dict[str, str],
+) -> str:
+    """Stack a whole chain of simple fractions without rewriting other algebra."""
+    raw_line = str(line or "")
+    if "<pre" in raw_line.lower() or r"\\frac" in raw_line:
+        return raw_line
+
+    prefix = ""
+    expression = raw_line
+    if ":" in raw_line or "：" in raw_line:
+        separator = ":" if ":" in raw_line else "："
+        prefix, expression = raw_line.split(separator, 1)
+        expression = expression.strip()
+    if "=" not in expression:
+        return raw_line
+
+    terms = [term.strip() for term in expression.split("=")]
+    fractions = []
+    for term in terms:
+        candidate = term.strip().rstrip(" .،؛")
+        if candidate.startswith("(") and candidate.endswith(")"):
+            candidate = candidate[1:-1].strip()
+        parts = re.split(r"\\s*(?:/|÷)\\s*", candidate)
+        if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+            return raw_line
+        numerator = parts[0].strip().strip("()")
+        denominator = parts[1].strip().strip("()")
+        if not numerator or not denominator:
+            return raw_line
+        fractions.append((numerator, denominator))
+
+    token = f"\\uFFF0PRE{len(pre_blocks)}\\uFFF1"
+    block = _stacked_fraction_chain(fractions, [" = "] * (len(fractions) - 1))
+    pre_blocks[token] = block.removeprefix("<pre>").removesuffix("</pre>")
+    return f"{prefix}{':' if prefix else ''}\\n{token}"
+
 def format_quantitative_explanation(value: Any) -> str:
     """Give quantitative answers a consistent heading, numbered steps, and preserved fraction blocks."""
     raw = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -899,7 +937,11 @@ def format_quantitative_explanation(value: Any) -> str:
         raw,
         flags=re.IGNORECASE | re.DOTALL,
     )
-    lines = [line.strip() for line in raw.split("\n") if line.strip()]
+    initial_lines = [line.strip() for line in raw.split("\n") if line.strip()]
+    lines = [
+        _stack_simple_fraction_chain_in_line(line, pre_blocks)
+        for line in initial_lines
+    ]
 
     def plain_text(line: str) -> str:
         return re.sub(r"<[^>]*>", "", line).strip()
@@ -910,7 +952,7 @@ def format_quantitative_explanation(value: Any) -> str:
         r"^(?:الإجابة|الجواب)(?:\s+(?:الصحيحة|النهائية|المعتمدة))?\s*[:：]\s*(.+)$"
     )
     option_answer_pattern = re.compile(
-        r"^([أإآاابجد])\s*[:：).\-]\s*(.+)$"
+        r"^((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[:：).\-]\s*(.+)$"
     )
     headings = {
         "الحل", "الحل:", "الخطوات", "الخطوات:", "خطوات الحل",
@@ -928,12 +970,12 @@ def format_quantitative_explanation(value: Any) -> str:
         if answer is None and not body_lines:
             option_match = option_answer_pattern.match(visible)
             if option_match:
-                answer = f"{option_match.group(1)}) {option_match.group(2).strip()}"
+                answer = f"الإجابة الصحيحة: {option_match.group(1)}) {option_match.group(2).strip()}"
                 continue
         body_lines.append(line)
 
     steps: list[list[str]] = []
-    step_marker = re.compile(r"^\s*(?:[0-9٠-٩]+\s*[).:：\-]\s*|[-*•]\s*)")
+    step_marker = re.compile(r"^\s*(?:[0-9٠-٩]+\s*[).:：\-]\s*|[-*•]\s+)")
     for line in body_lines:
         visible = plain_text(line)
         numbered = step_marker.match(visible)
