@@ -15,10 +15,10 @@ _DIGIT_TRANSLATION = str.maketrans(
     "0123456789.,",
 )
 _OPTION_LINE = re.compile(
-    r"^\s*([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*(.+?)\s*$"
+    r"^\s*([أإآاابجدهـو]|[A-Da-d])\s*[).:：\-]\s*(.+?)\s*$"
 )
 _DUPLICATE_OPTION_PREFIX = re.compile(
-    r"^\s*[أإآاابجدد]\s*[).:：\-]\s*"
+    r"^\s*[أإآاابجدهـو]\s*[).:：\-]\s*"
 )
 
 
@@ -294,7 +294,16 @@ def _strip_math_wrappers(value: str) -> str:
 
 def is_quantitative_question(text: Any) -> bool:
     """Recognize quantitative prompts for answer formatting without changing retrieval policy."""
-    raw = str(text or "").translate(_DIGIT_TRANSLATION)
+    raw_text = str(text or "")
+    photo_marker = "النص المستخرج من الصورة للاستدلال والبحث فقط:"
+    if photo_marker in raw_text:
+        raw_text = raw_text.split(photo_marker, 1)[1]
+        raw_text = re.split(
+            r"\n\s*\n(?:اعتمد على صورة الطالب نفسها|هذه مسألة)",
+            raw_text,
+            maxsplit=1,
+        )[0]
+    raw = raw_text.translate(_DIGIT_TRANSLATION)
     value = _fold_arabic(raw)
     if not value:
         return False
@@ -311,7 +320,8 @@ def is_quantitative_question(text: Any) -> bool:
         r"[ء-يA-Za-z]\s*=\s*[0-9٠-٩]+\s*[ء-يA-Za-z]",
         raw,
     ))
-    if has_numeric_operation or has_variable_equality:
+    has_numeric_ratio = bool(re.search(r"[0-9٠-٩]+\s*[:：]\s*[0-9٠-٩]+", raw))
+    if has_numeric_operation or has_variable_equality or has_numeric_ratio:
         return True
 
     verbal_context_markers = (
@@ -486,7 +496,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+        r"([أإآاابجدهـو]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
         try:
@@ -541,15 +551,27 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         if source_denominator == 0 or source_numerator / source_denominator != factor:
             return None
 
-        source_ratio = (
-            f"{_format_ratio_fraction(source_numerator)} ÷ "
-            f"{_format_ratio_fraction(source_denominator)}"
-        )
         equation_prefix = f"من المعادلة {source_equation}: " if source_equation else ""
+        if (
+            source_numerator.denominator == 1
+            and source_denominator.denominator == 1
+            and factor.denominator != 1
+        ):
+            source_ratio = _stacked_fraction_block([
+                (str(source_numerator.numerator), str(source_denominator.numerator)),
+                (str(factor.numerator), str(factor.denominator)),
+            ])
+            result_suffix = ""
+        else:
+            source_ratio = (
+                f"{_format_ratio_fraction(source_numerator)} ÷ "
+                f"{_format_ratio_fraction(source_denominator)}"
+            )
+            result_suffix = f" = {_format_ratio_fraction(factor)}"
         ratio_steps.append(
             f"{step_number}) {equation_prefix}"
             f"{numerator_name} ÷ {denominator_name} = "
-            f"{source_ratio} = {_format_ratio_fraction(factor)}."
+            f"{source_ratio}{result_suffix}."
         )
 
     ratio_display = (
@@ -560,10 +582,19 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         f"({numerator_name} ÷ {denominator_name})"
         for numerator_name, denominator_name, _ in factor_relationships
     ]
-    factor_product = " × ".join(
-        _format_ratio_fraction(factor)
-        for _, _, factor in factor_relationships
-    )
+    if any(factor.denominator != 1 for _, _, factor in factor_relationships):
+        factor_product = _stacked_fraction_chain(
+            [
+                (str(factor.numerator), str(factor.denominator))
+                for _, _, factor in factor_relationships
+            ],
+            [" × "] * (len(factor_relationships) - 1),
+        )
+    else:
+        factor_product = " × ".join(
+            _format_ratio_fraction(factor)
+            for _, _, factor in factor_relationships
+        )
     return (
         f"{answer_prefix}\n"
         + "\n".join(ratio_steps)
@@ -660,15 +691,26 @@ def solve_algebraic_chain_ratio(text: str) -> str | None:
     power = "²" if len(numerator_variables) == 2 else f"^{len(numerator_variables)}"
     numerator_constant = _format_fraction(numerator_scale_denominator)
     denominator_constant = _format_fraction(denominator_scale_denominator)
-    numerator_work = f"س{power} ÷ {numerator_constant}"
-    denominator_work = f"س{power} ÷ {denominator_constant}"
+    if (
+        numerator_scale_denominator.denominator == 1
+        and denominator_scale_denominator.denominator == 1
+    ):
+        numerator_work = _stacked_fraction_block([
+            (f"س{power}", str(numerator_scale_denominator.numerator))
+        ])
+        denominator_work = _stacked_fraction_block([
+            (f"س{power}", str(denominator_scale_denominator.numerator))
+        ])
+    else:
+        numerator_work = f"س{power} ÷ {numerator_constant}"
+        denominator_work = f"س{power} ÷ {denominator_constant}"
     ratio_display = f"({numerator_display}) ÷ ({denominator_display})"
     answer = _format_fraction(result)
 
     # Only attach an option letter when a unique explicit option matches.
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*"
+        r"([أإآاابجدهـو]|[A-Da-d])\s*[).:：\-]\s*"
         r"([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
@@ -812,7 +854,7 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد])\s*[:).：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+        r"([أإآاابجدهـو])\s*[:).：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, value in option_pattern.findall(raw):
         if Fraction(Decimal(value)) == answer:
@@ -886,12 +928,70 @@ def format_quantitative_explanation(value: Any) -> str:
     if not raw.strip():
         return ""
 
+    # Render simple textual fractions as stacked Telegram <pre> blocks.
+    # Parse each source line independently so no fraction can absorb text from
+    # the next explanation step or option.
+    atom = r"[A-Za-z\u0621-\u064A0-9٠-٩]+(?:[ \t]+[A-Za-z\u0621-\u064A0-٩]+)?"
+    fraction_piece = re.compile(
+        rf"(?<![\w/])(?P<num>{atom})[ \t]*/[ \t]*(?P<den>{atom})(?![\w/])"
+    )
+
+    def render_fraction_text(segment: str) -> str:
+        rendered_lines = []
+        for source_line in segment.splitlines(keepends=True):
+            line = source_line.rstrip("\r\n")
+            line_ending = source_line[len(line):]
+            matches = list(fraction_piece.finditer(line))
+            if not matches:
+                rendered_lines.append(source_line)
+                continue
+
+            parts = []
+            cursor = 0
+            index = 0
+            while index < len(matches):
+                last_index = index
+                separators = []
+                while last_index + 1 < len(matches):
+                    between = line[matches[last_index].end():matches[last_index + 1].start()]
+                    operator = re.fullmatch(r"[ \t]*(=|×)[ \t]*", between)
+                    if not operator:
+                        break
+                    separators.append(operator.group(1))
+                    last_index += 1
+
+                first_match = matches[index]
+                last_match = matches[last_index]
+                parts.append(line[cursor:first_match.start()])
+                fractions = [
+                    (item.group("num").strip(), item.group("den").strip())
+                    for item in matches[index:last_index + 1]
+                ]
+                if last_index > index:
+                    parts.append(_stacked_fraction_chain(fractions, separators))
+                else:
+                    parts.append(_stacked_fraction_block(fractions))
+                cursor = last_match.end()
+                index = last_index + 1
+
+            parts.append(line[cursor:])
+            rendered_lines.append("".join(parts) + line_ending)
+        return "".join(rendered_lines)
+
+    raw_parts = re.split(
+        r"(<pre\b[^>]*>.*?</pre>)", raw,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    for index in range(0, len(raw_parts), 2):
+        raw_parts[index] = render_fraction_text(raw_parts[index])
+    raw = "".join(raw_parts)
+
     pre_blocks: dict[str, str] = {}
 
     def hold_pre_block(match: re.Match[str]) -> str:
         token = f"\uFFF0PRE{len(pre_blocks)}\uFFF1"
         pre_blocks[token] = match.group(1).strip("\n")
-        return f"\n{token}\n"
+        return token
 
     raw = re.sub(
         r"<pre(?:\s[^>]*)?>(.*?)</pre>",
@@ -910,7 +1010,7 @@ def format_quantitative_explanation(value: Any) -> str:
         r"^(?:الإجابة|الجواب)(?:\s+(?:الصحيحة|النهائية|المعتمدة))?\s*[:：]\s*(.+)$"
     )
     option_answer_pattern = re.compile(
-        r"^([أإآاابجد])\s*[:：).\-]\s*(.+)$"
+        r"^([أإآاابجدهـو])\s*[:：).\-]\s*(.+)$"
     )
     headings = {
         "الحل", "الحل:", "الخطوات", "الخطوات:", "خطوات الحل",
@@ -928,7 +1028,10 @@ def format_quantitative_explanation(value: Any) -> str:
         if answer is None and not body_lines:
             option_match = option_answer_pattern.match(visible)
             if option_match:
-                answer = f"{option_match.group(1)}) {option_match.group(2).strip()}"
+                answer = (
+                    f"الإجابة الصحيحة: {option_match.group(1)}) "
+                    f"{option_match.group(2).strip()}"
+                )
                 continue
         body_lines.append(line)
 
@@ -944,8 +1047,10 @@ def format_quantitative_explanation(value: Any) -> str:
                 steps.append([content])
             continue
 
-        is_pre_token = any(token in visible for token in pre_blocks)
-        if is_pre_token:
+        # A standalone <pre> block continues the preceding explanation;
+        # a sentence that merely contains an inline fraction remains its own step.
+        is_standalone_pre_token = visible in pre_blocks
+        if is_standalone_pre_token:
             if steps:
                 steps[-1].append(line)
             else:

@@ -172,6 +172,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
             "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
             "format_quantitative_explanation": format_quantitative_explanation,
+            "fix_bidi": lambda value: value,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
@@ -250,6 +251,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         self.assertTrue(is_quantitative_question("12 + 8 = ؟"))
 
+    def test_numeric_ratio_and_photo_wrapper_are_classified_as_quantitative(self):
+        self.assertTrue(is_quantitative_question("3 : 5"))
+        wrapped_photo_text = (
+            "طلب الطالب: حل السؤال\n"
+            "النص المستخرج من الصورة للاستدلال والبحث فقط:\n"
+            "احسب مساحة المستطيل إذا كان طوله 8 وعرضه 4\n"
+            "اعتمد على صورة الطالب نفسها عند وجود اختلاف"
+        )
+        self.assertTrue(is_quantitative_question(wrapped_photo_text))
+
     def test_universal_quantitative_format_detector_does_not_misclassify_verbal_word_count(self):
         self.assertFalse(
             is_quantitative_question("احسب عدد الكلمات في الفقرة 12")
@@ -267,16 +278,17 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "طول ب ج = (2 / 3) × 30 = 20 سم"
         )
         formatted = format_quantitative_explanation(raw)
-        lines = formatted.splitlines()
-        self.assertEqual(lines[0], "الإجابة الصحيحة: ج (٢٠)")
-        self.assertEqual(lines[1], "")
-        self.assertEqual(lines[2], "خطوات الحل:")
-        self.assertEqual(lines[3], "")
-        self.assertTrue(lines[4].startswith("1. مطابقة الرؤوس:"))
-        self.assertTrue(lines[5].startswith("2. نسبة التشابه:"))
-        self.assertTrue(lines[6].startswith("3. ب ج / 30"))
-        self.assertTrue(lines[7].startswith("4. طول ب ج"))
-        self.assertEqual(len(lines), 8)
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج (٢٠)\n\nخطوات الحل:"))
+        self.assertIn("1. مطابقة الرؤوس:", formatted)
+        self.assertIn("2. نسبة التشابه:", formatted)
+        self.assertIn("3. ب ج", formatted)
+        self.assertIn("4. طول ب ج", formatted)
+        self.assertIn("<pre>", formatted)
+        self.assertGreaterEqual(formatted.count("<pre>"), 3)
+
+    def test_quantitative_formatter_adds_consistent_answer_prefix_for_direct_option(self):
+        formatted = format_quantitative_explanation("ج : ٢٠\nالحل\nالتعويض: 10 + 10 = 20")
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠"))
 
     def test_quantitative_formatter_normalizes_direct_option_answer_and_preserves_stacked_fractions(self):
         raw = (
@@ -288,9 +300,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "2) بالتعويض: ب ج / 30 = 24 / 36."
         )
         formatted = format_quantitative_explanation(raw)
-        self.assertTrue(formatted.startswith("ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
         self.assertIn("<pre>ب ج     أ ج\n──── = ────\nأ د     ج د</pre>", formatted)
-        self.assertIn("2. بالتعويض: ب ج / 30 = 24 / 36.", formatted)
+        self.assertIn("2. بالتعويض:", formatted)
+        self.assertIn("<pre>", formatted)
 
     def test_triangle_similarity_matches_vertices_by_equal_angles_not_side_order(self):
         from quantitative_verifier import solve_triangle_similarity_from_text
@@ -340,13 +353,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
         self.assertIn("الإجابة الصحيحة: أ) 1", result)
-        self.assertNotIn("<pre>", result)
+        self.assertIn("<pre>", result)
         self.assertIn("ك", result)
         self.assertIn("ن", result)
         self.assertIn("1) من المعادلة ك = 2م: ك ÷ م = 2 ÷ 1 = 2.", result)
-        self.assertIn("2) من المعادلة 4ل = 8ن: ن ÷ ل = 4 ÷ 8 = 1/2.", result)
+        self.assertIn("2) من المعادلة 4ل = 8ن: ن ÷ ل = <pre>", result)
+        self.assertIn("<pre>", result)
+        self.assertIn("─", result)
         self.assertIn("3) (ك × ن) ÷ (ل × م) = (ك ÷ م) × (ن ÷ ل).", result)
-        self.assertIn("4) نعوّض: 2 × 1/2 = 1.", result)
+        self.assertIn("4) نعوّض: ", result)
+        self.assertIn("= 1.", result)
         self.assertNotIn(r"\n", result)
 
     def test_separate_ratio_explanation_uses_plain_linear_math(self):
@@ -356,8 +372,9 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
-        self.assertNotIn("<pre>", result)
-        self.assertIn("2 × 1/2 = 1", result)
+        self.assertIn("<pre>", result)
+        self.assertIn("×", result)
+        self.assertIn("─", result)
         self.assertIn("(ك ÷ م) × (ن ÷ ل)", result)
 
 

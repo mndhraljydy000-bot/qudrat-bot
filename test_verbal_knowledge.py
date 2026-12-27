@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from verbal_knowledge import (
     should_use_direct_analogy_answer,
     format_verbal_answer_with_database_relations,
     is_verbal_analogy_question,
+    format_structured_analogy_answer,
 )
 
 
@@ -41,6 +43,16 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["display"], "سيارة : طيارة")
         self.assertEqual(pairs[3]["display"], "نحو : كتابة")
 
+    def test_parser_preserves_duplicate_option_positions(self):
+        pairs = parse_analogy_pairs(
+            "قلم : كتابة\n"
+            "أ) كتاب : قراءة\n"
+            "ب) كتاب : قراءة\n"
+            "ج) قلم : كتابة"
+        )
+        self.assertEqual(len(pairs), 3)
+        self.assertEqual(pairs[1]["signature"], pairs[2]["signature"])
+
     def test_parses_options_collapsed_into_one_ocr_line(self):
         pairs = parse_analogy_pairs(
             "السؤال: كان : صار أ) سيارة : طيارة ب) طباعة : تأليف "
@@ -50,6 +62,13 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[0]["signature"], "كان␟صار")
         self.assertEqual(pairs[1]["display"], "سيارة : طيارة")
         self.assertEqual(pairs[4]["display"], "حدث : زمان")
+
+    def test_numeric_ratios_are_not_misclassified_as_verbal_analogies(self):
+        self.assertFalse(
+            is_verbal_analogy_question(
+                "3 : 5\nأ) 6 : 10\nب) 8 : 9\nج) 2 : 7"
+            )
+        )
 
     def test_geometry_description_is_never_retrieved_as_a_verbal_analogy(self):
         geometry_text = (
@@ -475,26 +494,81 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertFalse(evidence["conflict"])
         self.assertIn("أ) حصان : مضمار\nالعلاقة: يتحرك في / يسير في", answer)
 
-    def test_part_whole_relation_does_not_reverse_page_book_order(self):
+    def test_part_whole_relation_uses_a_whitelisted_inverse_without_using_incomplete_key(self):
         query = (
             "صفحة : كتاب\n"
-            "أ) قلم : كتابة\n"
-            "ب) باب : مفتاح"
+            "أ) حديقة : زهور\n"
+            "ب) انكسار : انعكاس"
         )
         reversed_record = row(
-            9321, "كتاب : صفحة", ["صفحة : كتاب"],
-            None, "العلاقة: جزء منه",
+            9321, "كتاب : صفحة", ["مجلة : مقال", "غرفة : بيت"],
+            "مجلة : مقال", "العلاقة: فيه",
         )
+        reversed_record["incomplete"] = True
         responses = {
             query: [reversed_record],
             "صفحة كتاب": [reversed_record],
-            "قلم كتابة": [],
-            "باب مفتاح": [],
+            "حديقة زهور": [],
+            "انكسار انعكاس": [],
         }
         result = search_verbal_analogy_evidence(FakeRpc(responses), query)
         self.assertEqual(result["exact_rows"], [])
-        self.assertNotIn("جزء منه", format_verbal_answer_with_database_relations("", result))
+        self.assertEqual(result["stem_relation_evidence"]["relation"], "جزء من")
+        self.assertIsNone(build_direct_analogy_decision(result))
+        self.assertIsNone(format_direct_analogy_answer(result))
+        self.assertIn("العلاقة: جزء من", format_verbal_answer_with_database_relations("", result))
         self.assertEqual(result["option_relation_evidence"][0]["records"], [])
+
+    def test_incomplete_exact_row_cannot_supply_a_direct_answer_key(self):
+        query = "كان : صار\nأ) سيارة : طيارة\nب) طباعة : تأليف"
+        incomplete_row = row(
+            9330, "كان : صار",
+            ["سيارة : طيارة", "طباعة : تأليف"],
+            "سيارة : طيارة", "العلاقة: فئة",
+        )
+        incomplete_row["incomplete"] = True
+        result = search_verbal_analogy_evidence(
+            FakeRpc({
+                query: [incomplete_row],
+                "كان صار": [incomplete_row],
+                "سيارة طيارة": [incomplete_row],
+                "طباعة تأليف": [incomplete_row],
+            }),
+            query,
+        )
+        self.assertIsNone(build_direct_analogy_decision(result))
+        self.assertIsNone(format_direct_analogy_answer(result))
+
+    def test_structured_verbal_answer_uses_unique_match_flag(self):
+        from verbal_knowledge import parse_analogy_pairs
+        query = "حصان : مضمار\nأ) اتحاد : قوة\nب) سيارة : شارع\nج) قدم : حذاء"
+        pairs = parse_analogy_pairs(query)
+        result = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": "يتحرك في",
+                "relations": ["يتحرك في"],
+                "semantic_keys": ["movement-in"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        payload = {
+            "stem_relation": "يتحرك في",
+            "options": [
+                {"label": "أ", "pair": "اتحاد : قوة", "relation": "ترابط معنوي", "matches": False},
+                {"label": "ب", "pair": "سيارة : شارع", "relation": "تسير على طريق", "matches": True},
+                {"label": "ج", "pair": "قدم : حذاء", "relation": "شيء يلبس في القدم", "matches": False},
+            ],
+        }
+        answer = format_structured_analogy_answer(json.dumps(payload, ensure_ascii=False), result)
+        self.assertIn("الإجابة الصحيحة: ب) سيارة : شارع", answer)
+        payload["options"][0]["label"] = "ب"
+        rejected = format_structured_analogy_answer(json.dumps(payload, ensure_ascii=False), result)
+        self.assertIn("غير محسومة", rejected)
+        self.assertNotIn("الإجابة الصحيحة:", rejected)
 
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (

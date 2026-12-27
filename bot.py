@@ -52,6 +52,8 @@ from verbal_knowledge import (
     should_use_direct_analogy_answer,
     guard_verbal_answer_consistency,
     format_verbal_answer_with_database_relations,
+    format_structured_analogy_answer,
+    parse_analogy_pairs,
     is_verbal_analogy_question,
 )
 from quantitative_verifier import (
@@ -283,18 +285,23 @@ def fix_bidi(text):
     return re.sub(r'<pre>(.*?)</pre>', process_pre, text, flags=re.DOTALL)
 
 
-def generate_gemini_content(contents, thinking_level=None):
-    """Use round-robin keys and optionally raise reasoning depth for image tasks."""
-    generation_config = None
+def generate_gemini_content(
+    contents, thinking_level=None, response_mime_type=None
+):
+    """Use the pinned Gemini model and optional constrained output formatting."""
+    config_values = {}
     if thinking_level is not None:
         normalized_level = str(thinking_level).strip().upper()
         if normalized_level not in {"MINIMAL", "LOW", "MEDIUM", "HIGH"}:
             raise ValueError(f"Unsupported Gemini thinking level: {thinking_level}")
-        generation_config = types.GenerateContentConfig(
-            thinking_config=types.ThinkingConfig(
-                thinking_level=getattr(types.ThinkingLevel, normalized_level)
-            )
+        config_values["thinking_config"] = types.ThinkingConfig(
+            thinking_level=getattr(types.ThinkingLevel, normalized_level)
         )
+    if response_mime_type is not None:
+        config_values["response_mime_type"] = response_mime_type
+    generation_config = (
+        types.GenerateContentConfig(**config_values) if config_values else None
+    )
     candidates = GEMINI_KEY_POOL.candidates()
     if not candidates:
         raise GeminiTemporarilyUnavailable(
@@ -411,14 +418,41 @@ def ask_gemini(
         if deterministic_answer:
             print("Supported quantitative solver handled the question deterministically; Gemini call skipped.")
             return sanitize_telegram_html(
-                normalize_math_output_for_telegram(
-                    format_quantitative_explanation(deterministic_answer)
+                fix_bidi(
+                    normalize_math_output_for_telegram(
+                        format_quantitative_explanation(deterministic_answer)
+                    )
                 )
             )
 
+    verbal_question = is_verbal_analogy_question(user_text)
+    if verbal_question and not verbal_evidence:
+        parsed_pairs = parse_analogy_pairs(user_text)
+        if len(parsed_pairs) >= 3:
+            verbal_evidence = {
+                "stem": parsed_pairs[0],
+                "options": parsed_pairs[1:],
+                "rows": [],
+                "exact_rows": [],
+                "stem_relation_evidence": {
+                    "relation": None,
+                    "relations": [],
+                    "semantic_keys": [],
+                    "conflict": False,
+                },
+                "option_relation_evidence": [],
+                "query_count": 0,
+                "query_errors": 1,
+            }
+            verbal_evidence_context = (
+                "لم تُرجع قاعدة البيانات سجلات قابلة للاستخدام لهذا السؤال. "
+                "لا تدّعِ وجود علاقة محفوظة؛ استنتج العلاقة من نص الزوج فقط، "
+                "وقارن جميع الخيارات مع الحفاظ على ترتيبها واتجاهها. "
+                "اعتبر النتيجة استنتاجًا لغويًا لا إجابة موثقة من المصدر."
+            )
+
     quantitative_response = (
-        not verbal_evidence
-        and not is_verbal_analogy_question(user_text)
+        not verbal_question
         and (
             is_quantitative_question(user_text)
             or should_retrieve_quantitative_knowledge(user_text, similar_questions)
@@ -480,10 +514,16 @@ def ask_gemini(
             "\n\nتعليمات ملزمة لتحليل علاقات خيارات التناظر:\n"
             "1. ابدأ بالزوج الأصلي، ثم اذكر علاقته كما وردت في قاعدة البيانات.\n"
             "2. بعد ذلك اذكر العلاقة المحفوظة لكل خيار من سجل يكون فيه زوج الخيار نفسه نص السؤال الأصلي؛ لا تعتبر ظهوره كخيار في سؤال آخر دليلاً على علاقته.\n"
-            "3. إذا لم يوجد سجل مباشر لزوج خيار، قل إن علاقته غير محفوظة مباشرة، ولا تنشئ علاقة من معرفتك أو من التخمين.\n"
+            "3. إذا لم يوجد سجل مباشر لزوج خيار، حلل الزوج لغويًا وبيّن أن العلاقة مستنتجة لا محفوظة.\n"
             "4. إذا اختلفت السجلات المباشرة على علاقة الزوج، اذكر التعارض ولا تختَر وصفاً واحداً بالتخمين.\n"
-            "5. لا تخترع علاقة مثل (تتابع مرحلي) أو (وسائل نقل) إلا إذا وردت في المصدر.\n"
-            "6. ضع الإجابة النهائية بعد عرض علاقات الخيارات كلها.\n"
+            "5. لا تخترع علاقة فضفاضة؛ افحص العلاقة واتجاهها بين الطرفين.\n"
+            "6. أخرج JSON فقط، بلا Markdown أو نص خارجه، بالشكل التالي:\n"
+            '{"stem_relation":"العلاقة الدقيقة للزوج الأصلي",'
+            '"options":[{"label":"أ","pair":"نص الخيار كما ورد",'
+            '"relation":"علاقة الخيار","matches":true,"reason":"سبب مختصر"}]}\n'
+            "7. أدرج كل الخيارات مرة واحدة وبالترتيب والتسميات الأصلية. "
+            "اجعل matches=true لخيار واحد فقط إذا كان التطابق واضحًا، وإلا اجعلها false للجميع. "
+            "لا تضف حرف إجابة نهائيًا؛ سيُحسم الاختيار بعد التحقق من البيانات.\n"
             "\nأدلة التناظر المستخرجة من قاعدة البيانات:\n"
             + verbal_evidence_context
         )
@@ -511,19 +551,17 @@ def ask_gemini(
         response = generate_gemini_content(
             contents,
             thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
+            response_mime_type="application/json" if verbal_evidence else None,
         )
-        answer_text = fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
-        if quantitative_response:
-            answer_text = format_quantitative_explanation(answer_text)
-        if verbal_evidence_context:
-            guarded_text = guard_verbal_answer_consistency(answer_text)
-            if guarded_text != answer_text:
-                print("Verbal answer consistency guard withheld a choice marked as non-matching.")
-            answer_text = guarded_text
         if verbal_evidence:
-            answer_text = format_verbal_answer_with_database_relations(
-                answer_text, verbal_evidence
+            answer_text = format_structured_analogy_answer(
+                response.text or "", verbal_evidence
             )
+        else:
+            answer_text = response.text or "تعذر إنشاء إجابة نصية واضحة."
+            if quantitative_response:
+                answer_text = format_quantitative_explanation(answer_text)
+        answer_text = fix_bidi(answer_text)
         return sanitize_telegram_html(
             normalize_math_output_for_telegram(answer_text)
         )
@@ -820,8 +858,10 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 "إذا تعذر عليك قراءته حتى من الصورة."
             )
         if deterministic_photo_answer:
-            response_text = normalize_math_output_for_telegram(
-                format_quantitative_explanation(deterministic_photo_answer)
+            response_text = fix_bidi(
+                normalize_math_output_for_telegram(
+                    format_quantitative_explanation(deterministic_photo_answer)
+                )
             )
             answer_engine = "deterministic"
         else:
