@@ -125,7 +125,7 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
             duplicate_label = "أ" if duplicate_label in {"إ", "آ", "ا"} else duplicate_label
             if duplicate_label == option_label:
                 left = left[duplicate_prefix.end():].strip()
-        trailing_label = re.search(        trailing_label = re.search(
+        trailing_label = re.search(
             r"\s+[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[\)\]]?\s*$",
             right,
         )
