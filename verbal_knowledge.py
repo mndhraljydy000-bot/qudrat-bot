@@ -21,15 +21,34 @@ _INLINE_OPTION_SPLIT_RE = re.compile(
 
 
 _POLL_PERCENT_LINE_RE = re.compile(r"^\s*\d+(?:[.,٫]\d+)?\s*[%٪]\s*$")
+_DIGIT_CHARS = "0-9٠-٩۰-۹"
 _POLL_TIME_RE = re.compile(
-    r"\d{1,2}:\d{2}\s*(?:AM|PM|صباحًا|مساءً|ص|م)\b",
+    rf"[{_DIGIT_CHARS}]{{1,2}}\s*:\s*[{_DIGIT_CHARS}]{{2}}"
+    rf"(?:\s*(?:AM|PM|صباحًا|مساءً|ص|م)\b)?",
     re.IGNORECASE,
 )
 _POLL_COUNT_PREFIX_RE = re.compile(
-    r"^\s*(?:(?:\d+(?:[.,٫]\d+)?\s*[KkMm])|(?:\d{1,3}(?:,\d{3})+)|(?:\d{2,5}))"
-    r"\s+(?=[^\n]*[\u0600-\u06ffA-Za-z][^\n]*[:：])",
+    rf"^\s*(?:(?:[{_DIGIT_CHARS}]+(?:[.,٫][{_DIGIT_CHARS}]+)?\s*[KkMm])|"
+    rf"(?:[{_DIGIT_CHARS}]{{1,3}}(?:,[{_DIGIT_CHARS}]{{3}})+)|"
+    rf"(?:[{_DIGIT_CHARS}]{{2,5}}))"
+    rf"\s+(?=[^\n]*[\u0600-\u06ffA-Za-z][^\n]*[:：])",
     re.IGNORECASE,
 )
+_QUESTION_NUMBER_PREFIX_RE = re.compile(
+    rf"^\s*(?:سؤال(?:\s+رقم)?|السؤال(?:\s+رقم)?)?\s*"
+    rf"[{_DIGIT_CHARS}]{{1,3}}\s*[).:\-]\s*"
+)
+_NEXT_QUESTION_AFTER_OPTION_RE = re.compile(
+    rf"^\s*(?:أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:\-]\s*"
+    rf"(?:سؤال(?:\s+رقم)?|السؤال(?:\s+رقم)?)?\s*"
+    rf"[{_DIGIT_CHARS}]{{1,3}}\s*[).:\-]\s*"
+)
+
+
+def _strip_question_number_prefix(value: Any) -> str:
+    """Remove a question number from the beginning of an OCR stem, not from its words."""
+    line = _PREFIX_RE.sub("", str(value or "").strip())
+    return _QUESTION_NUMBER_PREFIX_RE.sub("", line, count=1).strip()
 
 
 def _clean_poll_noise_lines(text: Any) -> List[str]:
@@ -97,6 +116,14 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
     left = parts[0].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     right = parts[1].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     right = re.split(r"\s+(?:العلاقة|علاقة|والعلاقة|ملاحظة)(?:\s*[:：]|\s+)", right, maxsplit=1)[0].strip()
+        # Some OCR output repeats the option marker inside the option text:
+        # "أ) أ قبيلة : رجل". Remove only the same standalone leading label.
+        duplicate_prefix = re.match(r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)(?=\s+)", left)
+        if duplicate_prefix:
+            duplicate_label = duplicate_prefix.group(1)
+            duplicate_label = "أ" if duplicate_label in {"إ", "آ", "ا"} else duplicate_label
+            if duplicate_label == option_label:
+                left = left[duplicate_prefix.end():].strip()
     if option_label:
         trailing_label = re.search(
             r"\s+[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[\)\]]?\s*$",
@@ -120,6 +147,11 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
 def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
     """Read the stem pair and subsequent choice pairs from student text/OCR."""
     lines = _clean_poll_noise_lines(text)
+    if lines:
+        # Numbered stems such as "٢. سرب : طير" must match the unnumbered
+        # source record. A number after an option marker indicates OCR crossed
+        # into the next question; never count that as another option.
+        lines[0] = _strip_question_number_prefix(lines[0])
     if len(lines) == 1 and re.search(r"\s+[*•]\s*", lines[0]):
         lines = re.split(r"\s+(?=[*•])", lines[0])
     expanded_lines: List[str] = []
@@ -132,6 +164,11 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
     lines = expanded_lines
     pairs: List[Dict[str, str]] = []
     for index, line in enumerate(lines):
+        if index > 0 and (
+            _NEXT_QUESTION_AFTER_OPTION_RE.match(line)
+            or (len(pairs) >= 2 and _QUESTION_NUMBER_PREFIX_RE.match(line))
+        ):
+            break
         pair = _parse_pair_line(line)
         if pair:
             # Preserve duplicate choices: their original positions determine
