@@ -949,16 +949,16 @@ def _recover_analogy_query_from_source_rows(
     query_text: str,
     source_rows: Optional[List[Dict[str, Any]]],
 ) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
-    """Recover unread OCR choices only from complete source rows with the exact stem.
+    """Recover missing OCR choices only from a unique complete row with the exact stem.
 
-    This fallback is intentionally strict: OCR must identify exactly one word-pair
-    stem, every recovered choice must itself parse as a pair, and every eligible
-    complete source row for that stem must have the same option set.
+    Any choices OCR did recognize must be an exact subset of the saved choices.
+    This permits a stray next-question marker to truncate the OCR list, but never
+    permits an unrelated or conflicting pair to be silently replaced.
     """
     parsed = parse_analogy_pairs(query_text)
-    if len(parsed) != 1:
+    if not parsed:
         return None
-    stem = parsed[0]
+    stem, observed_options = parsed[0], parsed[1:]
     candidates: List[Tuple[Dict[str, Any], List[Dict[str, str]]]] = []
     option_sets = set()
     for row in source_rows or []:
@@ -972,8 +972,21 @@ def _recover_analogy_query_from_source_rows(
         if len(option_pairs) < 2 or any(pair is None for pair in option_pairs):
             continue
         normalized_pairs = [pair for pair in option_pairs if pair is not None]
-        option_set = tuple(sorted(pair["signature"] for pair in normalized_pairs))
-        option_sets.add(option_set)
+        # Do not overwrite OCR that already supplied a full choice set.
+        if len(observed_options) >= len(normalized_pairs):
+            continue
+        source_signatures = [pair["signature"] for pair in normalized_pairs]
+        remaining = list(source_signatures)
+        subset_matches = True
+        for observed in observed_options:
+            try:
+                remaining.remove(observed["signature"])
+            except ValueError:
+                subset_matches = False
+                break
+        if not subset_matches:
+            continue
+        option_sets.add(tuple(sorted(source_signatures)))
         candidates.append((row, normalized_pairs))
 
     # A same-stem question with multiple saved choice sets is not safe to rebuild.
@@ -1002,13 +1015,13 @@ def search_verbal_analogy_evidence(
     pairs = parse_analogy_pairs(working_query)
     source_option_fallback = False
     source_seed_rows: List[Dict[str, Any]] = []
-    if len(pairs) < 2:
-        recovered = _recover_analogy_query_from_source_rows(query_text, source_rows)
-        if not recovered:
-            return None
+    recovered = _recover_analogy_query_from_source_rows(query_text, source_rows)
+    if recovered:
         working_query, source_seed_rows = recovered
         pairs = parse_analogy_pairs(working_query)
         source_option_fallback = True
+    elif len(pairs) < 2:
+        return None
     elif not is_verbal_analogy_question(working_query):
         return None
     if len(pairs) < 2 or not is_verbal_analogy_question(working_query):
@@ -1078,6 +1091,19 @@ def search_verbal_analogy_evidence(
                 row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
             )
             records.setdefault(key, dict(row))
+
+    # Direct stem lookup may find the exact saved row even when the initial
+    # lexical retrieval did not. Re-run the same strict subset check so partial
+    # OCR option lists can be expanded from that source row.
+    if not source_option_fallback:
+        recovered = _recover_analogy_query_from_source_rows(
+            query_text, list(records.values())
+        )
+        if recovered:
+            working_query, source_seed_rows = recovered
+            pairs = parse_analogy_pairs(working_query)
+            stem, option_pairs = pairs[0], pairs[1:]
+            source_option_fallback = True
 
     scored, exact_rows = [], []
     for row in records.values():
