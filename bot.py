@@ -846,10 +846,11 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             attach_answer_feedback(sent_message, answer_id)
             return
 
+        source_domain_rows = list(exact_source_rows) + list(similar)
         knowledge = (
             search_source_knowledge(supabase, search_text)
             if not analogy_evidence
-            and should_retrieve_quantitative_knowledge(search_text, similar)
+            and should_retrieve_quantitative_knowledge(search_text, source_domain_rows)
             else []
         )
         if knowledge:
