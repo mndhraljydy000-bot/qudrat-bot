@@ -397,7 +397,7 @@ def ask_gemini(
     user_text, similar_questions=None, image_b64=None, source_images=None,
     image_bytes=None, image_mime_type="image/jpeg",
     verbal_evidence_context=None, verbal_evidence=None,
-    allow_deterministic=True,
+    allow_deterministic=True, question_text_for_classification=None,
 ):
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
     # without an LLM. Skip this path for student photos so image-dependent
@@ -416,12 +416,15 @@ def ask_gemini(
                 )
             )
 
+    # Classify the actual question/OCR text, not the instruction wrapper
+    # ("النص المستخرج من الصورة...") that is added for Gemini vision prompts.
+    classification_text = str(question_text_for_classification or user_text or "")
     quantitative_response = (
         not verbal_evidence
-        and not is_verbal_analogy_question(user_text)
+        and not is_verbal_analogy_question(classification_text)
         and (
-            is_quantitative_question(user_text)
-            or should_retrieve_quantitative_knowledge(user_text, similar_questions)
+            is_quantitative_question(classification_text)
+            or should_retrieve_quantitative_knowledge(classification_text, similar_questions)
         )
     )
     prompt = (
@@ -833,6 +836,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 image_mime_type="image/jpeg",
                 verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
                 verbal_evidence=analogy_evidence,
+                question_text_for_classification=retrieval_text,
             )
             answer_engine = GEMINI_MODEL
         sent_message = reply_safely(reply_message, response_text)
