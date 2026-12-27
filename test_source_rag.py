@@ -1891,5 +1891,49 @@ class IncompleteSourceContextSafetyTests(unittest.TestCase):
         self.assertEqual(result["label"], "ب")
         self.assertEqual(result["option_text"], "٤")
 
+
+class ActualSourceOptionFormatTests(unittest.TestCase):
+    def test_saved_answer_with_space_after_letter_matches_current_option(self):
+        # Mirrors the real source row format: "أ ٥", "ب ١٠", and stored_answer "أ ٥".
+        source_row = {
+            "id": 919,
+            "source_code": "muaser",
+            "question_text": (
+                "وزع مدرس ٣٥ قلم على ثلاثة طلاب ، أعطى الثاني ضعف الأول "
+                "وأعطى الثالث ضعف الثاني ، كم قلم أعطى للأول؟"
+            ),
+            "options": ["أ ٥", "ب ١٠", "ج ٢٠", "د ٢٥"],
+            "stored_answer": "أ ٥",
+            "explanation": None,
+            "incomplete": False,
+            "needs_image": False,
+        }
+        query = (
+            "وزع مدرس ٣٥ قلم على ثلاثة طلاب، أعطى الثاني ضعف الأول "
+            "وأعطى الثالث ضعف الثاني، كم قلم أعطى للأول؟\n"
+            "أ) ٥\nب) ١٠\nج) ٢٠\nد) ٢٥"
+        )
+        result = resolve_exact_source_answer(query, [source_row])
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "أ")
+        self.assertEqual(result["option_text"], "٥")
+
+    def test_space_label_parser_does_not_treat_arabic_word_as_option(self):
+        query = (
+            "أوجد ناتج ٣ + ٢\n"
+            "أ) ٤\nب) ٥\nج) ٦\nد) ٧"
+        )
+        self.assertEqual(
+            resolve_exact_source_answer(query, [{
+                "source_code": "muaser",
+                "question_text": "أوجد ناتج ٣ + ٢",
+                "options": ["أ ٤", "ب ٥", "ج ٦", "د ٧"],
+                "stored_answer": "ب ٥",
+                "incomplete": False,
+                "needs_image": False,
+            }])["label"],
+            "ب",
+        )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
