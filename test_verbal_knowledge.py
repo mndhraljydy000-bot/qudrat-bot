@@ -161,12 +161,12 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_recovers_shifted_partial_ocr_options_from_exact_source_row(self):
         ocr_text = (
-            "٢. سرب : طير\\n"
-            "العلاقة: غير مسجلة.\\n"
-            "أ) أ قبيلة : رجل\\n"
-            "ب) ٣. صَرَة : جُلّ\\n"
-            "ج) ب جماعة : قوم\\n"
-            "د) ج إصبع : يد\\n"
+            "٢. سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ٣. صَرَة : جُلّ\n"
+            "ج) ب جماعة : قوم\n"
+            "د) ج إصبع : يد\n"
             "هـ) د شبل : أسد"
         )
         source = row(
@@ -215,7 +215,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         result = search_verbal_analogy_evidence(
             FakeRpc({}),
-            "سرب : طير\\nأ) خيار غير موجود : في المصدر",
+            "سرب : طير\nأ) خيار غير موجود : في المصدر",
             source_rows=[source],
         )
         self.assertIsNotNone(result)
