@@ -116,6 +116,7 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
     left = parts[0].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     right = parts[1].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     right = re.split(r"\s+(?:العلاقة|علاقة|والعلاقة|ملاحظة)(?:\s*[:：]|\s+)", right, maxsplit=1)[0].strip()
+    if option_label:
         # Some OCR output repeats the option marker inside the option text:
         # "أ) أ قبيلة : رجل". Remove only the same standalone leading label.
         duplicate_prefix = re.match(r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)(?=\s+)", left)
@@ -124,8 +125,7 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
             duplicate_label = "أ" if duplicate_label in {"إ", "آ", "ا"} else duplicate_label
             if duplicate_label == option_label:
                 left = left[duplicate_prefix.end():].strip()
-    if option_label:
-        trailing_label = re.search(
+        trailing_label = re.search(        trailing_label = re.search(
             r"\s+[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[\)\]]?\s*$",
             right,
         )
