@@ -921,15 +921,15 @@ def format_quantitative_explanation(value: Any) -> str:
     # Render simple textual fractions as stacked Telegram <pre> blocks.
     # Parse each source line independently so no fraction can absorb text from
     # the next explanation step or option.
-    atom = r"[A-Za-z\\u0621-\\u064A0-9٠-٩]+(?:[ \\t]+[A-Za-z\\u0621-\\u064A0-٩]+)?"
+    atom = r"[A-Za-z\u0621-\u064A0-9٠-٩]+(?:[ \t]+[A-Za-z\u0621-\u064A0-٩]+)?"
     fraction_piece = re.compile(
-        rf"(?<![\\w/])(?P<num>{atom})[ \\t]*/[ \\t]*(?P<den>{atom})(?![\\w/])"
+        rf"(?<![\w/])(?P<num>{atom})[ \t]*/[ \t]*(?P<den>{atom})(?![\w/])"
     )
 
     def render_fraction_text(segment: str) -> str:
         rendered_lines = []
         for source_line in segment.splitlines(keepends=True):
-            line = source_line.rstrip("\\r\\n")
+            line = source_line.rstrip("\r\n")
             line_ending = source_line[len(line):]
             matches = list(fraction_piece.finditer(line))
             if not matches:
@@ -944,7 +944,7 @@ def format_quantitative_explanation(value: Any) -> str:
                 separators = []
                 while last_index + 1 < len(matches):
                     between = line[matches[last_index].end():matches[last_index + 1].start()]
-                    operator = re.fullmatch(r"[ \\t]*(=|×)[ \\t]*", between)
+                    operator = re.fullmatch(r"[ \t]*(=|×)[ \t]*", between)
                     if not operator:
                         break
                     separators.append(operator.group(1))
@@ -969,7 +969,7 @@ def format_quantitative_explanation(value: Any) -> str:
         return "".join(rendered_lines)
 
     raw_parts = re.split(
-        r"(<pre\\b[^>]*>.*?</pre>)", raw,
+        r"(<pre\b[^>]*>.*?</pre>)", raw,
         flags=re.IGNORECASE | re.DOTALL,
     )
     for index in range(0, len(raw_parts), 2):
