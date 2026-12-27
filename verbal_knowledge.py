@@ -988,7 +988,7 @@ def _recover_analogy_query_from_source_rows(
     for index, pair in enumerate(canonical_options):
         label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
         lines.append(f"{label}) {pair['display']}")
-    return "\\n".join(lines), [item[0] for item in candidates]
+    return "\n".join(lines), [item[0] for item in candidates]
 
 
 def search_verbal_analogy_evidence(
