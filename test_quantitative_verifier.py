@@ -172,6 +172,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
             "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
             "format_quantitative_explanation": format_quantitative_explanation,
+            "fix_bidi": lambda value: value,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
