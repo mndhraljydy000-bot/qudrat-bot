@@ -170,6 +170,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "solve_algebraic_chain_ratio": solve_algebraic_chain_ratio,
             "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
             "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
+            "format_quantitative_explanation": format_quantitative_explanation,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
@@ -241,11 +242,28 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         formatted = format_quantitative_explanation(raw)
         lines = formatted.splitlines()
         self.assertEqual(lines[0], "الإجابة الصحيحة: ج (٢٠)")
-        self.assertTrue(lines[1].startswith("1) مطابقة الرؤوس:"))
-        self.assertTrue(lines[2].startswith("2) نسبة التشابه:"))
-        self.assertTrue(lines[3].startswith("3) ب ج / 30"))
-        self.assertTrue(lines[4].startswith("4) طول ب ج"))
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(lines[1], "")
+        self.assertEqual(lines[2], "خطوات الحل:")
+        self.assertEqual(lines[3], "")
+        self.assertTrue(lines[4].startswith("1. مطابقة الرؤوس:"))
+        self.assertTrue(lines[5].startswith("2. نسبة التشابه:"))
+        self.assertTrue(lines[6].startswith("3. ب ج / 30"))
+        self.assertTrue(lines[7].startswith("4. طول ب ج"))
+        self.assertEqual(len(lines), 8)
+
+    def test_quantitative_formatter_normalizes_direct_option_answer_and_preserves_stacked_fractions(self):
+        raw = (
+            "ج : ٢٠\n"
+            "1) من تناسب أضلاع المثلثين:\n"
+            "<pre>ب ج     أ ج\n"
+            "──── = ────\n"
+            "أ د     ج د</pre>\n"
+            "2) بالتعويض: ب ج / 30 = 24 / 36."
+        )
+        formatted = format_quantitative_explanation(raw)
+        self.assertTrue(formatted.startswith("ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
+        self.assertIn("<pre>ب ج     أ ج\n──── = ────\nأ د     ج د</pre>", formatted)
+        self.assertIn("2. بالتعويض: ب ج / 30 = 24 / 36.", formatted)
 
     def test_triangle_similarity_matches_vertices_by_equal_angles_not_side_order(self):
         from quantitative_verifier import solve_triangle_similarity_from_text
@@ -260,16 +278,18 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         result = solve_triangle_similarity_from_text(question)
         self.assertIsNotNone(result)
-        self.assertIn("الإجابة الصحيحة: ج) 20 سم", result)
-        self.assertIn("ب ↔ أ", result)
-        self.assertIn("ج ↔ د", result)
-        self.assertIn("أب ↔ أج", result)
-        self.assertIn("أج ↔ جد", result)
-        self.assertIn("بج ↔ أد", result)
-        self.assertNotIn("<pre>", result)
-        self.assertIn("16/24 = 24/36 = 2/3", result)
-        self.assertIn("س/30 = 2/3", result)
-        self.assertIn("س = 30 × 2/3 = 20 سم", result)
+        self.assertTrue(result.startswith("ج) 20\n\nخطوات الحل:"))
+        self.assertIn("1. من تناسب أضلاع المثلثين:", result)
+        self.assertIn("2. بالتعويض عن الأطوال المعلومة:", result)
+        self.assertIn("3. حساب طول (ب ج):", result)
+        self.assertEqual(result.count("<pre>"), 3)
+        self.assertIn("ب ج", result)
+        self.assertIn("أ د", result)
+        self.assertIn("أ ج", result)
+        self.assertIn("ج د", result)
+        self.assertIn("24", result)
+        self.assertIn("36", result)
+        self.assertIn("20 سم", result)
         self.assertNotIn("28.8", result)
 
     def test_triangle_similarity_rejects_inconsistent_known_side_ratios(self):
@@ -324,9 +344,12 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         result = solve_triangle_similarity_from_text(question)
         self.assertIsNotNone(result)
-        self.assertIn("الإجابة الصحيحة: ج) 20 سم", result)
-        self.assertIn("B ↔ A", result)
-        self.assertIn("C ↔ D", result)
+        self.assertTrue(result.startswith("ج) 20\n\nخطوات الحل:"))
+        self.assertIn("B C", result)
+        self.assertIn("A D", result)
+        self.assertIn("A C", result)
+        self.assertIn("C D", result)
+        self.assertIn("20 سم", result)
 
     def test_protected_question_detectors_cover_the_two_failure_patterns(self):
         triangle = (
