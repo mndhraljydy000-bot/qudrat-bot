@@ -45,9 +45,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_parser_preserves_duplicate_option_positions(self):
         pairs = parse_analogy_pairs(
-            "قلم : كتابة\\n"
-            "أ) كتاب : قراءة\\n"
-            "ب) كتاب : قراءة\\n"
+            "قلم : كتابة\n"
+            "أ) كتاب : قراءة\n"
+            "ب) كتاب : قراءة\n"
             "ج) قلم : كتابة"
         )
         self.assertEqual(len(pairs), 3)
