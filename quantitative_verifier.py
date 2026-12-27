@@ -15,10 +15,10 @@ _DIGIT_TRANSLATION = str.maketrans(
     "0123456789.,",
 )
 _OPTION_LINE = re.compile(
-    r"^\s*([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*(.+?)\s*$"
+    r"^\s*([أإآاابجدهـو]|[A-Da-d])\s*[).:：\-]\s*(.+?)\s*$"
 )
 _DUPLICATE_OPTION_PREFIX = re.compile(
-    r"^\s*[أإآاابجدد]\s*[).:：\-]\s*"
+    r"^\s*[أإآاابجدهـو]\s*[).:：\-]\s*"
 )
 
 
@@ -486,7 +486,7 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+        r"([أإآاابجدهـو]|[A-Da-d])\s*[).:：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
         try:
@@ -700,7 +700,7 @@ def solve_algebraic_chain_ratio(text: str) -> str | None:
     # Only attach an option letter when a unique explicit option matches.
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد]|[A-Da-d])\s*[).:：\-]\s*"
+        r"([أإآاابجدهـو]|[A-Da-d])\s*[).:：\-]\s*"
         r"([0-9]+(?:\.[0-9]+)?)"
     )
     for label, option_value in option_pattern.findall(normalized):
@@ -844,7 +844,7 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
 
     option_matches = []
     option_pattern = re.compile(
-        r"([أإآاابجدد])\s*[:).：\-]\s*([0-9]+(?:\.[0-9]+)?)"
+        r"([أإآاابجدهـو])\s*[:).：\-]\s*([0-9]+(?:\.[0-9]+)?)"
     )
     for label, value in option_pattern.findall(raw):
         if Fraction(Decimal(value)) == answer:
