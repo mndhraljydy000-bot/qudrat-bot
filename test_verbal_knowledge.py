@@ -428,6 +428,74 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["status"], "conflict")
         self.assertIn("توجد إجابات متعارضة في سجلات السؤال المطابقة", format_direct_analogy_answer(result))
 
+    def test_same_meaning_relation_variants_are_listed_together_for_stem(self):
+        query = (
+            "حصان : مضمار\n"
+            "أ) سيارة : طريق\n"
+            "ب) طائر : عش"
+        )
+        first = row(
+            9301, "حصان : مضمار", ["سيارة : طريق", "طائر : عش"],
+            None, "العلاقة: يتحرك في (المضمار مسار محدد)",
+        )
+        second = row(
+            9302, "حصان : مضمار", [], None, "العلاقة: يسير في",
+        )
+        responses = {
+            query: [first, second],
+            "حصان مضمار": [first, second],
+            "سيارة طريق": [],
+            "طائر عش": [],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        answer = format_verbal_answer_with_database_relations("", result)
+        self.assertIn("العلاقة: يتحرك في / يسير في", answer)
+        self.assertNotIn("تسميات متعارضة", answer)
+
+    def test_same_meaning_relation_variants_are_listed_together_for_option(self):
+        query = (
+            "قلم : كتابة\n"
+            "أ) حصان : مضمار\n"
+            "ب) طائر : عش"
+        )
+        first = row(9311, "حصان : مضمار", [], None, "العلاقة: يتحرك في")
+        second = row(9312, "حصان : مضمار", [], None, "العلاقة: يسير في")
+        responses = {
+            query: [],
+            "قلم كتابة": [],
+            "حصان مضمار": [first, second],
+            "طائر عش": [],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        answer = format_verbal_answer_with_database_relations(
+            "أ) حصان : مضمار", result
+        )
+        evidence = result["option_relation_evidence"][0]
+        self.assertEqual(evidence["relation"], "يتحرك في / يسير في")
+        self.assertFalse(evidence["conflict"])
+        self.assertIn("أ) حصان : مضمار\nالعلاقة: يتحرك في / يسير في", answer)
+
+    def test_part_whole_relation_does_not_reverse_page_book_order(self):
+        query = (
+            "صفحة : كتاب\n"
+            "أ) قلم : كتابة\n"
+            "ب) باب : مفتاح"
+        )
+        reversed_record = row(
+            9321, "كتاب : صفحة", ["صفحة : كتاب"],
+            None, "العلاقة: جزء منه",
+        )
+        responses = {
+            query: [reversed_record],
+            "صفحة كتاب": [reversed_record],
+            "قلم كتابة": [],
+            "باب مفتاح": [],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        self.assertEqual(result["exact_rows"], [])
+        self.assertNotIn("جزء منه", format_verbal_answer_with_database_relations("", result))
+        self.assertEqual(result["option_relation_evidence"][0]["records"], [])
+
     def test_reversed_stem_is_exact_only_for_explicit_category_relation(self):
         query = (
             "سيارة : طيارة\n"
