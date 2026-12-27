@@ -20,6 +20,7 @@ from source_rag import (
     _execute_source_search_rpc,
     _attach_verbal_source_metadata,
     _knowledge_topic_guard,
+    search_exact_source_questions,
     resolve_exact_source_answer,
     format_exact_source_answer,
 )
@@ -1934,6 +1935,125 @@ class ActualSourceOptionFormatTests(unittest.TestCase):
             }])["label"],
             "ب",
         )
+
+
+class FullCorpusExactLookupTests(unittest.TestCase):
+    def setUp(self):
+        self.stem = "احسب قيمة ٢ + ٢"
+        self.query = (
+            self.stem + "\n"
+            "أ) ٣\nب) ٤\nج) ٥\nد) ٦"
+        )
+        self.saved = {
+            "id": 71001,
+            "question_text": self.stem,
+            "options": ["٣", "٤", "٥", "٦"],
+            "stored_answer": "ب",
+            "category": "quantitative",
+            "subcategory": "arithmetic",
+            "explanation": "نجمع ٢ + ٢ فنحصل على ٤.",
+            "verified": False,
+            "needs_image": False,
+            "source_file": "muaser/sample.pdf",
+            "source_page_id": 81,
+            "passage_id": None,
+            "section_id": None,
+            "question_order": 1,
+            "item_kind": "practice_question",
+            "incomplete": False,
+            "incomplete_reason": None,
+            "answer_selection_method": "source_key",
+        }
+        self.page = {
+            "id": 81,
+            "source_code": "muaser",
+            "scan_page": 10,
+            "printed_page_label": "10",
+            "image_storage_path": None,
+            "audit_status": "pending",
+        }
+
+    def test_exact_lookup_queries_questions_table_independent_of_rpc_top_results(self):
+        client = FakeTableSupabase(
+            rpc_rows=[question("muaser", id=1, question_text="سؤال مشابه بعيد")],
+            tables={
+                "questions": [self.saved],
+                "source_pages": [self.page],
+            },
+        )
+        exact = search_exact_source_questions(client, self.query)
+        self.assertEqual([row["id"] for row in exact], [71001])
+        self.assertEqual(exact[0]["match_origin"], "exact_question_text")
+        self.assertEqual(exact[0]["source_code"], "muaser")
+        resolved = resolve_exact_source_answer(self.query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "ب")
+        self.assertEqual(resolved["option_text"], "٤")
+
+    def test_exact_lookup_handles_verbal_questions_as_well(self):
+        verbal = dict(
+            self.saved,
+            id=71002,
+            question_text="الكلمة المختلفة بين الكلمات",
+            options=["أ", "ب", "ج", "د"],
+            stored_answer="ج",
+            explanation="الخيار الثالث هو المختلف وفق معيار السؤال.",
+        )
+        page = dict(self.page, id=82, source_code="ihab_verbal", scan_page=20)
+        query = (
+            "الكلمة المختلفة بين الكلمات\n"
+            "أ) أ\nب) ب\nج) ج\nد) د"
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={"questions": [verbal], "source_pages": [page]},
+        )
+        exact = search_exact_source_questions(client, query)
+        self.assertEqual([row["source_code"] for row in exact], ["ihab_verbal"])
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "ج")
+
+    def test_exact_lookup_handles_open_answer_questions(self):
+        open_row = dict(
+            self.saved,
+            id=71003,
+            options=[],
+            stored_answer="٤",
+            explanation="٢ + ٢ = ٤.",
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={
+                "questions": [open_row],
+                "source_pages": [self.page],
+            },
+        )
+        query = self.stem
+        exact = search_exact_source_questions(client, query)
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["answer_kind"], "open")
+        self.assertIn("الإجابة المحفوظة في المصدر: ٤", format_exact_source_answer(resolved))
+
+    def test_exact_match_requires_exact_stem_and_full_choice_set(self):
+        changed_stem = dict(self.saved, question_text="احسب قيمة ٢ + ٣")
+        result = resolve_exact_source_answer(self.query, [changed_stem])
+        self.assertIsNone(result)
+        changed_options = dict(self.saved, options=["٣", "٤", "٥", "٧"])
+        result = resolve_exact_source_answer(self.query, [changed_options])
+        self.assertIsNone(result)
+
+    def test_clear_majority_wins_but_tie_is_withheld(self):
+        first = dict(self.saved, id=71011, stored_answer="ب")
+        second = dict(self.saved, id=71012, stored_answer="ب")
+        third = dict(self.saved, id=71013, stored_answer="ج")
+        majority = resolve_exact_source_answer(self.query, [first, second, third])
+        self.assertEqual(majority["status"], "supported")
+        self.assertEqual(majority["label"], "ب")
+        tie = resolve_exact_source_answer(self.query, [first, third])
+        self.assertEqual(tie["status"], "conflict")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
