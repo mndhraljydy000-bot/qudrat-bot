@@ -20,6 +20,8 @@ from source_rag import (
     _execute_source_search_rpc,
     _attach_verbal_source_metadata,
     _knowledge_topic_guard,
+    resolve_exact_source_answer,
+    format_exact_source_answer,
 )
 
 
@@ -1777,6 +1779,75 @@ class SourceRagTests(unittest.TestCase):
         self.assertFalse(_knowledge_topic_guard(query, pythagoras_rule))
         self.assertFalse(_knowledge_topic_guard(query, equilateral_rule))
 
+
+
+class ExactSourceAnswerResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self.row = {
+            "id": 9001,
+            "source_code": "muaser",
+            "question_text": "احسب قيمة ٢ + ٢",
+            "options": ["٣", "٤", "٥", "٦"],
+            "stored_answer": "ب",
+            "explanation": "نجمع ٢ + ٢ فنحصل على ٤.",
+            "incomplete": False,
+            "needs_image": False,
+            "item_kind": "practice_question",
+            "retrieval_match_score": 1.0,
+        }
+        self.query = (
+            "احسب قيمة ٢ + ٢\n"
+            "أ) ٣\n"
+            "ب) ٤\n"
+            "ج) ٥\n"
+            "د) ٦"
+        )
+
+    def test_exact_question_and_option_set_resolve_from_database(self):
+        result = resolve_exact_source_answer(self.query, [self.row])
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "٤")
+        self.assertEqual(result["record_ids"], [9001])
+        formatted = format_exact_source_answer(result)
+        self.assertIn("الإجابة الصحيحة: ب) ٤", formatted)
+        self.assertIn("الشرح المحفوظ في المصدر", formatted)
+        self.assertIn("٢ + ٢", formatted)
+
+    def test_answer_label_tracks_student_option_order_not_saved_order(self):
+        query = (
+            "احسب قيمة ٢ + ٢\n"
+            "أ) ٦\n"
+            "ب) ٣\n"
+            "ج) ٤\n"
+            "د) ٥"
+        )
+        result = resolve_exact_source_answer(query, [self.row])
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ج")
+        self.assertEqual(result["option_text"], "٤")
+
+    def test_similar_stem_with_different_options_is_not_a_direct_answer(self):
+        query = (
+            "احسب قيمة ٢ + ٢\n"
+            "أ) ٣\n"
+            "ب) ٥\n"
+            "ج) ٦\n"
+            "د) ٧"
+        )
+        self.assertIsNone(resolve_exact_source_answer(query, [self.row]))
+
+    def test_conflicting_exact_source_answers_are_withheld(self):
+        second = dict(self.row, id=9002, stored_answer="ج")
+        result = resolve_exact_source_answer(self.query, [self.row, second])
+        self.assertEqual(result["status"], "conflict")
+        self.assertIn("متعارضة", format_exact_source_answer(result))
+
+    def test_incomplete_saved_answer_is_never_resolved(self):
+        incomplete = dict(self.row, incomplete=True)
+        result = resolve_exact_source_answer(self.query, [incomplete])
+        self.assertEqual(result["status"], "incomplete")
+        self.assertNotIn("٤", format_exact_source_answer(result))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
