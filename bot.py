@@ -840,7 +840,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 sent_message,
                 search_text,
                 response_text,
-                similar,
+                exact_source_rows,
                 model_used="database-direct",
             )
             attach_answer_feedback(sent_message, answer_id)
@@ -1125,7 +1125,7 @@ def handle_text(message):
                 sent_message,
                 search_text,
                 response_text,
-                similar,
+                exact_source_rows,
                 model_used="database-direct",
             )
             attach_answer_feedback(sent_message, answer_id)
