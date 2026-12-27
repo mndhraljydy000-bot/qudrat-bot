@@ -1239,6 +1239,31 @@ class SourceRagTests(unittest.TestCase):
             }],
         ))
 
+    def test_explicit_math_question_overrides_unrelated_verbal_search_match(self):
+        query = "احسب مساحة المثلث إذا كان القاعدة 12 سم والارتفاع 5 سم"
+        unrelated_verbal_match = {
+            "source_code": "ihab_verbal",
+            "category": "verbal",
+            "subcategory": "analogy",
+        }
+        self.assertTrue(
+            should_retrieve_quantitative_knowledge(
+                query, [unrelated_verbal_match]
+            )
+        )
+
+    def test_explicit_equation_overrides_unrelated_verbal_search_match(self):
+        query = "إذا كان ك = 2م، و4ل = 8ن، أوجد قيمة ك × ن ÷ ل × م"
+        unrelated_verbal_match = {
+            "source_code": "ihab_verbal",
+            "category": "verbal",
+        }
+        self.assertTrue(
+            should_retrieve_quantitative_knowledge(
+                query, [unrelated_verbal_match]
+            )
+        )
+
     def test_quantitative_knowledge_gate_follows_relevance_order_for_mixed_results(self):
         verbal_first = [
             {"source_code": "ihab_verbal", "category": "verbal"},
