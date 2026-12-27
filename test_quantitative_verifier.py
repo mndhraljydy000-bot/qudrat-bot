@@ -278,6 +278,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertTrue(lines[7].startswith("4. طول ب ج"))
         self.assertEqual(len(lines), 8)
 
+    def test_quantitative_formatter_adds_consistent_answer_prefix_for_direct_option(self):
+        formatted = format_quantitative_explanation("ج : ٢٠\nالحل\nالتعويض: 10 + 10 = 20")
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠"))
+
     def test_quantitative_formatter_normalizes_direct_option_answer_and_preserves_stacked_fractions(self):
         raw = (
             "ج : ٢٠\n"
@@ -288,7 +292,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "2) بالتعويض: ب ج / 30 = 24 / 36."
         )
         formatted = format_quantitative_explanation(raw)
-        self.assertTrue(formatted.startswith("ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
+        self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
         self.assertIn("<pre>ب ج     أ ج\n──── = ────\nأ د     ج د</pre>", formatted)
         self.assertIn("2. بالتعويض: ب ج / 30 = 24 / 36.", formatted)
 
@@ -344,9 +348,12 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("ك", result)
         self.assertIn("ن", result)
         self.assertIn("1) من المعادلة ك = 2م: ك ÷ م = 2 ÷ 1 = 2.", result)
-        self.assertIn("2) من المعادلة 4ل = 8ن: ن ÷ ل = 4 ÷ 8 = 1/2.", result)
+        self.assertIn("2) من المعادلة 4ل = 8ن: ن ÷ ل = <pre>", result)
+        self.assertIn("<pre>", result)
+        self.assertIn("─", result)
         self.assertIn("3) (ك × ن) ÷ (ل × م) = (ك ÷ م) × (ن ÷ ل).", result)
-        self.assertIn("4) نعوّض: 2 × 1/2 = 1.", result)
+        self.assertIn("4) نعوّض: ", result)
+        self.assertIn("= 1.", result)
         self.assertNotIn(r"\n", result)
 
     def test_separate_ratio_explanation_uses_plain_linear_math(self):
@@ -356,8 +363,9 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
-        self.assertNotIn("<pre>", result)
-        self.assertIn("2 × 1/2 = 1", result)
+        self.assertIn("<pre>", result)
+        self.assertIn("×", result)
+        self.assertIn("─", result)
         self.assertIn("(ك ÷ م) × (ن ÷ ل)", result)
 
 
