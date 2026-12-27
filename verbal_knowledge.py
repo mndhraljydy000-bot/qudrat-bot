@@ -373,7 +373,10 @@ def build_direct_analogy_decision(
     if not exact_rows or not current_options:
         return None
 
-    stem_relation_summary = _source_relation_for_stem(exact_rows)
+    stem_relation_summary = (
+        result.get("stem_relation_evidence")
+        or _source_relation_for_stem(exact_rows)
+    )
     relation_hint = stem_relation_summary.get("relation")
 
     category_relation = _is_category_relation(relation_hint)
@@ -1084,13 +1087,28 @@ def search_verbal_analogy_evidence(
     reversed_stem_rows = [
         row for row in stem_relation_rows
         if row["analogy_evidence"].get("reversed_stem_match")
+        and not row["analogy_evidence"].get("exact_stem_match")
     ]
-    selected = exact_rows + reversed_stem_rows + option_stem_rows + [
+    selected_candidates = exact_rows + reversed_stem_rows + option_stem_rows + [
         row for row in scored
         if row.get("id") not in priority_ids
         and not row["analogy_evidence"]["exact_stem_match"]
         and not row["analogy_evidence"].get("reversed_stem_match")
     ][:max(0, 14 - len(exact_rows) - len(reversed_stem_rows) - len(option_stem_rows))]
+    selected, seen_selected = [], set()
+    for row in selected_candidates:
+        row_id = row.get("id")
+        key = (
+            ("id", row_id) if row_id is not None
+            else (
+                "fallback", row.get("source_page_id"),
+                row.get("question_text"), str(row.get("options")),
+            )
+        )
+        if key in seen_selected:
+            continue
+        seen_selected.add(key)
+        selected.append(row)
     selected = selected[:24]
     # Aggregate relationship labels before trimming explanatory context rows,
     # so every direct relation found by the source queries can be displayed.
