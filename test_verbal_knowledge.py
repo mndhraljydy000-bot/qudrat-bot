@@ -244,6 +244,30 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         self.assertIsNone(result)
 
+    def test_partial_ocr_fallback_rejects_ambiguous_same_stem_versions(self):
+        first = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        second = row(
+            4097,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "غزال : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "سرب : طير\\nأ) قبيلة : رجل",
+            source_rows=[first, second],
+        )
+        self.assertIsNotNone(result)
+        self.assertFalse(result["source_option_fallback"])
+        self.assertEqual(len(result["options"]), 1)
+
     def test_source_option_fallback_never_uses_incomplete_source_rows(self):
         incomplete = row(
             3774,
