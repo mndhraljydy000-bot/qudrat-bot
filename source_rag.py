@@ -2302,6 +2302,7 @@ def resolve_exact_source_answer(
     )
     return {
         "status": "supported",
+        "answer_kind": "multiple_choice" if query_options else "open",
         "label": chosen["current_label"],
         "option_text": chosen["answer_text"],
         "explanation": explanation,
@@ -2340,9 +2341,9 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
         f"الإجابة الصحيحة: {label}) {option_text}"
         if label and option_text
         else (
-            f"الإجابة الصحيحة: {option_text}"
-            if label or result.get("matching_record_count") is not None
-            else f"الإجابة المحفوظة في المصدر: {option_text}"
+            f"الإجابة المحفوظة في المصدر: {option_text}"
+            if result.get("answer_kind") == "open"
+            else f"الإجابة الصحيحة: {option_text}"
         )
     )
     explanation = str(result.get("explanation") or "").strip()
