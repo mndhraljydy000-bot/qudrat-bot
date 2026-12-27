@@ -705,7 +705,7 @@ def format_verbal_answer_with_database_relations(
         lines.append(f"{label}) {option['display']}")
         evidence = option_evidence.get(index)
         model_option = model_option_analysis.get(index)
-        if not evidence:
+        if not evidence or not evidence.get("records"):
             if model_option and model_option.get("relation"):
                 lines.append(
                     f"العلاقة المستنتجة: {model_option['relation']} "
