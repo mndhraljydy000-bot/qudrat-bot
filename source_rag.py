@@ -1625,7 +1625,12 @@ def should_retrieve_quantitative_knowledge(
         "مثلث", "تشابه", "متشابه", "تناسب", "ضلع", "مناظر", "متناظر",
         "رسم بياني", "احصاء",
     )
-    if any(cue in normalized for cue in strong_cues):
+    if any(cue in normalized for cue in strong_cues if cue != "احسب"):
+        return True
+    if "احسب" in normalized and not any(
+        marker in normalized
+        for marker in ("كلمات", "فقرة", "النص", "القطعة", "الجمل")
+    ):
         return True
 
     raw_query = str(query_text or "")
