@@ -251,6 +251,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         self.assertTrue(is_quantitative_question("12 + 8 = ؟"))
 
+    def test_numeric_ratio_and_photo_wrapper_are_classified_as_quantitative(self):
+        self.assertTrue(is_quantitative_question("3 : 5"))
+        wrapped_photo_text = (
+            "طلب الطالب: حل السؤال\n"
+            "النص المستخرج من الصورة للاستدلال والبحث فقط:\n"
+            "احسب مساحة المستطيل إذا كان طوله 8 وعرضه 4\n"
+            "اعتمد على صورة الطالب نفسها عند وجود اختلاف"
+        )
+        self.assertTrue(is_quantitative_question(wrapped_photo_text))
+
     def test_universal_quantitative_format_detector_does_not_misclassify_verbal_word_count(self):
         self.assertFalse(
             is_quantitative_question("احسب عدد الكلمات في الفقرة 12")
