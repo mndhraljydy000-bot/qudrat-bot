@@ -53,6 +53,7 @@ from verbal_knowledge import (
     guard_verbal_answer_consistency,
     format_verbal_answer_with_database_relations,
     format_structured_analogy_answer,
+    parse_analogy_pairs,
     is_verbal_analogy_question,
 )
 from quantitative_verifier import (
@@ -424,9 +425,34 @@ def ask_gemini(
                 )
             )
 
+    verbal_question = is_verbal_analogy_question(user_text)
+    if verbal_question and not verbal_evidence:
+        parsed_pairs = parse_analogy_pairs(user_text)
+        if len(parsed_pairs) >= 3:
+            verbal_evidence = {
+                "stem": parsed_pairs[0],
+                "options": parsed_pairs[1:],
+                "rows": [],
+                "exact_rows": [],
+                "stem_relation_evidence": {
+                    "relation": None,
+                    "relations": [],
+                    "semantic_keys": [],
+                    "conflict": False,
+                },
+                "option_relation_evidence": [],
+                "query_count": 0,
+                "query_errors": 1,
+            }
+            verbal_evidence_context = (
+                "لم تُرجع قاعدة البيانات سجلات قابلة للاستخدام لهذا السؤال. "
+                "لا تدّعِ وجود علاقة محفوظة؛ استنتج العلاقة من نص الزوج فقط، "
+                "وقارن جميع الخيارات مع الحفاظ على ترتيبها واتجاهها. "
+                "اعتبر النتيجة استنتاجًا لغويًا لا إجابة موثقة من المصدر."
+            )
+
     quantitative_response = (
-        not verbal_evidence
-        and not is_verbal_analogy_question(user_text)
+        not verbal_question
         and (
             is_quantitative_question(user_text)
             or should_retrieve_quantitative_knowledge(user_text, similar_questions)
