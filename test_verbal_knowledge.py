@@ -379,6 +379,87 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertTrue(answer.endswith("الإجابة: أ) كتاب : قراءة"))
 
 
+    def test_parser_preserves_duplicate_options_and_original_positions(self):
+        pairs = parse_analogy_pairs(
+            "قلم : كتابة\\nأ) سيارة : شارع\\nب) سيارة : شارع\\nج) بيت : باب"
+        )
+        self.assertEqual(len(pairs), 4)
+        self.assertEqual(pairs[1]["signature"], pairs[2]["signature"])
+        self.assertEqual(pairs[3]["display"], "بيت : باب")
+
+    def test_parser_refuses_to_shift_labels_when_a_labelled_choice_is_unreadable(self):
+        pairs = parse_analogy_pairs(
+            "قلم : كتابة\\nأ) سيارة : شارع\\nب) ؟؟؟\\nج) بيت : باب"
+        )
+        self.assertEqual(pairs, [])
+
+    def test_incomplete_exact_source_rows_cannot_resolve_a_direct_answer(self):
+        source = row(
+            7001,
+            "كان : صار",
+            ["سيارة : شارع", "بيت : باب"],
+            "سيارة : شارع",
+            "العلاقة: يحتاج إلى",
+        )
+        source["incomplete"] = True
+        result = {
+            "exact_rows": [source],
+            "options": parse_analogy_pairs(
+                "كان : صار\\nأ) سيارة : شارع\\nب) بيت : باب"
+            )[1:],
+        }
+        self.assertIsNone(build_direct_analogy_decision(result))
+
+    def test_guard_rejects_answer_when_another_option_is_the_only_match(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        response = (
+            "أ) سيارة : شارع: علاقة انتقال (لا يطابق)\\n"
+            "ب) حصان : مضمار: علاقة انتقال (يطابق)\\n"
+            "الإجابة الصحيحة: أ) سيارة : شارع"
+        )
+        guarded = guard_verbal_answer_consistency(response)
+        self.assertIn("لا أستطيع اعتماد الخيار أ", guarded)
+
+    def test_guard_rejects_answer_when_no_unique_matching_option_is_explained(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        response = (
+            "أ) سيارة : شارع: علاقة انتقال (يطابق)\\n"
+            "ب) حصان : مضمار: علاقة انتقال (يطابق)\\n"
+            "الإجابة الصحيحة: أ) سيارة : شارع"
+        )
+        guarded = guard_verbal_answer_consistency(response)
+        self.assertIn("لا أستطيع اعتماد الخيار أ", guarded)
+
+    def test_database_relation_formatter_does_not_override_guard_veto(self):
+        from verbal_knowledge import format_verbal_answer_with_database_relations
+
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": "يتحرك في",
+                "relations": ["يتحرك في"],
+                "semantic_keys": ["movement-in"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [{
+                "option_index": 1,
+                "relation": "يتحرك في",
+                "semantic_keys": ["movement-in"],
+                "conflict": False,
+            }],
+        }
+        guarded = "لا أستطيع اعتماد الخيار أ)؛ لم يثبت التطابق الوحيد."
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("الإجابة: غير محسومة", formatted)
+        self.assertNotIn("الإجابة: ب)", formatted)
+
     def test_verbal_answer_guard_rejects_choice_marked_as_nonmatching(self):
         from verbal_knowledge import guard_verbal_answer_consistency
 
