@@ -2179,17 +2179,21 @@ def resolve_exact_source_answer(
     query_text: str,
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
-    """Use a quantitative saved answer only for an exact stem and identical option set.
+    """Use a saved answer only for an exact question stem and, for MCQ, exact choices.
 
-    This is intentionally stricter than semantic retrieval: approximate hits remain
-    learning context for Gemini but can never become a database-direct answer.
+    Similar records are learning context only. They are never eligible to become a
+    database-direct answer.
     """
-    query = _normalize_source_option(query_text)
-    query_options = _parse_query_option_lines(query_text)
-    if not query or not query_options:
+    query_stem = _source_query_stem(query_text)
+    normalized_stem = _normalize_source_option(query_stem)
+    if not normalized_stem:
         return None
-    query_option_keys = sorted(_normalize_source_option(text) for _, text in query_options)
-    if any(not key for key in query_option_keys):
+
+    query_options = _parse_query_option_lines(query_text)
+    query_option_keys = sorted(
+        _normalize_source_option(text) for _, text in query_options
+    )
+    if query_options and any(not key for key in query_option_keys):
         return None
 
     candidates = []
@@ -2198,37 +2202,58 @@ def resolve_exact_source_answer(
     for row in retrieved_rows or []:
         if not isinstance(row, dict):
             continue
-        if row.get("source_code") not in {"einstein", "muaser"}:
+        if row.get("source_code") not in SEARCH_SOURCE_CODES:
             continue
         if row.get("record_type") == "passage" or row.get("item_kind") == "passage":
             continue
-        question_text = str(row.get("question_text") or "")
-        stem = _normalize_source_option(question_text)
-        if not stem or stem not in query:
+
+        row_stem = _normalize_source_option(row.get("question_text"))
+        if not row_stem or row_stem != normalized_stem:
             continue
+
         source_options = _source_option_texts(row.get("options"))
-        if not source_options:
+        if query_options:
+            # An MCQ is exact only when every choice matches, including duplicates.
+            if not source_options:
+                continue
+            if sorted(_normalize_source_option(text) for text in source_options) != query_option_keys:
+                continue
+        elif source_options:
+            # Do not treat an MCQ as an open-answer question when OCR omitted choices.
             continue
-        if sorted(_normalize_source_option(text) for text in source_options) != query_option_keys:
-            continue
+
         if bool(row.get("incomplete")):
             incomplete_candidates.append(row)
             continue
         if bool(row.get("needs_image")):
             image_required_candidates.append(row)
             continue
-        answer_text = _resolve_saved_option_answer(row)
-        if answer_text:
+
+        if query_options:
+            answer_text = _resolve_saved_option_answer(row)
+            if not answer_text:
+                continue
             current_labels = [
                 label for label, option_text in query_options
-                if _normalize_source_option(option_text) == _normalize_source_option(answer_text)
+                if _normalize_source_option(option_text)
+                    == _normalize_source_option(answer_text)
             ]
-            if len(current_labels) == 1:
-                candidates.append({
-                    "row": row,
-                    "answer_text": answer_text,
-                    "current_label": current_labels[0],
-                })
+            if len(current_labels) != 1:
+                continue
+            candidates.append({
+                "row": row,
+                "answer_text": answer_text,
+                "current_label": current_labels[0],
+            })
+        else:
+            answer_text = str(row.get("stored_answer") or "").strip()
+            if not answer_text:
+                continue
+            candidates.append({
+                "row": row,
+                "answer_text": answer_text,
+                "current_label": None,
+            })
 
     if not candidates:
         if incomplete_candidates:
@@ -2243,23 +2268,33 @@ def resolve_exact_source_answer(
             }
         return None
 
-    answer_keys = {
-        _normalize_source_option(item["answer_text"])
-        for item in candidates
-    }
-    if len(answer_keys) != 1:
+    # The corpus is trusted, but not infallible. For duplicate exact records,
+    # accept a clear majority and abstain on a tie/no-majority disagreement.
+    answer_groups: Dict[str, List[Dict[str, Any]]] = {}
+    for item in candidates:
+        key = _normalize_source_option(item["answer_text"])
+        answer_groups.setdefault(key, []).append(item)
+    highest = max(len(group) for group in answer_groups.values())
+    leading = [
+        (key, group)
+        for key, group in answer_groups.items()
+        if len(group) == highest
+    ]
+    if len(leading) != 1 or highest <= len(candidates) / 2:
         return {
             "status": "conflict",
             "record_ids": [item["row"].get("id") for item in candidates],
-            "candidate_answers": sorted(answer_keys),
+            "candidate_answers": {
+                key: len(group) for key, group in answer_groups.items()
+            },
         }
 
-    # Preserve the student's current option order even if the saved source used another order.
-    chosen = candidates[0]
+    answer_key, winning_candidates = leading[0]
+    chosen = winning_candidates[0]
     explanation = max(
         (
             str(item["row"].get("explanation") or "").strip()
-            for item in candidates
+            for item in winning_candidates
             if str(item["row"].get("explanation") or "").strip()
         ),
         key=len,
@@ -2270,10 +2305,12 @@ def resolve_exact_source_answer(
         "label": chosen["current_label"],
         "option_text": chosen["answer_text"],
         "explanation": explanation,
-        "record_ids": [item["row"].get("id") for item in candidates],
+        "record_ids": [item["row"].get("id") for item in winning_candidates],
+        "matching_record_count": len(candidates),
+        "support_count": len(winning_candidates),
         "source_codes": sorted({
             str(item["row"].get("source_code"))
-            for item in candidates
+            for item in winning_candidates
             if item["row"].get("source_code")
         }),
     }
