@@ -886,7 +886,7 @@ def _stack_simple_fraction_chain_in_line(
 ) -> str:
     """Stack a whole chain of simple fractions without rewriting other algebra."""
     raw_line = str(line or "")
-    if "<pre" in raw_line.lower() or r"\\frac" in raw_line:
+    if "<pre" in raw_line.lower() or r"\frac" in raw_line:
         return raw_line
 
     prefix = ""
@@ -904,7 +904,7 @@ def _stack_simple_fraction_chain_in_line(
         candidate = term.strip().rstrip(" .،؛")
         if candidate.startswith("(") and candidate.endswith(")"):
             candidate = candidate[1:-1].strip()
-        parts = re.split(r"\\s*(?:/|÷)\\s*", candidate)
+        parts = re.split(r"\s*(?:/|÷)\s*", candidate)
         if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
             return raw_line
         numerator = parts[0].strip().strip("()")
@@ -913,10 +913,10 @@ def _stack_simple_fraction_chain_in_line(
             return raw_line
         fractions.append((numerator, denominator))
 
-    token = f"\\uFFF0PRE{len(pre_blocks)}\\uFFF1"
+    token = f"\uFFF0PRE{len(pre_blocks)}\uFFF1"
     block = _stacked_fraction_chain(fractions, [" = "] * (len(fractions) - 1))
     pre_blocks[token] = block.removeprefix("<pre>").removesuffix("</pre>")
-    return f"{prefix}{':' if prefix else ''}\\n{token}"
+    return f"{prefix}{':' if prefix else ''}\n{token}"
 
 def format_quantitative_explanation(value: Any) -> str:
     """Give quantitative answers a consistent heading, numbered steps, and preserved fraction blocks."""
