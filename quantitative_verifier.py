@@ -1021,8 +1021,10 @@ def format_quantitative_explanation(value: Any) -> str:
                 steps.append([content])
             continue
 
-        is_pre_token = any(token in visible for token in pre_blocks)
-        if is_pre_token:
+        # A standalone <pre> block continues the preceding explanation;
+        # a sentence that merely contains an inline fraction remains its own step.
+        is_standalone_pre_token = visible in pre_blocks
+        if is_standalone_pre_token:
             if steps:
                 steps[-1].append(line)
             else:
