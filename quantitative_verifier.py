@@ -923,8 +923,9 @@ def format_quantitative_explanation(value: Any) -> str:
     # are copied verbatim from the model's text.
     atom = r"[A-Za-z\u0621-\u064A0-9٠-٩]+(?:\s+[A-Za-z\u0621-\u064A0-٩]+)?"
     fraction = rf"(?<![\w/])(?P<num>{atom})\s*/\s*(?P<den>{atom})(?![\w/])"
+    chain_fraction = rf"({atom})\s*/\s*({atom})"
     fraction_chain = re.compile(
-        rf"(?P<chain>{fraction}(?:\s*(?:=|×)\s*{fraction})+)"
+        rf"(?P<chain>{chain_fraction}(?:\s*(?:=|×)\s*{chain_fraction})+)"
     )
     single_fraction = re.compile(fraction)
 
