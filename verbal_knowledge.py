@@ -15,7 +15,7 @@ _LETTERS = ("أ", "ب", "ج", "د", "هـ", "و")
 _RELATION_RE = re.compile(r"(?:العلاقة|علاقة)\s*[:：]?\s*([^\n،؛;]{1,100})", re.IGNORECASE)
 _PAIR_SPLIT_RE = re.compile(r"\s*(?::|：|→|->)\s*", re.UNICODE)
 _PREFIX_RE = re.compile(r"^\s*(?:(?:سؤال(?:\s+التناظر)?|السؤال(?:\s+الأصلي)?|التناظر)\s*[:：]\s*)", re.IGNORECASE)
-_OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:[أإآابجدد]|[A-Da-d]|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
+_OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:[أإآابجدهـو]|[A-Da-d]|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
 _INLINE_OPTION_SPLIT_RE = re.compile(
     r"\s+(?=(?:[أإآابجدد]|هـ|و|[A-Da-d]|[1-6])\s*[\).:\-])"
 )
@@ -632,7 +632,10 @@ def format_structured_analogy_answer(
 
     stem = result["stem"]
     options = result["options"]
-    labels = _LETTERS[:len(options)]
+    labels = [
+        _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        for index in range(len(options))
+    ]
     source_relation = (
         result.get("stem_relation_evidence")
         or _source_relation_for_stem(result.get("exact_rows") or [])
@@ -652,7 +655,7 @@ def format_structured_analogy_answer(
     analysis = payload.get("options")
     model_stem_relation = str(payload.get("stem_relation") or "").strip()
     if (
-        not model_stem_relation
+        (not model_stem_relation and not source_relation.get("relation"))
         or not isinstance(analysis, list)
         or len(analysis) != len(options)
     ):
@@ -1166,10 +1169,29 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
         lines.append(f"{label}) {pair['display']}")
     lines.extend([
         "",
-        "السجل الذي يطابق الزوج الأصلي دليل مباشر. سجلات الأزواج الموجودة داخل خيارات أسئلة أخرى أدلة مقارنة فقط؛ لا تنقل إجابة السؤال الآخر إلى السؤال الحالي.",
+        "السجل المطابق مباشرة للزوج الأصلي هو الدليل الأساسي. السجل المعكوس لا يمدنا إلا بالعلاقة إذا كانت لها قاعدة عكس صريحة؛ لا تستخدم إجابته كإجابة للسؤال الحالي.",
+        "سجلات الأزواج الموجودة داخل خيارات أسئلة أخرى أدلة مقارنة فقط؛ لا تنقل إجابة السؤال الآخر إلى السؤال الحالي.",
         "علاقات الخيارات التالية جُمعت فقط من سجلات يكون فيها الزوج نفسه نص السؤال الأصلي. لا تستنتج علاقة خيار من مجرد ظهوره ضمن خيارات سؤال آخر.",
-        "العلاقات المحفوظة لكل خيار:",
+        "العلاقة المستخرجة للزوج الأصلي:",
     ])
+    stem_evidence = (
+        result.get("stem_relation_evidence")
+        or _source_relation_for_stem(result.get("exact_rows") or [])
+    )
+    if stem_evidence.get("conflict"):
+        lines.append(
+            "الزوج الأصلي له علاقات مصدرية مختلفة: "
+            + " / ".join(stem_evidence.get("relations") or [])
+            + ". لا تحسم بينها."
+        )
+    elif stem_evidence.get("relation"):
+        lines.append(
+            f"العلاقة المصدرية للزوج الأصلي: {stem_evidence['relation']}."
+        )
+    else:
+        lines.append("لا توجد علاقة صريحة مؤكدة للزوج الأصلي في سجلات المصدر.")
+
+    lines.append("العلاقات المحفوظة لكل خيار:")
     option_evidence = result.get("option_relation_evidence") or []
     for index, pair in enumerate(options):
         label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
@@ -1227,7 +1249,13 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
         section = row.get("section_name") or "غير مسجل"
         if row.get("section_number") is not None:
             section += f" (رقم {row['section_number']})"
-        relation = "تطابق مباشر مع الزوج الأصلي" if evidence.get("exact_stem_match") else "سجل سؤال آخر يحتوي زوجًا من خيارات الطالب"
+        relation = (
+            "سجل مباشر للزوج الأصلي"
+            if evidence.get("exact_stem_match")
+            else "سجل معكوس للزوج الأصلي؛ يستخدم للعلاقة فقط"
+            if evidence.get("reversed_stem_match")
+            else "سجل سؤال آخر يحتوي زوجًا من خيارات الطالب"
+        )
         matched = []
         for index in evidence.get("matched_option_indexes", []):
             if index < len(options):
@@ -1240,8 +1268,16 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
             f"القسم: {section}.",
             f"سؤال ذلك السجل: {row.get('question_text') or 'غير متاح'}.",
             (
-                "تنبيه: عُكس ترتيب طرفَي الزوج في هذا السجل، وقُبلت المطابقة فقط لأن العلاقة المسجلة فئة متناظرة."
-                if evidence.get("reversed_stem_match") else ""
+                "تنبيه: هذا سجل ناقص؛ استخدم عبارة العلاقة الصريحة فقط ولا تستخدم stored_answer كمفتاح إجابة."
+                if bool(row.get("incomplete")) else ""
+            ),
+            (
+                "تنبيه: عُكس ترتيب طرفَي الزوج. العلاقة المعروضة للطالب هي المعكوس المسموح به، ولا تُنقل إجابة السجل."
+                if evidence.get("reversed_stem_match") and not _is_category_relation(evidence.get("relation_hint"))
+                else (
+                    "تنبيه: عُكس ترتيب الزوج، وقُبل فقط لأن العلاقة فئة متناظرة."
+                    if evidence.get("reversed_stem_match") else ""
+                )
             ),
             f"خيارات ذلك السجل: {' | '.join(_as_option_texts(row.get('options'))) or 'غير متاحة'}.",
             f"الإجابة المسجلة في ذلك السجل فقط: {row.get('stored_answer') or 'غير محفوظة'}.",
