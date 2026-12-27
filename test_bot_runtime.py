@@ -48,6 +48,13 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertNotIn("bot.get_me()", startup)
         self.assertNotIn("bot.remove_webhook()", source)
 
+    def test_answer_prompt_standardizes_quant_and_requires_verbal_option_decision(self):
+        source = Path(__file__).with_name("bot.py").read_text(encoding="utf-8")
+        self.assertIn("وحّد تنسيق جميع أسئلة الكمي", source)
+        self.assertIn("لا تتوقف عند ذكر علاقة الزوج الأصلي", source)
+        self.assertIn("إذا كان خيار واحد فقط يطابق العلاقة بوضوح", source)
+        self.assertIn("لا تمتنع لمجرد غياب سجل الخيار من القاعدة", source)
+
     def test_question_ocr_prompt_preserves_geometry_labels_without_solving(self):
         prompt = build_question_ocr_prompt("حل السؤال")
         self.assertIn("وصف معطيات الرسم", prompt)

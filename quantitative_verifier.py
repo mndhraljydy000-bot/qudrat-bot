@@ -545,11 +545,23 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
             f"{_format_ratio_fraction(source_numerator)} ÷ "
             f"{_format_ratio_fraction(source_denominator)}"
         )
-        equation_prefix = f"من المعادلة {source_equation}: " if source_equation else ""
+        equation_heading = (
+            f"من المعادلة {source_equation}:"
+            if source_equation else "من العلاقة بين المتغيرين:"
+        )
         ratio_steps.append(
-            f"{step_number}) {equation_prefix}"
-            f"{numerator_name} ÷ {denominator_name} = "
-            f"{source_ratio} = {_format_ratio_fraction(factor)}."
+            f"{step_number}) {equation_heading}\n"
+            + _stacked_fraction_chain(
+                [
+                    (numerator_name, denominator_name),
+                    (
+                        _format_ratio_fraction(source_numerator),
+                        _format_ratio_fraction(source_denominator),
+                    ),
+                    (str(factor.numerator), str(factor.denominator)),
+                ],
+                [" = ", " = "],
+            )
         )
 
     ratio_display = (
@@ -560,15 +572,25 @@ def _solve_algebraic_separate_equalities_ratio(text: str) -> str | None:
         f"({numerator_name} ÷ {denominator_name})"
         for numerator_name, denominator_name, _ in factor_relationships
     ]
-    factor_product = " × ".join(
-        _format_ratio_fraction(factor)
-        for _, _, factor in factor_relationships
+    product_numerator = " × ".join(
+        str(factor.numerator) for _, _, factor in factor_relationships
     )
+    product_denominator = " × ".join(
+        str(factor.denominator) for _, _, factor in factor_relationships
+    )
+    product_block = _stacked_fraction_chain(
+        [(product_numerator, product_denominator)],
+        [],
+    )
+    product_rows = product_block.removeprefix("<pre>").removesuffix("</pre>").split("\n")
+    if len(product_rows) == 3:
+        product_rows[1] += f" = {answer}"
+        product_block = "<pre>" + "\n".join(product_rows) + "</pre>"
     return (
         f"{answer_prefix}\n"
         + "\n".join(ratio_steps)
-        + f"\n3) {ratio_display} = {' × '.join(ratio_factors)}."
-        + f"\n4) نعوّض: {factor_product} = {answer}."
+        + f"\n3) تفكيك التعبير المطلوب: {ratio_display} = {' × '.join(ratio_factors)}."
+        + f"\n4) نعوّض بالقيم:\n{product_block}"
     )
 
 
@@ -940,9 +962,45 @@ def format_quantitative_explanation(value: Any) -> str:
         flags=re.IGNORECASE | re.DOTALL,
     )
     initial_lines = [line.strip() for line in raw.split("\n") if line.strip()]
+
+    def is_fraction_bar_row(line: str) -> bool:
+        visible = re.sub(r"[\u200e\u200f\u2066-\u2069]", "", line)
+        return bool(
+            re.search(r"[─━]", visible)
+            and re.fullmatch(r"[\s─━—–\-_=×÷+]+", visible)
+        )
+
+    def is_math_stack_row(line: str) -> bool:
+        visible = re.sub(r"[\u200e\u200f\u2066-\u2069]", "", line)
+        return bool(
+            visible.strip()
+            and re.fullmatch(r"[\s0-9٠-٩A-Za-zء-ي×÷+\-−().,٬٫]+", visible)
+            and re.search(r"[0-9٠-٩A-Za-zء-ي]", visible)
+        )
+
+    # Gemini sometimes emits numerator / bar / denominator on separate lines
+    # without <pre>. Group them before numbering steps so Telegram preserves
+    # their alignment and treats them as one mathematical expression.
+    grouped_lines = []
+    index = 0
+    while index < len(initial_lines):
+        if (
+            index + 2 < len(initial_lines)
+            and is_fraction_bar_row(initial_lines[index + 1])
+            and is_math_stack_row(initial_lines[index])
+            and is_math_stack_row(initial_lines[index + 2])
+        ):
+            token = f"\uFFF0PRE{len(pre_blocks)}\uFFF1"
+            pre_blocks[token] = "\n".join(initial_lines[index:index + 3])
+            grouped_lines.append(token)
+            index += 3
+            continue
+        grouped_lines.append(initial_lines[index])
+        index += 1
+
     lines = [
         _stack_simple_fraction_chain_in_line(line, pre_blocks)
-        for line in initial_lines
+        for line in grouped_lines
     ]
 
     def plain_text(line: str) -> str:

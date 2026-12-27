@@ -264,8 +264,8 @@ class NumericComparisonVerifierTests(unittest.TestCase):
     def test_photo_instruction_wrapper_does_not_replace_raw_ocr_classification(self):
         ocr_text = "احسب مساحة المثلث"
         wrapped_prompt = (
-            "طلب الطالب: حل السؤال الظاهر في الصورة بإيجاز.\\n"
-            "النص المستخرج من الصورة للاستدلال والبحث فقط:\\n"
+            "طلب الطالب: حل السؤال الظاهر في الصورة بإيجاز.\n"
+            "النص المستخرج من الصورة للاستدلال والبحث فقط:\n"
             + ocr_text
         )
         self.assertFalse(is_quantitative_question(wrapped_prompt))
@@ -334,6 +334,20 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertIn("2", formatted)
         self.assertIn("طول ب ج = (2 / 3) × 30 = 20 سم", formatted)
 
+    def test_quantitative_formatter_wraps_unmarked_stacked_fraction_rows(self):
+        raw = (
+            "الإجابة الصحيحة: أ) 1\n"
+            "2) من المعادلة 4ل = 8ن:\n"
+            " ‎ن‎     4     1 \n"
+            "─── = ─── = ───\n"
+            " ‎ل‎     8     2 "
+        )
+        formatted = format_quantitative_explanation(raw)
+        self.assertIn("<pre>", formatted)
+        self.assertIn("─── = ─── = ───", formatted)
+        self.assertIn("1. من المعادلة 4ل = 8ن:", formatted)
+        self.assertEqual(formatted.count("خطوات الحل:"), 1)
+
     def test_quantitative_formatter_preserves_a_leading_negative_sign(self):
         formatted = format_quantitative_explanation(
             "الإجابة: ب\n-3 + 5 = 2\n1) نتحقق من الناتج"
@@ -395,26 +409,30 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
         self.assertIn("الإجابة الصحيحة: أ) 1", result)
-        self.assertNotIn("<pre>", result)
-        self.assertIn("ك", result)
-        self.assertIn("ن", result)
-        self.assertIn("1) من المعادلة ك = 2م: ك ÷ م = 2 ÷ 1 = 2.", result)
-        self.assertIn("2) من المعادلة 4ل = 8ن: ن ÷ ل = 4 ÷ 8 = 1/2.", result)
-        self.assertIn("3) (ك × ن) ÷ (ل × م) = (ك ÷ م) × (ن ÷ ل).", result)
-        self.assertIn("4) نعوّض: 2 × 1/2 = 1.", result)
-        self.assertNotIn(r"\n", result)
+        self.assertEqual(result.count("<pre>"), 3)
+        self.assertIn("1) من المعادلة ك = 2م:", result)
+        self.assertIn("2) من المعادلة 4ل = 8ن:", result)
+        self.assertIn("3) تفكيك التعبير المطلوب:", result)
+        self.assertIn("4) نعوّض بالقيم:", result)
+        self.assertIn(" = 1\n", result)
+        formatted = format_quantitative_explanation(result)
+        self.assertTrue(formatted.startswith(
+            "الإجابة الصحيحة: أ) 1\n\nخطوات الحل:\n\n1. من المعادلة ك = 2م:"
+        ))
+        self.assertIn("2. من المعادلة 4ل = 8ن:", formatted)
+        self.assertIn("3. تفكيك التعبير المطلوب:", formatted)
+        self.assertIn("4. نعوّض بالقيم:", formatted)
 
-    def test_separate_ratio_explanation_uses_plain_linear_math(self):
+    def test_separate_ratio_explanation_uses_stacked_fractions(self):
         question = (
             "إذا كان ك = 2م، و4ل = 8ن، أوجد قيمة "
             "(ك × ن) ÷ (ل × م). الخيارات: أ) 1 ب) 2 ج) 4 د) 8"
         )
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
-        self.assertNotIn("<pre>", result)
-        self.assertIn("2 × 1/2 = 1", result)
+        self.assertIn("<pre>", result)
         self.assertIn("(ك ÷ م) × (ن ÷ ل)", result)
-
+        self.assertIn("خطوات الحل:", format_quantitative_explanation(result))
 
     def test_triangle_similarity_supports_contiguous_latin_vertex_labels(self):
         question = (
