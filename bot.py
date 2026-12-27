@@ -742,20 +742,12 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         analogy_evidence = (
-            search_verbal_analogy_evidence(supabase, search_text)
+            search_verbal_analogy_evidence(
+                supabase, search_text, source_rows=exact_source_rows
+            )
             if search_text.strip()
             else None
         )
-        if analogy_evidence:
-            decision = build_direct_analogy_decision(analogy_evidence)
-            exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
-            print(
-                "Photo verbal analogy evidence: "
-                f"queries={analogy_evidence.get('query_count')}, "
-                f"errors={analogy_evidence.get('query_errors')}, "
-                f"exact_ids={exact_ids}, "
-                f"decision={decision.get('status') if decision else 'unresolved'}."
-            )
         if analogy_evidence:
             similar = []
         else:
@@ -765,6 +757,29 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 else search_similar_questions(search_text)
                 if search_text.strip()
                 else []
+            )
+            # OCR can capture the exact word-pair stem but miss or corrupt its
+            # option labels. Recover choices only from a complete source row
+            # whose question stem matches exactly and whose option set is unique.
+            if search_text.strip():
+                analogy_evidence = search_verbal_analogy_evidence(
+                    supabase,
+                    search_text,
+                    source_rows=list(exact_source_rows or []) + list(similar or []),
+                )
+                if analogy_evidence:
+                    similar = []
+
+        if analogy_evidence:
+            decision = build_direct_analogy_decision(analogy_evidence)
+            exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
+            print(
+                "Photo verbal analogy evidence: "
+                f"queries={analogy_evidence.get('query_count')}, "
+                f"errors={analogy_evidence.get('query_errors')}, "
+                f"exact_ids={exact_ids}, "
+                f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
+                f"decision={decision.get('status') if decision else 'unresolved'}."
             )
 
 
@@ -1057,7 +1072,24 @@ def handle_text(message):
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         section_lookup = is_section_lookup_request(current_instruction)
-        analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
+        analogy_evidence = search_verbal_analogy_evidence(
+            supabase, search_text, source_rows=exact_source_rows
+        )
+        if analogy_evidence:
+            similar = []
+        else:
+            similar = search_similar_questions(
+                search_text,
+                expand_query=section_lookup,
+            )
+            analogy_evidence = search_verbal_analogy_evidence(
+                supabase,
+                search_text,
+                source_rows=list(exact_source_rows or []) + list(similar or []),
+            )
+            if analogy_evidence:
+                similar = []
+
         if analogy_evidence:
             decision = build_direct_analogy_decision(analogy_evidence)
             exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
@@ -1066,14 +1098,8 @@ def handle_text(message):
                 f"queries={analogy_evidence.get('query_count')}, "
                 f"errors={analogy_evidence.get('query_errors')}, "
                 f"exact_ids={exact_ids}, "
+                f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
                 f"decision={decision.get('status') if decision else 'unresolved'}."
-            )
-        if analogy_evidence:
-            similar = []
-        else:
-            similar = search_similar_questions(
-                search_text,
-                expand_query=section_lookup,
             )
 
 
