@@ -1934,6 +1934,9 @@ _ARABIC_DIGIT_TRANSLATION = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 def _normalize_source_option(value: Any) -> str:
     normalized = str(value or "").translate(_ARABIC_DIGIT_TRANSLATION)
+    # Arabic punctuation is inside the Arabic Unicode block and is not removed
+    # by the general Arabic-letter normalizer. Treat it as punctuation, not text.
+    normalized = re.sub(r"[،؛؟٬٫ـ]", " ", normalized)
     normalized = _normalize_arabic_search_text(normalized)
     return normalized
 
