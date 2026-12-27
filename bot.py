@@ -518,11 +518,13 @@ def ask_gemini(
             contents,
             thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
         )
-        answer_text = fix_bidi(response.text or "تعذر إنشاء إجابة نصية واضحة.")
+        raw_response_text = response.text or "تعذر إنشاء إجابة نصية واضحة."
         if quantitative_response:
-            # The formatter can create new <pre> fraction blocks; apply RTL
-            # protection after formatting so generated Arabic labels are covered.
-            answer_text = fix_bidi(format_quantitative_explanation(answer_text))
+            # Format first, then apply RTL protection exactly once to all <pre>
+            # blocks, including any fraction blocks created by the formatter.
+            answer_text = fix_bidi(format_quantitative_explanation(raw_response_text))
+        else:
+            answer_text = fix_bidi(raw_response_text)
         if verbal_evidence_context:
             guarded_text = guard_verbal_answer_consistency(answer_text)
             if guarded_text != answer_text:
