@@ -2059,6 +2059,122 @@ def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
     return matches[0] if len(matches) == 1 else None
 
 
+
+def _source_query_stem(query_text: str) -> str:
+    """Separate the student's question stem from labelled options and wrapper headings."""
+    kept = []
+    for raw_line in str(query_text or "").replace("\r", "\n").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _OPTION_LINE_RE.match(line):
+            continue
+        if re.fullmatch(
+            r"(?:الخيارات|خيارات السؤال|الاختيارات|البدائل|options)\s*[:：]?",
+            line,
+            re.IGNORECASE,
+        ):
+            continue
+        line = re.sub(
+            r"^(?:السؤال|سؤال|نص السؤال)\s*[:：]\s*",
+            "",
+            line,
+        ).strip()
+        if not line or re.fullmatch(
+            r"(?:حل السؤال|اختر الإجابة الصحيحة|أجب عن السؤال|الإجابة)",
+            line,
+        ):
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
+def search_exact_source_questions(
+    supabase_client: Any,
+    query_text: str,
+    match_count: int = 100,
+) -> List[Dict[str, Any]]:
+    """Search the full questions table for an exact saved question stem.
+
+    This independent equality lookup is deliberately separate from the top-N
+    full-text RPC. Similarity ranking must never be the only chance to find an
+    exact source question.
+    """
+    stem = _source_query_stem(query_text)
+    if not stem or len(stem) > 5000:
+        return []
+
+    safe_count = max(1, min(int(match_count or 100), 500))
+    try:
+        response = (
+            supabase_client.table("questions")
+            .select(
+                "id,question_text,options,stored_answer,category,subcategory,"
+                "explanation,verified,needs_image,source_file,source_page_id,"
+                "passage_id,section_id,question_order,item_kind,incomplete,"
+                "incomplete_reason,answer_selection_method"
+            )
+            .eq("question_text", stem)
+            .limit(safe_count)
+            .execute()
+        )
+        raw_rows = getattr(response, "data", None)
+        exact_rows = [
+            dict(row)
+            for row in (raw_rows or [])
+            if (
+                isinstance(row, dict)
+                and row.get("id") is not None
+                and row.get("source_page_id") is not None
+                and _normalize_source_option(row.get("question_text"))
+                    == _normalize_source_option(stem)
+            )
+        ] if isinstance(raw_rows, list) else []
+        if not exact_rows:
+            return []
+
+        page_ids = list(dict.fromkeys(row["source_page_id"] for row in exact_rows))
+        page_response = (
+            supabase_client.table("source_pages")
+            .select(
+                "id,source_code,scan_page,printed_page_label,"
+                "image_storage_path,audit_status"
+            )
+            .in_("id", page_ids)
+            .execute()
+        )
+        page_rows = getattr(page_response, "data", None)
+        pages = {
+            row["id"]: row
+            for row in (page_rows or [])
+            if isinstance(row, dict) and row.get("id") is not None
+        } if isinstance(page_rows, list) else {}
+
+        results = []
+        for row in exact_rows:
+            page = pages.get(row.get("source_page_id"))
+            if not page or page.get("source_code") not in SEARCH_SOURCE_CODES:
+                continue
+            merged = dict(row)
+            merged.update({
+                "source_code": page.get("source_code"),
+                "scan_page": page.get("scan_page"),
+                "printed_page_label": page.get("printed_page_label"),
+                "image_storage_path": page.get("image_storage_path"),
+                "page_audit_status": page.get("audit_status"),
+                "match_origin": "exact_question_text",
+                "retrieval_match_score": 1.0,
+                "retrieval_evidence_count": 1,
+            })
+            results.append(merged)
+        return results[:safe_count]
+    except Exception as exc:
+        logger.warning(
+            "Exact source question lookup unavailable (%s)", type(exc).__name__
+        )
+        return []
+
+
 def resolve_exact_source_answer(
     query_text: str,
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
