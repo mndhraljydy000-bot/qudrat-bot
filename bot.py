@@ -418,7 +418,11 @@ def ask_gemini(
     quantitative_response = (
         not verbal_evidence
         and not is_verbal_analogy_question(user_text)
-        and should_retrieve_quantitative_knowledge(user_text, similar_questions)
+        and (
+            is_triangle_similarity_question(user_text)
+            or is_algebraic_chain_ratio_question(user_text)
+            or should_retrieve_quantitative_knowledge(user_text, similar_questions)
+        )
     )
     prompt = (
         "أنت مساعد متخصص في أسئلة اختبار القدرات السعودي. أجب بالعربية الفصحى المبسطة.\n"
@@ -817,7 +821,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             )
         if deterministic_photo_answer:
             response_text = normalize_math_output_for_telegram(
-                deterministic_photo_answer
+                format_quantitative_explanation(deterministic_photo_answer)
             )
             answer_engine = "deterministic"
         else:
