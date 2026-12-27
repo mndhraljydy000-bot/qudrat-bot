@@ -1961,6 +1961,7 @@ def _parse_query_option_lines(query_text: str) -> List[Tuple[str, str]]:
             label = "أ"
         elif label == "ه":
             label = "هـ"
+        text = _strip_option_label(text)
         if label in seen_labels or not _normalize_source_option(text):
             return []
         seen_labels.add(label)
@@ -2024,7 +2025,8 @@ def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
             return text
 
     # Saved answer letters refer to the saved source option order.
-    normalized_label = answer.upper() if answer.isascii() else answer
+    normalized_label = answer.strip().strip("()[]").rstrip(").:：،-–—").strip()
+    normalized_label = normalized_label.upper() if normalized_label.isascii() else normalized_label
     if normalized_label in {"إ", "آ", "ا"}:
         normalized_label = "أ"
     elif normalized_label == "ه":
