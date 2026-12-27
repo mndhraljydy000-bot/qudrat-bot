@@ -994,10 +994,10 @@ def search_verbal_analogy_evidence(
         row_pairs = _row_pairs(row)
         signatures = {item["signature"] for item in row_pairs}
         reverse_signatures = {item["reverse_signature"] for item in row_pairs}
-        # Directed matches are the default. Reverse order is accepted only for
-        # an explicitly categorical/symmetric relation; directional relations
-        # must never be reversed. A pair found only among another question's
-        # options remains cross-question evidence, not an exact question match.
+        # Directed matches are the default. Reverse order is accepted only
+        # for symmetric categories or explicitly whitelisted inverse relations.
+        # Inverse rows supply relation evidence only, not answer-key evidence;
+        # pairs found only inside another question's options remain comparative.
         question_pair = _parse_pair_line(row.get("question_text") or "")
         direct_stem_match = bool(
             question_pair and question_pair["signature"] == stem["signature"]
@@ -1134,6 +1134,7 @@ def _build_option_relation_evidence(
                     else _relation_hint(row)
                 ),
                 "explanation": str(row.get("explanation") or "").strip() or None,
+                "incomplete": bool(row.get("incomplete")),
                 "reversed": reversed_match,
                 "section_name": row.get("section_name"),
                 "section_number": row.get("section_number"),
@@ -1218,6 +1219,11 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
                 f"{label}) {pair['display']}: يوجد سجل مباشر لكن لا توجد تسمية صريحة للعلاقة."
             )
         for record in evidence["records"][:2]:
+            if record.get("incomplete"):
+                lines.append(
+                    "تنبيه: السجل الذي يشرح هذا الخيار معلّم بأنه غير مكتمل؛ "
+                    "نستخدم العلاقة المسجلة فقط ولا نستنتج منه مفتاح إجابة."
+                )
             if record.get("explanation"):
                 lines.append(f"شرح سجل هذا الزوج: {record['explanation']}")
     direct_decision = build_direct_analogy_decision(result)
