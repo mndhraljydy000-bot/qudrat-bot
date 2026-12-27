@@ -291,6 +291,50 @@ def _strip_math_wrappers(value: str) -> str:
     return result.strip()
 
 
+
+def is_quantitative_question(text: Any) -> bool:
+    """Recognize quantitative prompts for answer formatting without changing retrieval policy."""
+    raw = str(text or "").translate(_DIGIT_TRANSLATION)
+    value = _fold_arabic(raw)
+    if not value:
+        return False
+
+    if is_triangle_similarity_question(raw) or is_algebraic_chain_ratio_question(raw):
+        return True
+
+    # Clear arithmetic and algebraic structures take priority over surrounding prose.
+    has_numeric_operation = bool(re.search(
+        r"[0-9٠-٩]\s*(?:[+−\-×÷*/=])\s*[0-9٠-٩ء-ي]",
+        raw,
+    ))
+    has_variable_equality = bool(re.search(
+        r"[ء-يA-Za-z]\s*=\s*[0-9٠-٩]+\s*[ء-يA-Za-z]",
+        raw,
+    ))
+    if has_numeric_operation or has_variable_equality:
+        return True
+
+    verbal_context_markers = (
+        "الكلمات", "الفقرة", "النص", "القطعة", "المقال",
+        "الشخصيات", "الجمل", "فهم المقروء",
+    )
+    in_verbal_context = any(marker in value for marker in verbal_context_markers)
+
+    quantitative_cues = (
+        "مساحة", "محيط", "معادلة", "جذر", "زاوية", "نسبة مئوية",
+        "القيمة الاولى", "القيمة الثانية", "قارن بين القيمتين",
+        "احتمال", "متوسط", "وسيط", "منوال", "تناسب", "ضلع",
+        "مثلث", "تشابه", "متشابه", "مضاعف", "قاسم", "باقي القسمة",
+        "الاعداد الزوجية", "الاعداد الفردية", "مجموع الاعداد",
+        "سرعة", "مسافة", "زمن", "قياس",
+    )
+    if any(cue in value for cue in quantitative_cues):
+        return not in_verbal_context
+
+    if not in_verbal_context and any(cue in value for cue in ("احسب", "اوجد", "ناتج", "كم قيمة")):
+        return True
+    return False
+
 def is_triangle_similarity_question(text: Any) -> bool:
     """Identify triangle-similarity prompts that must not be answered by a visual guess."""
     value = _fold_arabic(text)

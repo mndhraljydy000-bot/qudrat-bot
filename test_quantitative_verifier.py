@@ -8,6 +8,7 @@ from quantitative_verifier import (
     solve_algebraic_chain_ratio,
     solve_triangle_similarity_from_text,
     format_quantitative_explanation,
+    is_quantitative_question,
     is_triangle_similarity_question,
     is_algebraic_chain_ratio_question,
 )
@@ -229,6 +230,32 @@ class NumericComparisonVerifierTests(unittest.TestCase):
 
         self.assertIsNone(
             solve_algebraic_chain_ratio("إذا كان ك=٢م=٤ل، أوجد قيمة ك ÷ ل")
+        )
+
+    def test_universal_quantitative_format_detector_covers_multiple_quant_domains(self):
+        self.assertTrue(
+            is_quantitative_question(
+                "احسب مساحة المثلث إذا كانت القاعدة 12 سم والارتفاع 5 سم"
+            )
+        )
+        self.assertTrue(
+            is_quantitative_question(
+                "قارن بين القيمة الأولى والقيمة الثانية: 12 × 3 و 36"
+            )
+        )
+        self.assertTrue(
+            is_quantitative_question(
+                "إذا كان ك = 2م، و4ل = 8ن، أوجد قيمة ك × ن ÷ ل × م"
+            )
+        )
+        self.assertTrue(is_quantitative_question("12 + 8 = ؟"))
+
+    def test_universal_quantitative_format_detector_does_not_misclassify_verbal_word_count(self):
+        self.assertFalse(
+            is_quantitative_question("احسب عدد الكلمات في الفقرة 12")
+        )
+        self.assertFalse(
+            is_quantitative_question("يفهم من النص أن الإنسان يكون مستقلاً")
         )
 
     def test_quantitative_fallback_is_answer_first_and_numbers_each_step(self):

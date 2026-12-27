@@ -59,6 +59,7 @@ from quantitative_verifier import (
     solve_algebraic_chain_ratio,
     solve_triangle_similarity_from_text,
     format_quantitative_explanation,
+    is_quantitative_question,
     is_triangle_similarity_question,
     is_algebraic_chain_ratio_question,
 )
@@ -419,8 +420,7 @@ def ask_gemini(
         not verbal_evidence
         and not is_verbal_analogy_question(user_text)
         and (
-            is_triangle_similarity_question(user_text)
-            or is_algebraic_chain_ratio_question(user_text)
+            is_quantitative_question(user_text)
             or should_retrieve_quantitative_knowledge(user_text, similar_questions)
         )
     )
