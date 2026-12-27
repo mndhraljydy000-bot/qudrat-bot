@@ -776,40 +776,66 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
     if option_matches and len(set(option_matches)) != 1:
         return None
 
-    first_label = "، ".join(
-        f"{vertex} ↔ {vertex_map[vertex]}" for vertex in triangles[0]
+    requested_label = " ".join(requested_side)
+    corresponding_label = " ".join(corresponding_side)
+    known_first_side, known_second_side, known_first_length, known_second_length = side_pairs[-1]
+    known_first_label = " ".join(known_first_side)
+    known_second_label = " ".join(known_second_side)
+
+    def stacked_ratio(
+        left_numerator: str, left_denominator: str,
+        right_numerator: str, right_denominator: str,
+    ) -> str:
+        left_width = max(len(left_numerator), len(left_denominator), 3)
+        right_width = max(len(right_numerator), len(right_denominator), 3)
+        gap = "     "
+        return "\n".join([
+            left_numerator.rjust(left_width) + gap + right_numerator.rjust(right_width),
+            "─" * left_width + " = " + "─" * right_width,
+            left_denominator.rjust(left_width) + gap + right_denominator.rjust(right_width),
+        ])
+
+    step_one = stacked_ratio(
+        requested_label,
+        corresponding_label,
+        known_first_label,
+        known_second_label,
     )
+    step_two = stacked_ratio(
+        requested_label,
+        _format_fraction(corresponding_length),
+        _format_fraction(known_first_length),
+        _format_fraction(known_second_length),
+    )
+
+    numerator_expression = (
+        f"{_format_fraction(known_first_length)} × "
+        f"{_format_fraction(corresponding_length)}"
+    )
+    denominator_expression = _format_fraction(known_second_length)
     answer_text = _format_fraction(answer)
-    label_text = f"{option_matches[0]}) " if option_matches else ""
-    side_pair_lines = [
-        f"{''.join(first_side)} ↔ {''.join(second_side)} "
-        f"({_format_fraction(first_length)} ↔ {_format_fraction(second_length)})"
-        for first_side, second_side, first_length, second_length in side_pairs
-    ]
-    side_pair_lines.append(
-        f"{''.join(requested_side)} ↔ {''.join(corresponding_side)} "
-        f"(س ↔ {_format_fraction(corresponding_length)})"
+    answer_line = (
+        f"{option_matches[0]}) {answer_text}"
+        if option_matches else f"{answer_text} سم"
     )
-    ratio_values = [
-        f"{_format_fraction(first_length)}/{_format_fraction(second_length)}"
-        for _, _, first_length, second_length in side_pairs
-    ]
-    ratio_text = _format_fraction(Fraction(1, 1) / scale)
-    ratio_chain = " = ".join(ratio_values)
+    equation_prefix = f"{requested_label} = "
+    fraction_width = max(len(numerator_expression), len(denominator_expression), 5)
+    step_three = "\n".join([
+        " " * len(equation_prefix) + numerator_expression.center(fraction_width),
+        equation_prefix + "─" * fraction_width + f" = {answer_text} سم",
+        " " * len(equation_prefix) + denominator_expression.rjust(fraction_width),
+    ])
+
     return (
-        f"الإجابة الصحيحة: {label_text}{answer_text} سم.\n"
-        f"1) الرؤوس المتناظرة: {first_label}.\n"
-        "2) الأضلاع المتناظرة: "
-        + "؛ ".join(side_pair_lines)
-        + f".\n3) معامل التشابه من المثلث الثاني إلى الأول: "
-        + f"{ratio_chain} = {ratio_text}.\n"
-        + f"4) س/{_format_fraction(corresponding_length)} = {ratio_text}؛ "
-        + f"إذن س = {_format_fraction(corresponding_length)} × {ratio_text} "
-        + f"= {answer_text} سم."
+        f"{answer_line}\n\n"
+        "خطوات الحل:\n\n"
+        "1. من تناسب أضلاع المثلثين:\n"
+        f"<pre>{step_one}</pre>\n\n"
+        "2. بالتعويض عن الأطوال المعلومة:\n"
+        f"<pre>{step_two}</pre>\n\n"
+        f"3. حساب طول ({requested_label}):\n"
+        f"<pre>{step_three}</pre>"
     )
-
-
-
 def format_quantitative_explanation(value: Any) -> str:
     """Put quantitative answers first and render each explanation step on its own numbered line.
 
