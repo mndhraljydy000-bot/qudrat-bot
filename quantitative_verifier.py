@@ -918,6 +918,47 @@ def format_quantitative_explanation(value: Any) -> str:
     if not raw.strip():
         return ""
 
+    # Render simple textual fractions as stacked Telegram <pre> blocks. This
+    # changes only presentation: numerator, denominator, and operator order
+    # are copied verbatim from the model's text.
+    atom = r"[A-Za-z\u0621-\u064A0-9٠-٩]+(?:\s+[A-Za-z\u0621-\u064A0-٩]+)?"
+    fraction = rf"(?<![\w/])(?P<num>{atom})\s*/\s*(?P<den>{atom})(?![\w/])"
+    fraction_chain = re.compile(
+        rf"(?P<chain>{fraction}(?:\s*(?:=|×)\s*{fraction})+)"
+    )
+    single_fraction = re.compile(fraction)
+
+    def render_fraction_text(segment: str) -> str:
+        def render_chain(match: re.Match[str]) -> str:
+            value = match.group("chain")
+            found = list(single_fraction.finditer(value))
+            fractions = [
+                (item.group("num").strip(), item.group("den").strip())
+                for item in found
+            ]
+            separators = [
+                re.search(r"(?:=|×)", value[found[index].end():found[index + 1].start()]).group(0)
+                for index in range(len(found) - 1)
+            ]
+            return _stacked_fraction_chain(fractions, separators)
+
+        segment = fraction_chain.sub(render_chain, segment)
+
+        def render_single(match: re.Match[str]) -> str:
+            return _stacked_fraction_block([
+                (match.group("num").strip(), match.group("den").strip())
+            ])
+
+        return single_fraction.sub(render_single, segment)
+
+    raw_parts = re.split(
+        r"(<pre\b[^>]*>.*?</pre>)", raw,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    for index in range(0, len(raw_parts), 2):
+        raw_parts[index] = render_fraction_text(raw_parts[index])
+    raw = "".join(raw_parts)
+
     pre_blocks: dict[str, str] = {}
 
     def hold_pre_block(match: re.Match[str]) -> str:
