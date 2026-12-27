@@ -2339,7 +2339,11 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
     answer_line = (
         f"الإجابة الصحيحة: {label}) {option_text}"
         if label and option_text
-        else f"الإجابة الصحيحة: {option_text}"
+        else (
+            f"الإجابة الصحيحة: {option_text}"
+            if label or result.get("matching_record_count") is not None
+            else f"الإجابة المحفوظة في المصدر: {option_text}"
+        )
     )
     explanation = str(result.get("explanation") or "").strip()
     if explanation:
