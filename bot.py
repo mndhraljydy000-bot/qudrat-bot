@@ -441,8 +441,8 @@ def ask_gemini(
         "3. كن مختصرًا عادةً: الناتج مع خطوة أو خطوتين عند الحاجة. لا تطِل إلا إذا طلب الطالب شرحًا مفصلًا أو كانت المسألة تتطلب ذلك.\n"
         "4. في الحساب البسيط، اكتب العملية والناتج مباشرة. وفي أسئلة النسب الجبرية أو المسائل متعددة الخطوات، اعرض الاشتقاق المختصر ولا تكتفِ بحرف أو قيمة مجردة.\n"
         "5. في التناظر اللفظي، ابحث أولًا عن ملاحظة العلاقة في نص السؤال أو شرح المصدر. إذا وُجدت عبارة مثل (العلاقة: يحتاج إلى) أو (صفة: موصوف) أو (مكان تواجد)، فاعتمدها كما هي ولا تستبدلها بتفسير عام.\n"
-        "6. إذا لم توجد ملاحظة مسجلة، استنتج العلاقة من الزوج الأصلي بعبارة قصيرة ودقيقة، مع الحفاظ على اتجاه العلاقة. لا تستخدم أوصافًا فضفاضة مثل (يرتبط) أو (عنصر أساسي).\n"
-        "7. اشرح الخيارات باختصار شديد: اكتب نوع علاقة كل خيار في 2 إلى 6 كلمات، ثم (يطابق) أو (لا يطابق). لا تكتب فقرة أو أكثر من جملة لكل خيار إلا إذا طلب الطالب شرحًا مفصلًا.\n"
+        "6. إذا لم توجد ملاحظة مسجلة في سجل مكتمل، فلا تكتب (العلاقة: غير مسجلة) وتنتهي؛ استنتج العلاقة من الزوج الأصلي بعبارة دقيقة تصف الطرف الأيسر بالنسبة إلى الطرف الأيمن. حافظ على الاتجاه: (صفحة : كتاب) تعني أن الصفحة جزء من الكتاب، ولا تعكسها إلى أن الكتاب جزء من الصفحة. ضع الاستنتاج بوضوح على أنه لغوي غير موثق مباشرة في القاعدة.\n"
+        "7. اشرح جميع الخيارات باختصار: اكتب نص الخيار كما هو ثم العلاقة الفعلية في 2 إلى 6 كلمات ثم حكمًا صريحًا (يطابق) أو (لا يطابق). لا تحذف أي خيار ولا تخلط حرفًا بنص خيار آخر.\n"
         "8. لا تحكم على الخيار من اسمه وحده؛ صنّف علاقته الفعلية ثم قارنها بعلاقة السؤال. فـ(سيارة : بنزين) علاقة احتياج/وقود، وتطابق سؤالًا علاقته (يحتاج إلى)، لكنها لا تطابق (حرب : رجال) إذا كانت علاقتها (مكان مشاركة). و(جمال : نساء) صفة، بينما (غابة : غزال) موطن/مكان تواجد.\n"
         "9. إذا سأل الطالب عن اسم قسم القطعة أو رقمه، فانقل اسم القسم ورقمه حرفيًا من بيانات المصدر المسترجعة. لا تستخدم رقم فقرة داخل القطعة ولا رقم قسم مجاور. إذا لم تتوفر بيانات موثوقة، قل إن القسم ورقمه غير متاحين بدل التخمين.\n"
         "10. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
@@ -498,8 +498,9 @@ def ask_gemini(
             "2. بعد ذلك اذكر العلاقة المحفوظة لكل خيار من سجل يكون فيه زوج الخيار نفسه نص السؤال الأصلي؛ لا تعتبر ظهوره كخيار في سؤال آخر دليلاً على علاقته.\n"
             "3. إذا لم يوجد سجل مباشر لزوج خيار، استنتج علاقته من المعنى اللغوي للزوج نفسه فقط، وسمّها بوضوح: (استنتاج لغوي غير موثق مباشرة في القاعدة). لا تنسب هذا الاستنتاج إلى المصدر، ولا تعتبر مجرد ظهور الزوج كخيار في سؤال آخر دليلًا على علاقته.\n"
             "4. إذا اختلفت السجلات المباشرة على علاقة الزوج، اذكر التعارض ولا تختَر وصفاً واحداً بالتخمين.\n"
-            "5. اجعل العلاقة المستنتجة محددة ومبنية على معنى الطرفين واتجاههما، لا على تشابه الكلمات أو تصنيف عام فضفاض. إذا احتمل الزوج أكثر من علاقة ولم يمكن ترجيحها، صرّح بعدم اليقين.\n"
+            "5. اجعل العلاقة المستنتجة محددة ومبنية على معنى الطرفين واتجاههما، لا على تشابه الكلمات أو تصنيف عام فضفاض. في علاقة الجزء والكل، حدد هل الطرف الأول جزء من الثاني أم أن الأول يحتوي الثاني. إذا احتمل الزوج أكثر من علاقة ولم يمكن ترجيحها، صرّح بعدم اليقين.\n"
             "6. ضع الإجابة النهائية بعد عرض علاقات الخيارات كلها.\n"
+
             "7. لا تتوقف عند ذكر علاقة الزوج الأصلي؛ المطلوب حسم الخيار أيضًا. افحص كل خيار بالعلاقة نفسها، واكتب بوضوح هل يطابقها أم لا.\n"
             "8. عند غياب سجل مباشر لعلاقة خيار، استنتج علاقته من معنى الزوج نفسه ووسمها (استنتاج لغوي غير موثق مباشرة في القاعدة). وإذا كانت علاقة الأصل (فئة/تصنيف)، فتحقق هل طرفا الخيار من النوع المحدد نفسه؛ لا تعتبر مجرد الارتباط أو الاشتراك في مجال واسع تطابقًا.\n"
             "9. إذا كان خيار واحد فقط يطابق العلاقة بوضوح، فاختره صراحة بعبارة (الإجابة الصحيحة: الحرف) بعد المقارنة، واجعل وصفه يتضمن (يطابق) حتى يكون سبب الاختيار ظاهرًا. لا تمتنع لمجرد غياب سجل الخيار من القاعدة. أما إذا لم يوجد تطابق أو تعددت الخيارات المطابقة أو بقيت العلاقة ملتبسة، فاذكر أن الإجابة غير محسومة ولا تخمّن.\n"
@@ -741,20 +742,12 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         analogy_evidence = (
-            search_verbal_analogy_evidence(supabase, search_text)
+            search_verbal_analogy_evidence(
+                supabase, search_text, source_rows=exact_source_rows
+            )
             if search_text.strip()
             else None
         )
-        if analogy_evidence:
-            decision = build_direct_analogy_decision(analogy_evidence)
-            exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
-            print(
-                "Photo verbal analogy evidence: "
-                f"queries={analogy_evidence.get('query_count')}, "
-                f"errors={analogy_evidence.get('query_errors')}, "
-                f"exact_ids={exact_ids}, "
-                f"decision={decision.get('status') if decision else 'unresolved'}."
-            )
         if analogy_evidence:
             similar = []
         else:
@@ -764,6 +757,29 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 else search_similar_questions(search_text)
                 if search_text.strip()
                 else []
+            )
+            # OCR can capture the exact word-pair stem but miss or corrupt its
+            # option labels. Recover choices only from a complete source row
+            # whose question stem matches exactly and whose option set is unique.
+            if search_text.strip():
+                analogy_evidence = search_verbal_analogy_evidence(
+                    supabase,
+                    search_text,
+                    source_rows=list(exact_source_rows or []) + list(similar or []),
+                )
+                if analogy_evidence:
+                    similar = []
+
+        if analogy_evidence:
+            decision = build_direct_analogy_decision(analogy_evidence)
+            exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
+            print(
+                "Photo verbal analogy evidence: "
+                f"queries={analogy_evidence.get('query_count')}, "
+                f"errors={analogy_evidence.get('query_errors')}, "
+                f"exact_ids={exact_ids}, "
+                f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
+                f"decision={decision.get('status') if decision else 'unresolved'}."
             )
 
 
@@ -1056,7 +1072,24 @@ def handle_text(message):
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         section_lookup = is_section_lookup_request(current_instruction)
-        analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
+        analogy_evidence = search_verbal_analogy_evidence(
+            supabase, search_text, source_rows=exact_source_rows
+        )
+        if analogy_evidence:
+            similar = []
+        else:
+            similar = search_similar_questions(
+                search_text,
+                expand_query=section_lookup,
+            )
+            analogy_evidence = search_verbal_analogy_evidence(
+                supabase,
+                search_text,
+                source_rows=list(exact_source_rows or []) + list(similar or []),
+            )
+            if analogy_evidence:
+                similar = []
+
         if analogy_evidence:
             decision = build_direct_analogy_decision(analogy_evidence)
             exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
@@ -1065,14 +1098,8 @@ def handle_text(message):
                 f"queries={analogy_evidence.get('query_count')}, "
                 f"errors={analogy_evidence.get('query_errors')}, "
                 f"exact_ids={exact_ids}, "
+                f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
                 f"decision={decision.get('status') if decision else 'unresolved'}."
-            )
-        if analogy_evidence:
-            similar = []
-        else:
-            similar = search_similar_questions(
-                search_text,
-                expand_query=section_lookup,
             )
 
 

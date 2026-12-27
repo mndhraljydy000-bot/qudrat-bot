@@ -21,15 +21,34 @@ _INLINE_OPTION_SPLIT_RE = re.compile(
 
 
 _POLL_PERCENT_LINE_RE = re.compile(r"^\s*\d+(?:[.,٫]\d+)?\s*[%٪]\s*$")
+_DIGIT_CHARS = "0-9٠-٩۰-۹"
 _POLL_TIME_RE = re.compile(
-    r"\d{1,2}:\d{2}\s*(?:AM|PM|صباحًا|مساءً|ص|م)\b",
+    rf"[{_DIGIT_CHARS}]{{1,2}}\s*:\s*[{_DIGIT_CHARS}]{{2}}"
+    rf"(?:\s*(?:AM|PM|صباحًا|مساءً|ص|م)\b)?",
     re.IGNORECASE,
 )
 _POLL_COUNT_PREFIX_RE = re.compile(
-    r"^\s*(?:(?:\d+(?:[.,٫]\d+)?\s*[KkMm])|(?:\d{1,3}(?:,\d{3})+)|(?:\d{2,5}))"
-    r"\s+(?=[^\n]*[\u0600-\u06ffA-Za-z][^\n]*[:：])",
+    rf"^\s*(?:(?:[{_DIGIT_CHARS}]+(?:[.,٫][{_DIGIT_CHARS}]+)?\s*[KkMm])|"
+    rf"(?:[{_DIGIT_CHARS}]{{1,3}}(?:,[{_DIGIT_CHARS}]{{3}})+)|"
+    rf"(?:[{_DIGIT_CHARS}]{{2,5}}))"
+    rf"\s+(?=[^\n]*[\u0600-\u06ffA-Za-z][^\n]*[:：])",
     re.IGNORECASE,
 )
+_QUESTION_NUMBER_PREFIX_RE = re.compile(
+    rf"^\s*(?:سؤال(?:\s+رقم)?|السؤال(?:\s+رقم)?)?\s*"
+    rf"[{_DIGIT_CHARS}]{{1,3}}\s*[).:\-]\s*"
+)
+_NEXT_QUESTION_AFTER_OPTION_RE = re.compile(
+    rf"^\s*(?:أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:\-]\s*"
+    rf"(?:سؤال(?:\s+رقم)?|السؤال(?:\s+رقم)?)?\s*"
+    rf"[{_DIGIT_CHARS}]{{1,3}}\s*[).:\-]\s*"
+)
+
+
+def _strip_question_number_prefix(value: Any) -> str:
+    """Remove a question number from the beginning of an OCR stem, not from its words."""
+    line = _PREFIX_RE.sub("", str(value or "").strip())
+    return _QUESTION_NUMBER_PREFIX_RE.sub("", line, count=1).strip()
 
 
 def _clean_poll_noise_lines(text: Any) -> List[str]:
@@ -77,7 +96,16 @@ def normalize_phrase(value: Any) -> str:
 
 
 def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
-    cleaned = _OPTION_LABEL_RE.sub("", str(line or "").strip())
+    original = str(line or "").strip()
+    leading_label = re.match(
+        r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:\-]\s*",
+        original,
+    )
+    option_label = None
+    if leading_label:
+        raw_label = leading_label.group(1)
+        option_label = "أ" if raw_label in {"أ", "إ", "آ", "ا"} else raw_label
+    cleaned = _OPTION_LABEL_RE.sub("", original)
     cleaned = _PREFIX_RE.sub("", cleaned)
     cleaned = cleaned.strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     if not cleaned or cleaned.casefold().startswith(("العلاقة", "علاقة")):
@@ -88,6 +116,24 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
     left = parts[0].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     right = parts[1].strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
     right = re.split(r"\s+(?:العلاقة|علاقة|والعلاقة|ملاحظة)(?:\s*[:：]|\s+)", right, maxsplit=1)[0].strip()
+    if option_label:
+        # Some OCR output repeats the option marker inside the option text:
+        # "أ) أ قبيلة : رجل". Remove only the same standalone leading label.
+        duplicate_prefix = re.match(r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)(?=\s+)", left)
+        if duplicate_prefix:
+            duplicate_label = duplicate_prefix.group(1)
+            duplicate_label = "أ" if duplicate_label in {"إ", "آ", "ا"} else duplicate_label
+            if duplicate_label == option_label:
+                left = left[duplicate_prefix.end():].strip()
+        trailing_label = re.search(
+            r"\s+[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[\)\]]?\s*$",
+            right,
+        )
+        if trailing_label:
+            raw_suffix = trailing_label.group(1)
+            normalized_suffix = "أ" if raw_suffix in {"أ", "إ", "آ", "ا"} else raw_suffix
+            if normalized_suffix == option_label:
+                right = right[:trailing_label.start()].strip()
     left_norm, right_norm = normalize_phrase(left), normalize_phrase(right)
     if not left_norm or not right_norm or len(left_norm) > 70 or len(right_norm) > 70:
         return None
@@ -101,6 +147,11 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
 def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
     """Read the stem pair and subsequent choice pairs from student text/OCR."""
     lines = _clean_poll_noise_lines(text)
+    if lines:
+        # Numbered stems such as "٢. سرب : طير" must match the unnumbered
+        # source record. A number after an option marker indicates OCR crossed
+        # into the next question; never count that as another option.
+        lines[0] = _strip_question_number_prefix(lines[0])
     if len(lines) == 1 and re.search(r"\s+[*•]\s*", lines[0]):
         lines = re.split(r"\s+(?=[*•])", lines[0])
     expanded_lines: List[str] = []
@@ -113,6 +164,11 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
     lines = expanded_lines
     pairs: List[Dict[str, str]] = []
     for index, line in enumerate(lines):
+        if index > 0 and (
+            _NEXT_QUESTION_AFTER_OPTION_RE.match(line)
+            or (len(pairs) >= 2 and _QUESTION_NUMBER_PREFIX_RE.match(line))
+        ):
+            break
         pair = _parse_pair_line(line)
         if pair:
             # Preserve duplicate choices: their original positions determine
@@ -510,6 +566,99 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
     return index if index < len(options) else None
 
 
+def _model_inferred_relation(answer_text: Any) -> Optional[str]:
+    """Extract a model-inferred relation without presenting it as a database fact."""
+    text = re.sub(r"<[^>]+>", "", str(answer_text or ""))
+    text = re.sub(r"[\u200e\u200f\u2066-\u2069]", "", text)
+    for line in text.splitlines():
+        match = re.match(r"^\s*(?:العلاقة|العلاقه)\s*[:：]\s*(.*?)\s*$", line)
+        if not match:
+            continue
+        relation = match.group(1).strip(" :-—؛،.")
+        relation = re.sub(
+            r"\s*[\(\[]?استنتاج\s+لغوي[^\)\]]*[\)\]]?\s*$",
+            "",
+            relation,
+        ).strip(" :-—؛،.")
+        if not relation or normalize_phrase(relation) in {
+            "غير مسجلة", "غير مسجل", "غير محددة", "غير محدد",
+            "لا توجد علاقة", "غير معروفة", "غير معروف",
+        }:
+            return None
+        return relation[:120]
+    return None
+
+
+def _model_option_analysis(
+    answer_text: Any,
+    options: List[Dict[str, str]],
+) -> Dict[int, Dict[str, Optional[str]]]:
+    """Read option explanations only when each line maps to the exact current option text."""
+    text = re.sub(r"<[^>]+>", "", str(answer_text or ""))
+    text = re.sub(r"[\u200e\u200f\u2066-\u2069]", "", text)
+    output: Dict[int, Dict[str, Optional[str]]] = {}
+    for line in text.splitlines():
+        match = re.match(
+            r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:：\-]\s*(.+?)\s*$",
+            line,
+        )
+        if not match:
+            continue
+        raw_label, description = match.groups()
+        label = "أ" if raw_label in {"أ", "إ", "آ", "ا"} else raw_label
+        try:
+            option_index = _LETTERS.index(label)
+        except ValueError:
+            continue
+        if option_index >= len(options):
+            continue
+        expected = options[option_index]["display"]
+        if not normalize_phrase(description).startswith(normalize_phrase(expected)):
+            continue
+        remainder = description[len(expected):].strip()
+        # Some OCR/model replies repeat the option letter at the end of the pair.
+        repeated_label = re.match(r"^(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[:：]\s*", remainder)
+        if repeated_label:
+            repeated = "أ" if repeated_label.group(1) in {"أ", "إ", "آ", "ا"} else repeated_label.group(1)
+            if repeated == label:
+                remainder = remainder[repeated_label.end():]
+        remainder = re.sub(r"^[\s:：،؛,\-–—]+", "", remainder)
+        negative = bool(re.search(
+            r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
+            remainder,
+        ))
+        positive = not negative and bool(re.search(
+            r"(?:يطابق|تطابق|يتطابق|مطابق(?:ة)?)",
+            remainder,
+        ))
+        status = "لا يطابق" if negative else "يطابق" if positive else None
+        relation = re.sub(
+            r"[\(\[]?\s*(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق|يطابق|تطابق|يتطابق|مطابق(?:ة)?)\s*[\)\]]?",
+            "",
+            remainder,
+        )
+        relation = re.sub(r"\s+", " ", relation).strip(" :-—؛،.()[]")
+        output[option_index] = {
+            "relation": relation or None,
+            "status": status,
+        }
+    return output
+
+
+def _unique_model_matching_option(
+    analysis: Dict[int, Dict[str, Optional[str]]],
+    option_count: int,
+) -> Optional[int]:
+    """Select only when all options are explicitly classified and exactly one matches."""
+    if option_count < 2 or len(analysis) != option_count:
+        return None
+    statuses = [analysis.get(index, {}).get("status") for index in range(option_count)]
+    if any(status not in {"يطابق", "لا يطابق"} for status in statuses):
+        return None
+    matching = [index for index, status in enumerate(statuses) if status == "يطابق"]
+    return matching[0] if len(matching) == 1 else None
+
+
 def format_verbal_answer_with_database_relations(
     answer_text: Any, result: Optional[Dict[str, Any]]
 ) -> str:
@@ -520,6 +669,8 @@ def format_verbal_answer_with_database_relations(
     stem = result["stem"]
     options = result["options"]
     exact_rows = result.get("exact_rows") or []
+    model_relation = _model_inferred_relation(answer_text)
+    model_option_analysis = _model_option_analysis(answer_text, options)
     stem_evidence = (
         result.get("stem_relation_evidence")
         or _source_relation_for_stem(exact_rows)
@@ -559,15 +710,26 @@ def format_verbal_answer_with_database_relations(
     if selected_index is None and not selection_state and not guard_blocked:
         selected_index = _selected_option_from_answer(answer_text, options)
         selection_state = "model" if selected_index is not None else None
+    if selected_index is None and not selection_state and not guard_blocked:
+        selected_index = _unique_model_matching_option(
+            model_option_analysis, len(options)
+        )
+        selection_state = "model_analysis" if selected_index is not None else None
 
     lines = [stem["display"]]
     if stem_evidence.get("conflict"):
         variants = " / ".join(stem_evidence.get("relations") or [])
         lines.append(f"العلاقة: توجد علاقات مختلفة مسجلة: {variants}.")
     elif stem_evidence.get("relation"):
-        lines.append(f"العلاقة: {stem_evidence['relation']}")
+        lines.append(f"العلاقة: {stem_evidence['relation']} (مسجلة في قاعدة البيانات)")
+    elif model_relation:
+        lines.append(
+            f"العلاقة: {model_relation} (استنتاج لغوي، غير موثق مباشرة في قاعدة البيانات)"
+        )
     else:
-        lines.append("العلاقة: غير مسجلة.")
+        lines.append(
+            "العلاقة: لا يوجد سجل مباشر مكتمل يحددها، ولم يثبت استنتاج لغوي كافٍ بعد."
+        )
 
     option_evidence = {
         int(item.get("option_index")): item
@@ -579,13 +741,23 @@ def format_verbal_answer_with_database_relations(
         label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
         lines.append(f"{label}) {option['display']}")
         evidence = option_evidence.get(index)
-        if not evidence:
+        model_option = model_option_analysis.get(index)
+        if not evidence or not evidence.get("records"):
+            if model_option and model_option.get("relation"):
+                lines.append(
+                    f"العلاقة المستنتجة: {model_option['relation']} "
+                    "(استنتاج لغوي غير موثق مباشرة في القاعدة)."
+                )
+            if model_option and model_option.get("status"):
+                lines.append(f"التقييم: {model_option['status']}.")
             continue
         if evidence.get("conflict"):
             variants = " / ".join(evidence.get("relations") or [])
             lines.append(f"العلاقة: توجد علاقات مختلفة مسجلة: {variants}.")
         elif evidence.get("relation"):
             lines.append(f"العلاقة: {evidence['relation']}")
+        if model_option and model_option.get("status"):
+            lines.append(f"تقييم النموذج: {model_option['status']}.")
 
     lines.append("")
     if selection_state == "conflict":
@@ -667,6 +839,8 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
             f"لا أستطيع اعتماد الخيار {normalized_label})؛ لأن التحليل لم يثبت أن هذا الخيار "
             "هو المطابق الوحيد لعلاقة الزوج الأصلي. لذلك لن أختار الخيار الأقرب بالتخمين، "
             "ويجب إعادة فحص العلاقة ومقارنة الخيارات أو الرجوع إلى نسخة السؤال في المصدر."
+            "\n\nتحليل النموذج الذي لم يُعتمد كإجابة نهائية:\n"
+            + text
         )
     return text
 
@@ -771,22 +945,101 @@ def _candidate_queries(raw_text: str, pairs: List[Dict[str, str]]) -> List[Tuple
     return unique[:6]
 
 
+def _recover_analogy_query_from_source_rows(
+    query_text: str,
+    source_rows: Optional[List[Dict[str, Any]]],
+) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
+    """Recover missing OCR choices only from a unique complete row with the exact stem.
+
+    Any choices OCR did recognize must be an exact subset of the saved choices.
+    This permits a stray next-question marker to truncate the OCR list, but never
+    permits an unrelated or conflicting pair to be silently replaced.
+    """
+    parsed = parse_analogy_pairs(query_text)
+    if not parsed:
+        return None
+    stem, observed_options = parsed[0], parsed[1:]
+    candidates: List[Tuple[Dict[str, Any], List[Dict[str, str]]]] = []
+    option_sets = set()
+    for row in source_rows or []:
+        if not isinstance(row, dict) or bool(row.get("incomplete")) or bool(row.get("needs_image")):
+            continue
+        source_stem = _parse_pair_line(row.get("question_text") or "")
+        if not source_stem or source_stem["signature"] != stem["signature"]:
+            continue
+        option_texts = _as_option_texts(row.get("options"))
+        option_pairs = [_parse_pair_line(value) for value in option_texts]
+        if len(option_pairs) < 2 or any(pair is None for pair in option_pairs):
+            continue
+        normalized_pairs = [pair for pair in option_pairs if pair is not None]
+        option_sets.add(tuple(sorted(pair["signature"] for pair in normalized_pairs)))
+        candidates.append((row, normalized_pairs))
+
+    # Consider every complete same-stem version before matching OCR's partial
+    # choices. A different saved option set makes reconstruction ambiguous.
+    if not candidates or len(option_sets) != 1:
+        return None
+
+    canonical_stem = _parse_pair_line(candidates[0][0].get("question_text") or "")
+    if not canonical_stem:
+        return None
+    canonical_options = candidates[0][1]
+    if len(observed_options) >= len(canonical_options):
+        return None
+    remaining = [pair["signature"] for pair in canonical_options]
+    for observed in observed_options:
+        try:
+            remaining.remove(observed["signature"])
+        except ValueError:
+            return None
+
+    lines = [canonical_stem["display"]]
+    for index, pair in enumerate(canonical_options):
+        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        lines.append(f"{label}) {pair['display']}")
+    return "\n".join(lines), [item[0] for item in candidates]
+
+
 def search_verbal_analogy_evidence(
-    supabase_client: Any, query_text: str, match_count: int = 18
+    supabase_client: Any,
+    query_text: str,
+    match_count: int = 18,
+    source_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Retrieve exact-stem records and cross-question evidence for every choice pair."""
-    if not is_verbal_analogy_question(query_text):
+    working_query = query_text
+    pairs = parse_analogy_pairs(working_query)
+    source_option_fallback = False
+    source_seed_rows: List[Dict[str, Any]] = []
+    recovered = _recover_analogy_query_from_source_rows(query_text, source_rows)
+    if recovered:
+        working_query, source_seed_rows = recovered
+        pairs = parse_analogy_pairs(working_query)
+        source_option_fallback = True
+    elif len(pairs) < 2:
         return None
-    pairs = parse_analogy_pairs(query_text)
-    if len(pairs) < 2:
+    elif not is_verbal_analogy_question(working_query):
+        return None
+    if len(pairs) < 2 or not is_verbal_analogy_question(working_query):
         return None
     safe_count = max(4, min(int(match_count or 18), 24))
-    candidates = _candidate_queries(query_text, pairs)
+    candidates = _candidate_queries(working_query, pairs)
     futures = [
         (query, role, option_index, _SEARCH_POOL.submit(_query_rpc, supabase_client, query, min(8, safe_count)))
         for query, role, option_index in candidates
     ]
     records: Dict[Any, Dict[str, Any]] = {}
+    for row in source_seed_rows:
+        row_id = row.get("id")
+        key = row_id if row_id is not None else (
+            row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
+        )
+        records[key] = dict(row)
+        records[key]["_evidence_queries"] = [{
+            "query": str(row.get("question_text") or "")[:120],
+            "role": "exact_source_option_fallback",
+            "option_index": None,
+        }]
     query_errors = 0
     for query, role, option_index, future in futures:
         try:
@@ -834,6 +1087,19 @@ def search_verbal_analogy_evidence(
                 row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
             )
             records.setdefault(key, dict(row))
+
+    # Direct stem lookup may find the exact saved row even when the initial
+    # lexical retrieval did not. Re-run the same strict subset check so partial
+    # OCR option lists can be expanded from that source row.
+    if not source_option_fallback:
+        recovered = _recover_analogy_query_from_source_rows(
+            query_text, list(records.values())
+        )
+        if recovered:
+            working_query, source_seed_rows = recovered
+            pairs = parse_analogy_pairs(working_query)
+            stem, option_pairs = pairs[0], pairs[1:]
+            source_option_fallback = True
 
     scored, exact_rows = [], []
     for row in records.values():
@@ -937,6 +1203,7 @@ def search_verbal_analogy_evidence(
         ]),
         "option_relation_evidence": option_relation_evidence,
         "query_count": len(candidates), "query_errors": query_errors,
+        "source_option_fallback": source_option_fallback,
     }
 
 
@@ -1002,8 +1269,17 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
         "",
         "السجل الذي يطابق الزوج الأصلي دليل مباشر. سجلات الأزواج الموجودة داخل خيارات أسئلة أخرى أدلة مقارنة فقط؛ لا تنقل إجابة السؤال الآخر إلى السؤال الحالي.",
         "علاقات الخيارات التالية جُمعت فقط من سجلات يكون فيها الزوج نفسه نص السؤال الأصلي. لا تستنتج علاقة خيار من مجرد ظهوره ضمن خيارات سؤال آخر.",
-        "العلاقات المحفوظة لكل خيار:",
     ])
+    stem_summary = result.get("stem_relation_evidence") or {}
+    if stem_summary.get("conflict"):
+        lines.append("تنبيه: توجد علاقات مباشرة مختلفة للزوج الأصلي في السجلات المكتملة؛ اعرض التعارض.")
+    elif stem_summary.get("relation"):
+        lines.append(f"العلاقة المباشرة المكتملة للزوج الأصلي: {stem_summary['relation']}.")
+    else:
+        lines.append(
+            "لم تُستخرج تسمية علاقة مباشرة من سجل مكتمل للزوج الأصلي. استنتج العلاقة من المعنى اللغوي نفسه، ولا تكتفِ بقول (غير مسجلة). ميّز صراحة بين الاستنتاج اللغوي والمعلومة المسجلة."
+        )
+    lines.append("العلاقات المحفوظة لكل خيار:")
     option_evidence = result.get("option_relation_evidence") or []
     for index, pair in enumerate(options):
         label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)

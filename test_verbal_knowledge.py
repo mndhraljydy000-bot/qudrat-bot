@@ -128,6 +128,163 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", answer)
 
 
+    def test_recovers_missing_ocr_options_from_one_exact_complete_source_set(self):
+        stem_only_ocr = "البر : صلة الرحم"
+        source = row(
+            3774,
+            "البر : صلة الرحم",
+            [
+                "قتال : مبارزة",
+                "إصلاح : إحسان",
+                "اجتهاد : علم",
+                "سحاب : نجوم",
+            ],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            stem_only_ocr,
+            source_rows=[source],
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
+        self.assertEqual(len(result["options"]), 4)
+        self.assertEqual(result["exact_rows"][0]["id"], 3774)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertIn("البر : صلة الرحم", answer)
+        self.assertIn("العلاقة: من أنواعه", answer)
+        self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
+
+    def test_recovers_shifted_partial_ocr_options_from_exact_source_row(self):
+        ocr_text = (
+            "٢. سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ٣. صَرَة : جُلّ\n"
+            "ج) ب جماعة : قوم\n"
+            "د) ج إصبع : يد\n"
+            "هـ) د شبل : أسد"
+        )
+        source = row(
+            4096,
+            "سرب : طير",
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({"سرب طير": [source]}),
+            ocr_text,
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
+        self.assertEqual(
+            [item["display"] for item in result["options"]],
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+        )
+        self.assertEqual(result["exact_rows"][0]["id"], 4096)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertIn("سرب : طير", answer)
+        self.assertIn("العلاقة: مجموعة من", answer)
+        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+
+    def test_partial_ocr_source_fallback_rejects_an_unmatched_recognized_choice(self):
+        source = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "سرب : طير\nأ) خيار غير موجود : في المصدر",
+            source_rows=[source],
+        )
+        self.assertIsNotNone(result)
+        self.assertFalse(result["source_option_fallback"])
+        self.assertEqual(len(result["options"]), 1)
+
+    def test_source_option_fallback_abstains_when_same_stem_has_different_choice_sets(self):
+        first = row(
+            3774,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : علم", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        second = row(
+            3775,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : معرفة", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "البر : صلة الرحم",
+            source_rows=[first, second],
+        )
+        self.assertIsNone(result)
+
+    def test_partial_ocr_fallback_rejects_ambiguous_same_stem_versions(self):
+        first = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        second = row(
+            4097,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "غزال : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "سرب : طير\nأ) قبيلة : رجل",
+            source_rows=[first, second],
+        )
+        self.assertIsNotNone(result)
+        self.assertFalse(result["source_option_fallback"])
+        self.assertEqual(len(result["options"]), 1)
+
+    def test_source_option_fallback_never_uses_incomplete_source_rows(self):
+        incomplete = row(
+            3774,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : علم", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        incomplete["incomplete"] = True
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "البر : صلة الرحم",
+            source_rows=[incomplete],
+        )
+        self.assertIsNone(result)
+
+
     def test_searches_question_and_each_option_pair(self):
         query = "كان : صار\n* سيارة : طيارة\n* طباعة : تأليف\n* نحو : كتابة\n* حدث : زمان"
         exact = row(5019, "كان : صار",
@@ -379,6 +536,179 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertTrue(answer.endswith("الإجابة: أ) كتاب : قراءة"))
 
 
+    def test_parser_strips_repeated_trailing_option_label_without_losing_pair_text(self):
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\n"
+            "أ) قرية : مدينة أ\n"
+            "ب) حديقة : زهور ب\n"
+            "ج) انكسار : انعكاس ج\n"
+            "د) شجاعة : قوة د"
+        )
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(pairs[1]["display"], "قرية : مدينة")
+        self.assertEqual(pairs[2]["display"], "حديقة : زهور")
+        self.assertEqual(pairs[3]["display"], "انكسار : انعكاس")
+        self.assertEqual(pairs[4]["display"], "شجاعة : قوة")
+
+    def test_parser_strips_arabic_question_number_and_duplicate_option_labels(self):
+        query = (
+            "٢. سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ب جماعة : قوم\n"
+            "ج) ج إصبع : يد\n"
+            "د) د شبل : أسد\n"
+            "هـ. ٣. صَرَة : جُل"
+        )
+        pairs = parse_analogy_pairs(query)
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(pairs[0]["display"], "سرب : طير")
+        self.assertEqual(
+            [pair["display"] for pair in pairs[1:]],
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+        )
+
+    def test_parser_ignores_arabic_timestamp_with_spaces_around_colon(self):
+        pairs = parse_analogy_pairs(
+            "١٢ : ٤٦\n"
+            "٢. سرب : طير\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ب جماعة : قوم\n"
+            "ج) ج إصبع : يد\n"
+            "د) د شبل : أسد"
+        )
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(pairs[0]["display"], "سرب : طير")
+
+    def test_numbered_arabic_analogy_retrieves_the_matching_saved_source_row(self):
+        query = (
+            "٢. سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ب جماعة : قوم\n"
+            "ج) ج إصبع : يد\n"
+            "د) د شبل : أسد\n"
+            "هـ. ٣. صَرَة : جُل"
+        )
+        exact = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة : مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({"سرب طير": [exact]}),
+            query,
+        )
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual([item["display"] for item in result["options"]], [
+            "قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"
+        ])
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
+        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+
+
+    def test_formatter_preserves_linguistic_relation_when_source_has_no_complete_relation(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        pairs = parse_analogy_pairs(
+            "ماء : ثلج\n"
+            "أ) فضة : ذهب\n"
+            "ب) خبز : دقيق\n"
+            "ج) تفاح : عصير\n"
+            "د) مسمار : حديد"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+                {"option_index": 2, "relation": None, "records": [], "conflict": False},
+                {"option_index": 3, "relation": None, "records": [], "conflict": False},
+            ],
+        }
+        model_answer = (
+            "العلاقة: يتحول من سائل إلى صلب (استنتاج لغوي غير موثق مباشرة في القاعدة)\n"
+            "أ) فضة : ذهب: معدنان من الفئة نفسها (لا يطابق)\n"
+            "ب) خبز : دقيق: منتج ومادة خام (لا يطابق)\n"
+            "ج) تفاح : عصير: مادة تتحول إلى منتج (يطابق)\n"
+            "د) مسمار : حديد: مصنوع من مادة (لا يطابق)\n"
+            "الإجابة الصحيحة: ج) تفاح : عصير"
+        )
+        guarded = guard_verbal_answer_consistency(model_answer)
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("العلاقة: يتحول من سائل إلى صلب", formatted)
+        self.assertIn("استنتاج لغوي، غير موثق مباشرة", formatted)
+        self.assertIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
+        self.assertIn("التقييم: يطابق", formatted)
+        self.assertTrue(formatted.endswith("الإجابة: ج) تفاح : عصير"))
+        self.assertNotIn("العلاقة: غير مسجلة.", formatted)
+
+    def test_formatter_can_resolve_one_uniquely_matching_model_analysis_without_final_line(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\n"
+            "أ) قرية : مدينة أ\n"
+            "ب) حديقة : زهور ب\n"
+            "ج) انكسار : انعكاس ج\n"
+            "د) شجاعة : قوة د"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+                {"option_index": 2, "relation": None, "records": [], "conflict": False},
+                {"option_index": 3, "relation": None, "records": [], "conflict": False},
+            ],
+        }
+        model_answer = (
+            "العلاقة: جزء من\n"
+            "أ) قرية : مدينة: جزء من مدينة (يطابق)\n"
+            "ب) حديقة : زهور: كل يحتوي أجزاءً (لا يطابق)\n"
+            "ج) انكسار : انعكاس: ظاهرتان مختلفتان (لا يطابق)\n"
+            "د) شجاعة : قوة: صفة ودرجة (لا يطابق)"
+        )
+        guarded = guard_verbal_answer_consistency(model_answer)
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("العلاقة: جزء من", formatted)
+        self.assertTrue(formatted.endswith("الإجابة: أ) قرية : مدينة"))
+        self.assertNotIn("العلاقة: غير مسجلة.", formatted)
+
+    def test_formatter_keeps_database_relation_ahead_of_model_inference(self):
+        pairs = parse_analogy_pairs("حصان : مضمار\nأ) سيارة : شارع\nب) قدم : حذاء")
+        source = row(9400, "حصان : مضمار", [], None, "العلاقة: يتحرك في")
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [source],
+            "stem_relation_evidence": {
+                "relation": "يتحرك في", "relations": ["يتحرك في"],
+                "semantic_keys": ["movement-in"], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        answer = format_verbal_answer_with_database_relations(
+            "العلاقة: انتقال (استنتاج لغوي غير موثق مباشرة في القاعدة)", evidence
+        )
+        self.assertIn("العلاقة: يتحرك في (مسجلة في قاعدة البيانات)", answer)
+        self.assertNotIn("العلاقة: انتقال", answer)
+
     def test_parser_preserves_duplicate_options_and_original_positions(self):
         pairs = parse_analogy_pairs(
             "قلم : كتابة\nأ) سيارة : شارع\nب) سيارة : شارع\nج) بيت : باب"
@@ -463,6 +793,40 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "الإجابة الصحيحة: ب) سيارة : شارع"
         )
         self.assertEqual(_selected_option_from_answer(response, pairs[1:]), 1)
+
+    def test_guard_veto_preserves_relation_analysis_for_final_formatter(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        pairs = parse_analogy_pairs(
+            "ماء : ثلج\n"
+            "أ) فضة : ذهب\n"
+            "ب) خبز : دقيق"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+            ],
+        }
+        response = (
+            "العلاقة: تحول من سائل إلى صلب\n"
+            "أ) فضة : ذهب: تصنيف مواد (لا يطابق)\n"
+            "ب) خبز : دقيق: مادة خام ومنتج (يطابق)\n"
+            "الإجابة الصحيحة: أ) فضة : ذهب"
+        )
+        guarded = guard_verbal_answer_consistency(response)
+        self.assertTrue(guarded.startswith("لا أستطيع اعتماد الخيار أ"))
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("العلاقة: تحول من سائل إلى صلب", formatted)
+        self.assertIn("العلاقة المستنتجة: تصنيف مواد", formatted)
+        self.assertIn("الإجابة: غير محسومة", formatted)
+        self.assertNotIn("الإجابة: أ) فضة : ذهب", formatted)
 
     def test_guard_rejects_answer_when_another_option_is_the_only_match(self):
         from verbal_knowledge import guard_verbal_answer_consistency
