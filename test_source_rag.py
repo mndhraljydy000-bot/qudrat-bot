@@ -1849,5 +1849,47 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
         self.assertEqual(result["status"], "incomplete")
         self.assertNotIn("٤", format_exact_source_answer(result))
 
+
+class IncompleteSourceContextSafetyTests(unittest.TestCase):
+    def test_incomplete_record_does_not_expose_saved_answer_or_explanation(self):
+        row = question(
+            "einstein",
+            question_text="سؤال ناقص",
+            options=["أ", "ب", "ج", "د"],
+            stored_answer="ج",
+            explanation="هذا شرح يجب حجبه لأنه سجل غير مكتمل.",
+            incomplete=True,
+            incomplete_reason="خيار مفقود",
+        )
+        context = build_source_context([row])
+        self.assertIn("غير مكتمل", context)
+        self.assertIn("لا تستخدم الإجابة المسجلة", context)
+        self.assertIn("شرح المصدر المستخرج: غير مستخدم", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: ج", context)
+        self.assertNotIn("هذا شرح يجب حجبه", context)
+
+    def test_duplicate_ocr_option_prefixes_still_match_exact_source_choices(self):
+        row = {
+            "id": 9003,
+            "source_code": "muaser",
+            "question_text": "احسب قيمة ٢ + ٢",
+            "options": ["أ) ٣", "ب) ٤", "ج) ٥", "د) ٦"],
+            "stored_answer": "ب",
+            "explanation": None,
+            "incomplete": False,
+            "needs_image": False,
+        }
+        query = (
+            "احسب قيمة ٢ + ٢\n"
+            "أ) أ) ٣\n"
+            "ب) ب) ٤\n"
+            "ج) ج) ٥\n"
+            "د) د) ٦"
+        )
+        result = resolve_exact_source_answer(query, [row])
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "٤")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
