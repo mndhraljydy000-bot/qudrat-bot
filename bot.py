@@ -793,29 +793,50 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             attach_answer_feedback(sent_message, answer_id)
             return
 
-        if not deterministic_photo_answer:
-            exact_source_answer = resolve_exact_source_answer(search_text, similar)
-            if exact_source_answer and exact_source_answer.get("status") == "conflict":
+        exact_source_answer = resolve_exact_source_answer(search_text, similar)
+        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+            reply_safely(
+                reply_message,
+                format_exact_source_answer(exact_source_answer),
+            )
+            return
+        if exact_source_answer and exact_source_answer.get("status") == "supported":
+            deterministic_label = None
+            if deterministic_photo_answer:
+                label_match = re.search(
+                    r"الإجابة الصحيحة\s*[:：]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|ه|و)\s*[).:：]",
+                    deterministic_photo_answer,
+                )
+                if label_match:
+                    deterministic_label = label_match.group(1)
+                    if deterministic_label in {"إ", "آ", "ا"}:
+                        deterministic_label = "أ"
+                    elif deterministic_label == "ه":
+                        deterministic_label = "هـ"
+            if (
+                deterministic_label
+                and deterministic_label != exact_source_answer.get("label")
+            ):
                 reply_safely(
                     reply_message,
-                    format_exact_source_answer(exact_source_answer),
+                    "يوجد تعارض بين ناتج الحل الحسابي والإجابة المحفوظة في سجل مطابق "
+                    "للسؤال والخيارات؛ لن أعتمد أحدهما قبل مراجعة المسألة.",
                 )
                 return
-            if exact_source_answer and exact_source_answer.get("status") == "supported":
-                response_text = normalize_math_output_for_telegram(
-                    fix_bidi(format_exact_source_answer(exact_source_answer))
-                )
-                sent_message = reply_safely(reply_message, response_text)
-                answer_id = persist_answer_message(
-                    reply_message,
-                    sent_message,
-                    search_text,
-                    response_text,
-                    similar,
-                    model_used="database-direct",
-                )
-                attach_answer_feedback(sent_message, answer_id)
-                return
+            response_text = normalize_math_output_for_telegram(
+                fix_bidi(format_exact_source_answer(exact_source_answer))
+            )
+            sent_message = reply_safely(reply_message, response_text)
+            answer_id = persist_answer_message(
+                reply_message,
+                sent_message,
+                search_text,
+                response_text,
+                similar,
+                model_used="database-direct",
+            )
+            attach_answer_feedback(sent_message, answer_id)
+            return
 
         knowledge = (
             search_source_knowledge(supabase, search_text)
