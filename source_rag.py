@@ -2119,6 +2119,10 @@ def search_exact_source_questions(
             .execute()
         )
         raw_rows = getattr(response, "data", None)
+        query_options = _parse_query_option_lines(query_text)
+        query_option_keys = sorted(
+            _normalize_source_option(text) for _, text in query_options
+        )
         exact_rows = [
             dict(row)
             for row in (raw_rows or [])
@@ -2130,6 +2134,15 @@ def search_exact_source_questions(
                     == _normalize_source_option(stem)
             )
         ] if isinstance(raw_rows, list) else []
+        for row in exact_rows:
+            source_options = _source_option_texts(row.get("options"))
+            row["exact_stem_match"] = True
+            row["exact_option_set_match"] = (
+                sorted(_normalize_source_option(text) for text in source_options)
+                == query_option_keys
+                if query_options
+                else not source_options
+            )
         if not exact_rows:
             return []
 
