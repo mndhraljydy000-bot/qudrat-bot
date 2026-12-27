@@ -928,19 +928,25 @@ def format_quantitative_explanation(value: Any) -> str:
         rf"(?P<chain>{chain_fraction}(?:\s*(?:=|×)\s*{chain_fraction})+)"
     )
     single_fraction = re.compile(fraction)
+    fraction_piece = re.compile(rf"({atom})\\s*/\\s*({atom})")
 
     def render_fraction_text(segment: str) -> str:
         def render_chain(match: re.Match[str]) -> str:
             value = match.group("chain")
-            found = list(single_fraction.finditer(value))
+            found = list(fraction_piece.finditer(value))
+            if len(found) < 2:
+                return match.group(0)
             fractions = [
-                (item.group("num").strip(), item.group("den").strip())
+                (item.group(1).strip(), item.group(2).strip())
                 for item in found
             ]
-            separators = [
-                re.search(r"(?:=|×)", value[found[index].end():found[index + 1].start()]).group(0)
-                for index in range(len(found) - 1)
-            ]
+            separators = []
+            for index in range(len(found) - 1):
+                between = value[found[index].end():found[index + 1].start()]
+                operator = re.search(r"(?:=|×)", between)
+                if not operator:
+                    return match.group(0)
+                separators.append(operator.group(0))
             return _stacked_fraction_chain(fractions, separators)
 
         segment = fraction_chain.sub(render_chain, segment)
