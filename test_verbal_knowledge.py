@@ -159,6 +159,70 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("العلاقة: من أنواعه", answer)
         self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
 
+    def test_recovers_shifted_partial_ocr_options_from_exact_source_row(self):
+        ocr_text = (
+            "٢. سرب : طير\\n"
+            "العلاقة: غير مسجلة.\\n"
+            "أ) أ قبيلة : رجل\\n"
+            "ب) ٣. صَرَة : جُلّ\\n"
+            "ج) ب جماعة : قوم\\n"
+            "د) ج إصبع : يد\\n"
+            "هـ) د شبل : أسد"
+        )
+        source = row(
+            4096,
+            "سرب : طير",
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            ocr_text,
+            source_rows=[source],
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
+        self.assertEqual(
+            [item["display"] for item in result["options"]],
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+        )
+        self.assertEqual(result["exact_rows"][0]["id"], 4096)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertIn("سرب : طير", answer)
+        self.assertIn("العلاقة: مجموعة من", answer)
+        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+
+    def test_partial_ocr_source_fallback_rejects_an_unmatched_recognized_choice(self):
+        source = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            "سرب : طير\\nأ) خيار غير موجود : في المصدر",
+            source_rows=[source],
+        )
+        self.assertIsNotNone(result)
+        self.assertFalse(result["source_option_fallback"])
+        self.assertEqual(len(result["options"]), 1)
+
     def test_source_option_fallback_abstains_when_same_stem_has_different_choice_sets(self):
         first = row(
             3774,
