@@ -863,8 +863,10 @@ def _attach_source_metadata(
                 item = section_map.get(int(row["section_id"])) if row.get("section_id") is not None else None
                 if not item:
                     continue
-                row.setdefault("section_name", item.get("name"))
-                row.setdefault("section_number", item.get("number"))
+                if not row.get("section_name"):
+                    row["section_name"] = item.get("name")
+                if row.get("section_number") is None:
+                    row["section_number"] = item.get("number")
         except Exception as exc:
             print("Verbal section metadata lookup failed:", type(exc).__name__)
 
@@ -885,9 +887,12 @@ def _attach_source_metadata(
                 item = page_map.get(int(row["source_page_id"])) if row.get("source_page_id") is not None else None
                 if not item:
                     continue
-                row.setdefault("page_audit_status", item.get("audit_status"))
-                row.setdefault("source_scan_page", item.get("scan_page"))
-                row.setdefault("printed_page_label", item.get("printed_page_label"))
+                if not row.get("page_audit_status"):
+                    row["page_audit_status"] = item.get("audit_status")
+                if row.get("source_scan_page") is None:
+                    row["source_scan_page"] = item.get("scan_page")
+                if not row.get("printed_page_label"):
+                    row["printed_page_label"] = item.get("printed_page_label")
         except Exception as exc:
             print("Verbal source-page metadata lookup failed:", type(exc).__name__)
 
@@ -1357,6 +1362,13 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
         section = row.get("section_name") or "غير مسجل"
         if row.get("section_number") is not None:
             section += f" (رقم {row['section_number']})"
+        source_page = []
+        if row.get("source_scan_page") is not None:
+            source_page.append(f"صفحة المسح {row['source_scan_page']}")
+        if row.get("printed_page_label"):
+            source_page.append(f"الصفحة المطبوعة {row['printed_page_label']}")
+        if row.get("page_audit_status"):
+            source_page.append(f"حالة المراجعة {row['page_audit_status']}")
         relation = (
             "سجل مباشر للزوج الأصلي"
             if evidence.get("exact_stem_match")
@@ -1374,6 +1386,7 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
         lines.extend([
             f"سجل دليل {number} — {relation}.",
             f"القسم: {section}.",
+            ("بيانات الصفحة: " + " — ".join(source_page) + ".") if source_page else "",
             f"سؤال ذلك السجل: {row.get('question_text') or 'غير متاح'}.",
             (
                 "تنبيه: هذا سجل ناقص؛ استخدم عبارة العلاقة الصريحة فقط ولا تستخدم stored_answer كمفتاح إجابة."
