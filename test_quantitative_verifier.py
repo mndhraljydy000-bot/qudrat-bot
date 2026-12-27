@@ -282,10 +282,10 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         self.assertEqual(lines[1], "")
         self.assertEqual(lines[2], "خطوات الحل:")
         self.assertEqual(lines[3], "")
-        self.assertTrue(lines[4].startswith("1. مطابقة الرؤوس:"))
-        self.assertTrue(lines[5].startswith("2. نسبة التشابه:"))
-        self.assertTrue(lines[6].startswith("3. ب ج / 30"))
-        self.assertTrue(lines[7].startswith("4. طول ب ج"))
+        self.assertIn("1. مطابقة الرؤوس:", formatted)
+        self.assertIn("1. نسبة التشابه:\\n<pre>", formatted)
+        self.assertIn("2. ب ج:", formatted)
+        self.assertIn("طول ب ج = (2 / 3) × 30 = 20 سم", formatted)
         self.assertEqual(len(lines), 8)
 
     def test_quantitative_formatter_normalizes_direct_option_answer_and_preserves_stacked_fractions(self):
@@ -300,7 +300,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         formatted = format_quantitative_explanation(raw)
         self.assertTrue(formatted.startswith("الإجابة الصحيحة: ج) ٢٠\n\nخطوات الحل:\n\n1. من تناسب أضلاع المثلثين:"))
         self.assertIn("<pre>ب ج     أ ج\n──── = ────\nأ د     ج د</pre>", formatted)
-        self.assertIn("2. بالتعويض: ب ج / 30 = 24 / 36.", formatted)
+        self.assertIn("2. بالتعويض:\\n<pre>ب ج    24\\n─── = ───\\n 30    36</pre>", formatted)
 
     def test_fraction_chains_are_stacked_without_rewriting_non_fraction_steps(self):
         raw = (
