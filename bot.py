@@ -411,8 +411,10 @@ def ask_gemini(
         if deterministic_answer:
             print("Supported quantitative solver handled the question deterministically; Gemini call skipped.")
             return sanitize_telegram_html(
-                normalize_math_output_for_telegram(
-                    format_quantitative_explanation(deterministic_answer)
+                fix_bidi(
+                    normalize_math_output_for_telegram(
+                        format_quantitative_explanation(deterministic_answer)
+                    )
                 )
             )
 
@@ -820,8 +822,10 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 "إذا تعذر عليك قراءته حتى من الصورة."
             )
         if deterministic_photo_answer:
-            response_text = normalize_math_output_for_telegram(
-                format_quantitative_explanation(deterministic_photo_answer)
+            response_text = fix_bidi(
+                normalize_math_output_for_telegram(
+                    format_quantitative_explanation(deterministic_photo_answer)
+                )
             )
             answer_engine = "deterministic"
         else:
