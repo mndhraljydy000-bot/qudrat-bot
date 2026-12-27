@@ -827,6 +827,71 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
     )
 
 
+def _attach_source_metadata(
+    client: Any, rows: List[Dict[str, Any]]
+) -> None:
+    """Attach section and source-page metadata in two bounded batch lookups."""
+    table_method = getattr(client, "table", None)
+    if not callable(table_method) or not rows:
+        return
+
+    section_ids = sorted({
+        int(row["section_id"])
+        for row in rows
+        if row.get("section_id") is not None
+    })
+    page_ids = sorted({
+        int(row["source_page_id"])
+        for row in rows
+        if row.get("source_page_id") is not None
+    })
+
+    if section_ids:
+        try:
+            response = (
+                table_method("sections")
+                .select("id,name,number")
+                .in_("id", section_ids)
+                .execute()
+            )
+            section_map = {
+                int(item["id"]): item
+                for item in (getattr(response, "data", None) or [])
+                if isinstance(item, dict) and item.get("id") is not None
+            }
+            for row in rows:
+                item = section_map.get(int(row["section_id"])) if row.get("section_id") is not None else None
+                if not item:
+                    continue
+                row.setdefault("section_name", item.get("name"))
+                row.setdefault("section_number", item.get("number"))
+        except Exception as exc:
+            print("Verbal section metadata lookup failed:", type(exc).__name__)
+
+    if page_ids:
+        try:
+            response = (
+                table_method("source_pages")
+                .select("id,audit_status,scan_page,printed_page_label")
+                .in_("id", page_ids)
+                .execute()
+            )
+            page_map = {
+                int(item["id"]): item
+                for item in (getattr(response, "data", None) or [])
+                if isinstance(item, dict) and item.get("id") is not None
+            }
+            for row in rows:
+                item = page_map.get(int(row["source_page_id"])) if row.get("source_page_id") is not None else None
+                if not item:
+                    continue
+                row.setdefault("page_audit_status", item.get("audit_status"))
+                row.setdefault("source_scan_page", item.get("scan_page"))
+                row.setdefault("printed_page_label", item.get("printed_page_label"))
+        except Exception as exc:
+            print("Verbal source-page metadata lookup failed:", type(exc).__name__)
+
+
 def _query_exact_stem_rows(
     client: Any, stem_text: str, match_count: int
 ) -> List[Dict[str, Any]]:
@@ -837,7 +902,7 @@ def _query_exact_stem_rows(
     safe_limit = max(1, min(int(match_count or 8), 16))
     select_fields = (
         "id,question_text,options,stored_answer,explanation,verified,"
-        "source_file,source_page_id,question_order,incomplete"
+        "source_file,source_page_id,section_id,question_order,incomplete"
     )
     data = []
     try:
@@ -991,6 +1056,8 @@ def search_verbal_analogy_evidence(
                 row.get("source_page_id"), row.get("question_text"), str(row.get("options"))
             )
             records.setdefault(key, dict(row))
+
+    _attach_source_metadata(supabase_client, list(records.values()))
 
     scored, exact_rows, stem_relation_rows = [], [], []
     for row in records.values():
@@ -1156,6 +1223,9 @@ def _build_option_relation_evidence(
                 "reversed": reversed_match,
                 "section_name": row.get("section_name"),
                 "section_number": row.get("section_number"),
+                "page_audit_status": row.get("page_audit_status"),
+                "source_scan_page": row.get("source_scan_page"),
+                "printed_page_label": row.get("printed_page_label"),
             })
 
         relation_summary = _summarize_relations(
@@ -1237,6 +1307,20 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
                 f"{label}) {pair['display']}: يوجد سجل مباشر لكن لا توجد تسمية صريحة للعلاقة."
             )
         for record in evidence["records"][:2]:
+            source_location = []
+            if record.get("section_name"):
+                section = str(record["section_name"])
+                if record.get("section_number") is not None:
+                    section += f" (القسم {record['section_number']})"
+                source_location.append(section)
+            if record.get("source_scan_page") is not None:
+                source_location.append(f"صفحة المسح {record['source_scan_page']}")
+            if record.get("printed_page_label"):
+                source_location.append(f"الصفحة المطبوعة {record['printed_page_label']}")
+            if record.get("page_audit_status"):
+                source_location.append(f"حالة الصفحة {record['page_audit_status']}")
+            if source_location:
+                lines.append("موضع المصدر: " + " — ".join(source_location))
             if record.get("incomplete"):
                 lines.append(
                     "تنبيه: السجل الذي يشرح هذا الخيار معلّم بأنه غير مكتمل؛ "
