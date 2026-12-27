@@ -393,6 +393,68 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[3]["display"], "انكسار : انعكاس")
         self.assertEqual(pairs[4]["display"], "شجاعة : قوة")
 
+    def test_parser_strips_arabic_question_number_and_duplicate_option_labels(self):
+        query = (
+            "٢. سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ب جماعة : قوم\n"
+            "ج) ج إصبع : يد\n"
+            "د) د شبل : أسد\n"
+            "هـ. ٣. صَرَة : جُل"
+        )
+        pairs = parse_analogy_pairs(query)
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(pairs[0]["display"], "سرب : طير")
+        self.assertEqual(
+            [pair["display"] for pair in pairs[1:]],
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+        )
+
+    def test_parser_ignores_arabic_timestamp_with_spaces_around_colon(self):
+        pairs = parse_analogy_pairs(
+            "١٢ : ٤٦\n"
+            "٢. سرب : طير\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ب جماعة : قوم\n"
+            "ج) ج إصبع : يد\n"
+            "د) د شبل : أسد"
+        )
+        self.assertEqual(len(pairs), 5)
+        self.assertEqual(pairs[0]["display"], "سرب : طير")
+
+    def test_numbered_arabic_analogy_retrieves_the_matching_saved_source_row(self):
+        query = (
+            "٢. سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ب جماعة : قوم\n"
+            "ج) ج إصبع : يد\n"
+            "د) د شبل : أسد\n"
+            "هـ. ٣. صَرَة : جُل"
+        )
+        exact = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة : مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({"سرب طير": [exact]}),
+            query,
+        )
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual([item["display"] for item in result["options"]], [
+            "قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"
+        ])
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
+        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+
+
     def test_formatter_preserves_linguistic_relation_when_source_has_no_complete_relation(self):
         from verbal_knowledge import guard_verbal_answer_consistency
 
