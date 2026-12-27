@@ -837,55 +837,96 @@ def solve_triangle_similarity_from_text(text: str) -> str | None:
         f"<pre>{step_three}</pre>"
     )
 def format_quantitative_explanation(value: Any) -> str:
-    """Put quantitative answers first and render each explanation step on its own numbered line.
-
-    This is a presentation-only pass: it preserves the model's mathematical wording
-    and values, but does not alter or validate the calculation itself.
-    """
+    """Give quantitative answers a consistent heading, numbered steps, and preserved fraction blocks."""
     raw = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
-    lines = [line.strip() for line in raw.split("\n") if line.strip()]
-    if not lines:
+    if not raw.strip():
         return ""
+
+    pre_blocks: dict[str, str] = {}
+
+    def hold_pre_block(match: re.Match[str]) -> str:
+        token = f"\uFFF0PRE{len(pre_blocks)}\uFFF1"
+        pre_blocks[token] = match.group(1).strip("\n")
+        return f"\n{token}\n"
+
+    raw = re.sub(
+        r"<pre(?:\s[^>]*)?>(.*?)</pre>",
+        hold_pre_block,
+        raw,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    lines = [line.strip() for line in raw.split("\n") if line.strip()]
 
     def plain_text(line: str) -> str:
         return re.sub(r"<[^>]*>", "", line).strip()
 
-    answer_indexes = [
-        index
-        for index, line in enumerate(lines)
-        if re.match(r"^(?:الإجابة|الجواب)(?:\s+(?:الصحيحة|النهائية|المعتمدة))?\s*[:：]", plain_text(line))
-    ]
-    if answer_indexes:
-        answer = plain_text(lines.pop(answer_indexes[-1]))
-        answer = re.sub(
-            r"^(?:الإجابة|الجواب)\s*[:：]",
-            "الإجابة الصحيحة:",
-            answer,
-        )
-        lines.insert(0, answer)
-
+    answer = None
+    body_lines = []
+    answer_pattern = re.compile(
+        r"^(?:الإجابة|الجواب)(?:\s+(?:الصحيحة|النهائية|المعتمدة))?\s*[:：]\s*(.+)$"
+    )
+    option_answer_pattern = re.compile(
+        r"^([أإآاابجد])\s*[:：).\-]\s*(.+)$"
+    )
     headings = {
-        "الحل:",
-        "الحل",
-        "الخطوات:",
-        "الخطوات",
-        "خطوات الحل:",
-        "طريقة الحل:",
+        "الحل", "الحل:", "الخطوات", "الخطوات:", "خطوات الحل",
+        "خطوات الحل:", "طريقة الحل", "طريقة الحل:",
     }
-    lines = [line for line in lines if plain_text(line) not in headings]
-    if not lines:
-        return ""
 
-    output = [lines[0]]
-    for line in lines[1:]:
-        step = plain_text(line)
-        step = re.sub(
-            r"^\s*(?:(?:[0-9٠-٩]+)\s*[).:：\-]\s*|[-*•]\s*)",
-            "",
-            step,
-        ).strip()
-        if not step:
+    for line in lines:
+        visible = plain_text(line)
+        if visible in headings:
             continue
-        output.append(f"{len(output)}) {step}")
+        answer_match = answer_pattern.match(visible)
+        if answer_match:
+            answer = "الإجابة الصحيحة: " + answer_match.group(1).strip()
+            continue
+        if answer is None and not body_lines:
+            option_match = option_answer_pattern.match(visible)
+            if option_match:
+                answer = f"{option_match.group(1)}) {option_match.group(2).strip()}"
+                continue
+        body_lines.append(line)
 
-    return "\n".join(output)
+    steps: list[list[str]] = []
+    step_marker = re.compile(r"^\s*(?:[0-9٠-٩]+\s*[).:：\-]\s*|[-*•]\s*)")
+    for line in body_lines:
+        visible = plain_text(line)
+        numbered = step_marker.match(visible)
+        if numbered:
+            raw_numbered = step_marker.match(line)
+            content = line[raw_numbered.end():].strip() if raw_numbered else visible[numbered.end():].strip()
+            if content:
+                steps.append([content])
+            continue
+
+        is_pre_token = any(token in visible for token in pre_blocks)
+        if is_pre_token:
+            if steps:
+                steps[-1].append(line)
+            else:
+                steps.append([line])
+            continue
+
+        if steps and plain_text(steps[-1][-1]).rstrip().endswith((":", "=")):
+            steps[-1].append(line)
+        else:
+            steps.append([line])
+
+    output = []
+    if answer:
+        output.append(answer)
+    if steps:
+        if answer:
+            output.extend(["", "خطوات الحل:", ""])
+        else:
+            output.extend(["خطوات الحل:", ""])
+        for index, parts in enumerate(steps, start=1):
+            first = parts[0].strip()
+            output.append(f"{index}. {first}" if first else f"{index}.")
+            output.extend(part for part in parts[1:] if part.strip())
+
+    formatted = "\n".join(output) if output else raw.strip()
+    for token, block in pre_blocks.items():
+        formatted = formatted.replace(token, f"<pre>{block}</pre>")
+    return formatted
