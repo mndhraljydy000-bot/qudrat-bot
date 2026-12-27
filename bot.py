@@ -39,6 +39,7 @@ from source_rag import (
     build_source_context,
     section_metadata_from_matches,
     is_passage_only_text,
+    search_exact_source_questions,
     resolve_exact_source_answer,
     format_exact_source_answer,
     search_source_knowledge,
@@ -732,6 +733,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         section_lookup = auto_section_lookup or is_section_lookup_request(instruction)
 
         search_text = retrieval_text or caption
+        # Independent exact question lookup across the full saved corpus.
+        exact_source_rows = search_exact_source_questions(supabase, search_text)
         analogy_evidence = (
             search_verbal_analogy_evidence(supabase, search_text)
             if search_text.strip()
@@ -798,7 +801,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             attach_answer_feedback(sent_message, answer_id)
             return
 
-        exact_source_answer = resolve_exact_source_answer(search_text, similar)
+        exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
         if exact_source_answer and exact_source_answer.get("status") == "conflict":
             reply_safely(
                 reply_message,
@@ -855,11 +858,21 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 f"{len(knowledge)} rules/examples; ids="
                 f"{[row.get('record_id') for row in knowledge]}."
             )
-        source_context_rows = list(similar) + knowledge
+        exact_ids_for_context = {
+            row.get("id") for row in exact_source_rows if row.get("id") is not None
+        }
+        source_context_rows = (
+            list(exact_source_rows[:3])
+            + [
+                row for row in similar
+                if row.get("id") not in exact_ids_for_context
+            ]
+            + knowledge
+        )
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
             if analogy_evidence
-            else similar
+            else (exact_source_rows or similar)
         )
         source_images = load_source_images(
             supabase,
@@ -1034,6 +1047,8 @@ def handle_text(message):
     try:
         send_typing_action(message)
         search_text = target_question_text or user_prompt
+        # Independent exact question lookup across the full saved corpus.
+        exact_source_rows = search_exact_source_questions(supabase, search_text)
         section_lookup = is_section_lookup_request(current_instruction)
         analogy_evidence = search_verbal_analogy_evidence(supabase, search_text)
         if analogy_evidence:
@@ -1096,7 +1111,7 @@ def handle_text(message):
             attach_answer_feedback(sent_message, answer_id)
             return
 
-        exact_source_answer = resolve_exact_source_answer(search_text, similar)
+        exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
         if exact_source_answer and exact_source_answer.get("status") == "conflict":
             reply_safely(message, format_exact_source_answer(exact_source_answer))
             return
@@ -1128,11 +1143,21 @@ def handle_text(message):
                 f"{len(knowledge)} rules/examples; ids="
                 f"{[row.get('record_id') for row in knowledge]}."
             )
-        source_context_rows = list(similar) + knowledge
+        exact_ids_for_context = {
+            row.get("id") for row in exact_source_rows if row.get("id") is not None
+        }
+        source_context_rows = (
+            list(exact_source_rows[:3])
+            + [
+                row for row in similar
+                if row.get("id") not in exact_ids_for_context
+            ]
+            + knowledge
+        )
         source_image_rows = (
             analogy_evidence.get("exact_rows", [])
             if analogy_evidence
-            else similar
+            else (exact_source_rows or similar)
         )
         source_images = load_source_images(
             supabase,
