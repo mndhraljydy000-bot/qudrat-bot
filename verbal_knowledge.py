@@ -488,9 +488,20 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
         r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
     )
     matches = list(answer_pattern.finditer(text))
-    if not matches:
-        return None
-    label = matches[-1].group(1)
+    if matches:
+        label = matches[-1].group(1)
+    else:
+        # Permit a bare answer only when it is the sole labelled option line.
+        # If the model listed several choices but omitted a final answer, do
+        # not mistake the first or last item in that breakdown for its choice.
+        bare_pattern = re.compile(
+            r"^\\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\\s*[).:：]\\s*(.+)$",
+            re.MULTILINE,
+        )
+        bare_matches = list(bare_pattern.finditer(text))
+        if len(bare_matches) != 1:
+            return None
+        label = bare_matches[0].group(1)
     normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
     try:
         index = _LETTERS.index(normalized)
