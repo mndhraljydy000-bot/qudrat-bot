@@ -524,7 +524,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_structured_verbal_answer_uses_unique_match_flag(self):
         from verbal_knowledge import parse_analogy_pairs
-        query = "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع\\nج) قدم : حذاء"
+        query = "حصان : مضمار\nأ) اتحاد : قوة\nب) سيارة : شارع\nج) قدم : حذاء"
         pairs = parse_analogy_pairs(query)
         result = {
             "stem": pairs[0],
