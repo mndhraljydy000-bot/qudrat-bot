@@ -139,7 +139,7 @@ def is_verbal_analogy_question(text: Any) -> bool:
     if re.search(
         r"(?:=|≤|≥|≠|√|÷|×|\\(?:d?frac)|\d+(?:\.\d+)?\s*(?:سم|متر|درجة|٪|%))",
         cleaned_text,
-    ):
+    ) or re.search(r"\d+\s*[:：]\s*\d+", cleaned_text):
         return False
     # A stem plus at least two choices is needed; incidental colon phrases
     # in OCR descriptions must not trigger verbal-answer retrieval.
