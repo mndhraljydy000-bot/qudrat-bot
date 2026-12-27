@@ -342,7 +342,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         result = solve_algebraic_chain_ratio(question)
         self.assertIsNotNone(result)
         self.assertIn("الإجابة الصحيحة: أ) 1", result)
-        self.assertNotIn("<pre>", result)
+        self.assertIn("<pre>", result)
         self.assertIn("ك", result)
         self.assertIn("ن", result)
         self.assertIn("1) من المعادلة ك = 2م: ك ÷ م = 2 ÷ 1 = 2.", result)
