@@ -2469,29 +2469,55 @@ def build_source_context(
         if resolved_option:
             answer_label = f"{answer_label} (الخيار الموافق للحرف: {resolved_option})"
         incomplete = bool(question.get("incomplete"))
+        exact_stem_match = bool(
+            question.get("exact_stem_match")
+            or question.get("match_origin") == "exact_question_text"
+        )
+        exact_option_unconfirmed = bool(
+            exact_stem_match
+            and options
+            and question.get("exact_option_set_match") is not True
+        )
         answer_line = (
             "لا تستخدم الإجابة المسجلة: هذا السجل معلّم بأنه غير مكتمل."
             if incomplete
             else (
-                f"الإجابة المسجلة في المصدر: {answer_label}."
-                if answer_label is not None
-                else "الإجابة المسجلة: لا توجد."
+                "لا تعتمد حرف الإجابة المحفوظ: نص السؤال مطابق لكن تطابق الخيارات لم يثبت."
+                if exact_option_unconfirmed
+                else (
+                    f"الإجابة المسجلة في المصدر: {answer_label}."
+                    if answer_label is not None
+                    else "الإجابة المسجلة: لا توجد."
+                )
             )
         )
         answer_status_line = (
             "السجل معلّم بأنه غير مكتمل؛ لا تعتمد إجابته أو شرحه ولا تستنتج الجزء المفقود."
             if incomplete
             else (
-                "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
-                "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
-                if source_code in SOURCE_NAMES
+                "السؤال مطابق نصيًا، لكن خيارات الطالب لم تُطابق خيارات المصدر؛ لا تنقل حرف الإجابة قبل التحقق."
+                if exact_option_unconfirmed
                 else (
-                    "حالة الإجابة: موثقة."
-                    if verified
-                    else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                    "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
+                    "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
+                    if source_code in SOURCE_NAMES
+                    else (
+                        "حالة الإجابة: موثقة."
+                        if verified
+                        else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                    )
                 )
             )
         )
+        if exact_stem_match and question.get("exact_option_set_match") is True:
+            match_status_line = "نوع المطابقة: نص السؤال ومجموعة الخيارات مطابقان."
+        elif exact_stem_match:
+            match_status_line = "نوع المطابقة: نص السؤال مطابق، لكن تطابق مجموعة الخيارات غير مثبت."
+        else:
+            match_status_line = (
+                "نوع الاسترجاع: سؤال مشابه للاستفادة من طريقة الحل فقط؛ "
+                "لا تنقل إجابته المحفوظة إلى سؤال الطالب."
+            )
         page_audit_line = f"حالة تدقيق صورة الصفحة: {audit_status}."
         if source_code in SOURCE_NAMES:
             page_audit_line += " هذه حالة إدارية لمسار الاستخراج/فحص الصفحة، وليست حكمًا على موثوقية المصدر المعتمد."
@@ -2509,6 +2535,7 @@ def build_source_context(
                 else f"نص السؤال: {question.get('question_text') or 'غير متاح'}."
             ),
             f"الخيارات: {options_text}.",
+            match_status_line,
             answer_line,
             answer_status_line,
             (
