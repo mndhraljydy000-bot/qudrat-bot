@@ -408,7 +408,12 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "stem_relation_evidence": {
                 "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
             },
-            "option_relation_evidence": [],
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+                {"option_index": 2, "relation": None, "records": [], "conflict": False},
+                {"option_index": 3, "relation": None, "records": [], "conflict": False},
+            ],
         }
         model_answer = (
             "العلاقة: يتحول من سائل إلى صلب (استنتاج لغوي غير موثق مباشرة في القاعدة)\\n"
@@ -442,7 +447,12 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "stem_relation_evidence": {
                 "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
             },
-            "option_relation_evidence": [],
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+                {"option_index": 2, "relation": None, "records": [], "conflict": False},
+                {"option_index": 3, "relation": None, "records": [], "conflict": False},
+            ],
         }
         model_answer = (
             "العلاقة: جزء من\\n"
