@@ -2430,9 +2430,13 @@ def build_source_context(
         answer = question.get("stored_answer")
         verified = bool(question.get("verified"))
         explanation = question.get("explanation")
-        relation_hint = _source_relation_hint(
-            question.get("question_text"),
-            explanation,
+        relation_hint = (
+            None
+            if bool(question.get("incomplete"))
+            else _source_relation_hint(
+                question.get("question_text"),
+                explanation,
+            )
         )
         audit_status = question.get("page_audit_status") or "unknown"
         needs_image = bool(question.get("needs_image"))
