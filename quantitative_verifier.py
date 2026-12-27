@@ -918,49 +918,58 @@ def format_quantitative_explanation(value: Any) -> str:
     if not raw.strip():
         return ""
 
-    # Render simple textual fractions as stacked Telegram <pre> blocks. This
-    # changes only presentation: numerator, denominator, and operator order
-    # are copied verbatim from the model's text.
-    # Keep fractions within a single line; do not absorb the next option or step.
-    atom = r"[A-Za-z\u0621-\u064A0-9٠-٩]+(?:[ \t]+[A-Za-z\u0621-\u064A0-٩]+)?"
-    fraction = rf"(?<![\w/])(?P<num>{atom})[ \t]*/[ \t]*(?P<den>{atom})(?![\w/])"
-    chain_fraction = rf"({atom})[ \t]*/[ \t]*({atom})"
-    fraction_chain = re.compile(
-        rf"(?P<chain>{chain_fraction}(?:[ \t]*(?:=|×)[ \t]*{chain_fraction})+)"
+    # Render simple textual fractions as stacked Telegram <pre> blocks.
+    # Parse each source line independently so no fraction can absorb text from
+    # the next explanation step or option.
+    atom = r"[A-Za-z\\u0621-\\u064A0-9٠-٩]+(?:[ \\t]+[A-Za-z\\u0621-\\u064A0-٩]+)?"
+    fraction_piece = re.compile(
+        rf"(?<![\\w/])(?P<num>{atom})[ \\t]*/[ \\t]*(?P<den>{atom})(?![\\w/])"
     )
-    single_fraction = re.compile(fraction)
-    fraction_piece = re.compile(rf"({atom})[ \t]*/[ \t]*({atom})")
 
     def render_fraction_text(segment: str) -> str:
-        def render_chain(match: re.Match[str]) -> str:
-            value = match.group("chain")
-            found = list(fraction_piece.finditer(value))
-            if len(found) < 2:
-                return match.group(0)
-            fractions = [
-                (item.group(1).strip(), item.group(2).strip())
-                for item in found
-            ]
-            separators = []
-            for index in range(len(found) - 1):
-                between = value[found[index].end():found[index + 1].start()]
-                operator = re.search(r"(?:=|×)", between)
-                if not operator:
-                    return match.group(0)
-                separators.append(operator.group(0))
-            return _stacked_fraction_chain(fractions, separators)
+        rendered_lines = []
+        for source_line in segment.splitlines(keepends=True):
+            line = source_line.rstrip("\\r\\n")
+            line_ending = source_line[len(line):]
+            matches = list(fraction_piece.finditer(line))
+            if not matches:
+                rendered_lines.append(source_line)
+                continue
 
-        segment = fraction_chain.sub(render_chain, segment)
+            parts = []
+            cursor = 0
+            index = 0
+            while index < len(matches):
+                last_index = index
+                separators = []
+                while last_index + 1 < len(matches):
+                    between = line[matches[last_index].end():matches[last_index + 1].start()]
+                    operator = re.fullmatch(r"[ \\t]*(=|×)[ \\t]*", between)
+                    if not operator:
+                        break
+                    separators.append(operator.group(1))
+                    last_index += 1
 
-        def render_single(match: re.Match[str]) -> str:
-            return _stacked_fraction_block([
-                (match.group("num").strip(), match.group("den").strip())
-            ])
+                first_match = matches[index]
+                last_match = matches[last_index]
+                parts.append(line[cursor:first_match.start()])
+                fractions = [
+                    (item.group("num").strip(), item.group("den").strip())
+                    for item in matches[index:last_index + 1]
+                ]
+                if last_index > index:
+                    parts.append(_stacked_fraction_chain(fractions, separators))
+                else:
+                    parts.append(_stacked_fraction_block(fractions))
+                cursor = last_match.end()
+                index = last_index + 1
 
-        return single_fraction.sub(render_single, segment)
+            parts.append(line[cursor:])
+            rendered_lines.append("".join(parts) + line_ending)
+        return "".join(rendered_lines)
 
     raw_parts = re.split(
-        r"(<pre\b[^>]*>.*?</pre>)", raw,
+        r"(<pre\\b[^>]*>.*?</pre>)", raw,
         flags=re.IGNORECASE | re.DOTALL,
     )
     for index in range(0, len(raw_parts), 2):
