@@ -170,6 +170,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
             "solve_algebraic_chain_ratio": solve_algebraic_chain_ratio,
             "solve_triangle_similarity_from_text": solve_triangle_similarity_from_text,
             "normalize_math_output_for_telegram": normalize_math_output_for_telegram,
+            "format_quantitative_explanation": format_quantitative_explanation,
             "sanitize_telegram_html": lambda value: value,
             "generate_gemini_content": unexpected_gemini_call,
         }
@@ -343,9 +344,12 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         result = solve_triangle_similarity_from_text(question)
         self.assertIsNotNone(result)
-        self.assertIn("الإجابة الصحيحة: ج) 20 سم", result)
-        self.assertIn("B ↔ A", result)
-        self.assertIn("C ↔ D", result)
+        self.assertTrue(result.startswith("ج) 20\n\nخطوات الحل:"))
+        self.assertIn("B C", result)
+        self.assertIn("A D", result)
+        self.assertIn("A C", result)
+        self.assertIn("C D", result)
+        self.assertIn("20 سم", result)
 
     def test_protected_question_detectors_cover_the_two_failure_patterns(self):
         triangle = (
