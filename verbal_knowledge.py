@@ -1,6 +1,7 @@
 """Database-grounded retrieval for verbal analogy questions."""
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections import Counter
@@ -112,12 +113,15 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
         )
     lines = expanded_lines
     pairs: List[Dict[str, str]] = []
-    seen = set()
     for line in lines:
         pair = _parse_pair_line(line)
-        if pair and pair["signature"] not in seen:
-            pairs.append(pair)
-            seen.add(pair["signature"])
+        if not pair:
+            continue
+        # Keep duplicate choices in their original positions. Removing one here
+        # shifts every later answer label and can silently change the selected option.
+        if pairs and pair["signature"] == pairs[0]["signature"]:
+            continue
+        pairs.append(pair)
     return pairs
 
 
@@ -189,11 +193,18 @@ def _relation_hint(row: Dict[str, Any]) -> Optional[str]:
             if hint:
                 return hint[:100]
 
-    # A few source imports store a one-word relation note (e.g. "فئة")
-    # directly in explanation instead of prefixing it with "العلاقة:".
+    # Some imported rows store only a compact, known relation label in explanation.
+    # Do not interpret arbitrary short explanations as relationship metadata.
     explanation = re.sub(r"\s+", " ", str(row.get("explanation") or "")).strip(" .،؛:")
     if explanation and len(explanation) <= 35 and len(explanation.split()) <= 3:
-        return explanation
+        normalized = normalize_phrase(explanation)
+        known_short_relations = {
+            "فئة", "تصنيف", "نوع", "جزء منه", "جزء من", "فيه",
+            "يحتوي على", "يتضمن", "يحتاج الى", "سبب", "نتيجة",
+            "قبل", "بعد", "مكان", "موطن",
+        }
+        if normalized in known_short_relations:
+            return explanation
     return None
 
 
@@ -256,16 +267,27 @@ def _undirected_pair_signature(pair: Dict[str, str]) -> Tuple[str, str]:
 
 
 def _relation_semantic_key(value: Any) -> str:
-    """Group only known wording variants that carry the same directed relation."""
+    """Map a conservative set of known relation variants without losing direction."""
     normalized = normalize_phrase(value)
     if _is_category_relation(value):
         return "category"
+
+    aliases = {
+        "contains": {
+            "فيه", "يحتوي على", "يتضمن", "محتو على",
+            "يتكون من", "مكون من", "يتالف من",
+        },
+        "part-of": {
+            "جزء من", "جزء منه", "ينتمي الى", "تابع ل",
+        },
+    }
+    for relation_key, phrases in aliases.items():
+        if normalized in phrases:
+            return relation_key
+
     movement_phrases = (
-        "يتحرك في",
-        "يسير في",
-        "يمشي في",
-        "يجري في",
-        "يتنقل في",
+        "يتحرك في", "يسير في", "يمشي في", "يجري في", "يتنقل في",
+        "يتحرك على", "يسير على",
     )
     if any(
         normalized == phrase or normalized.startswith(phrase + " ")
@@ -273,6 +295,21 @@ def _relation_semantic_key(value: Any) -> str:
     ):
         return "movement-in"
     return normalized
+
+
+def _inverse_relation(value: Any) -> Optional[str]:
+    """Return an inverse label only for explicitly supported directed relations."""
+    key = _relation_semantic_key(value)
+    return {
+        "contains": "جزء من",
+        "part-of": "يحتوي على",
+    }.get(key)
+
+
+def _relations_match(first: Any, second: Any) -> bool:
+    first_key = _relation_semantic_key(first)
+    second_key = _relation_semantic_key(second)
+    return bool(first_key and second_key and first_key == second_key)
 
 
 def _summarize_relations(values: List[Any]) -> Dict[str, Any]:
@@ -348,6 +385,9 @@ def build_direct_analogy_decision(
     votes: Dict[int, List[Dict[str, Any]]] = {}
 
     for row in exact_rows:
+        # Incomplete imports may teach a relation, but are never complete answer keys.
+        if bool(row.get("incomplete")):
+            continue
         row_option_set = _option_pair_set(
             row.get("options"), undirected=category_relation
         )
@@ -375,6 +415,14 @@ def build_direct_analogy_decision(
 
     if not matching_set_rows or not votes:
         return None
+    if stem_relation_summary.get("conflict"):
+        return {
+            "status": "conflict",
+            "reason": "source_relation_conflict",
+            "relation_hint": relation_hint,
+            "matching_option_set_record_ids": [row.get("id") for row in matching_set_rows],
+            "candidate_option_indexes": sorted(votes),
+        }
     vote_counts = {index: len(rows) for index, rows in votes.items()}
     highest_count = max(vote_counts.values())
     leading_options = [index for index, count in vote_counts.items() if count == highest_count]
@@ -389,6 +437,30 @@ def build_direct_analogy_decision(
 
     option_index = leading_options[0]
     supporting_rows = votes[option_index]
+    option_evidence = next(
+        (
+            item for item in (result.get("option_relation_evidence") or [])
+            if int(item.get("option_index", -1)) == option_index
+        ),
+        None,
+    )
+    stem_keys = set(stem_relation_summary.get("semantic_keys") or [])
+    if stem_keys and option_evidence and option_evidence.get("records"):
+        option_keys = set(option_evidence.get("semantic_keys") or [])
+        if option_evidence.get("conflict") or (
+            option_keys and not (stem_keys & option_keys)
+        ):
+            return {
+                "status": "conflict",
+                "reason": "stored_answer_relation_mismatch",
+                "relation_hint": relation_hint,
+                "option_relation": option_evidence.get("relation"),
+                "matching_option_set_record_ids": [
+                    row.get("id") for row in matching_set_rows
+                ],
+                "candidate_option_indexes": sorted(votes),
+                "option_index": option_index,
+            }
     return {
         "status": "supported",
         "relation_hint": relation_hint,
@@ -418,11 +490,15 @@ def should_use_direct_analogy_answer(instruction: Any) -> bool:
 
 
 def _source_relation_for_stem(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Aggregate exact ordered-pair relation labels without collapsing real conflicts."""
-    relations = [
-        row.get("analogy_evidence", {}).get("relation_hint") or _relation_hint(row)
-        for row in rows or []
-    ]
+    """Aggregate direct and explicitly invertible source relations for the student's direction."""
+    relations = []
+    for row in rows or []:
+        hint = row.get("analogy_evidence", {}).get("relation_hint") or _relation_hint(row)
+        evidence = row.get("analogy_evidence") or {}
+        if evidence.get("reversed_stem_match"):
+            hint = _inverse_relation(hint)
+        if hint:
+            relations.append(hint)
     return _summarize_relations(relations)
 
 
@@ -433,9 +509,9 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
         re.compile(
             r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
             r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
-            r"[^\n]{0,100}?([أإآاابجدد])\s*[).:：]"
+            r"[^\n]{0,100}?([أإآاابجدهـو])\s*[).:：]"
         ),
-        re.compile(r"^\s*([أإآاابجدد])\s*[).:：]\s*(.+)$", re.MULTILINE),
+        re.compile(r"^\s*([أإآاابجدهـو])\s*[).:：]\s*(.+)$", re.MULTILINE),
     ]
     for pattern_index, pattern in enumerate(patterns):
         matches = list(pattern.finditer(text))
@@ -540,6 +616,150 @@ def format_verbal_answer_with_database_relations(
     return "\n".join(lines)
 
 
+def format_structured_analogy_answer(
+    raw_response: Any, result: Optional[Dict[str, Any]]
+) -> str:
+    """Accept only a complete per-option JSON analysis and choose from its match flags."""
+    if not result or not result.get("stem") or not result.get("options"):
+        return "تعذر حسم سؤال التناظر من البيانات المتاحة."
+
+    raw = str(raw_response or "").strip()
+    match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+    try:
+        payload = json.loads(match.group(0) if match else raw)
+    except (TypeError, ValueError):
+        payload = None
+
+    stem = result["stem"]
+    options = result["options"]
+    labels = _LETTERS[:len(options)]
+    source_relation = (
+        result.get("stem_relation_evidence")
+        or _source_relation_for_stem(result.get("exact_rows") or [])
+    )
+    decision = build_direct_analogy_decision(result)
+
+    if not isinstance(payload, dict):
+        return (
+            f"{stem['display']}\n"
+            + (
+                f"العلاقة من المصدر: {source_relation['relation']}\n"
+                if source_relation.get("relation") else "العلاقة: لم تثبت من المصدر.\n"
+            )
+            + "الإجابة: غير محسومة؛ تعذر التحقق من تحليل الخيارات المنظم."
+        )
+
+    analysis = payload.get("options")
+    model_stem_relation = str(payload.get("stem_relation") or "").strip()
+    if (
+        not model_stem_relation
+        or not isinstance(analysis, list)
+        or len(analysis) != len(options)
+    ):
+        return (
+            f"{stem['display']}\n"
+            + (
+                f"العلاقة من المصدر: {source_relation['relation']}\n"
+                if source_relation.get("relation") else "العلاقة: غير مسجلة.\n"
+            )
+            + "الإجابة: غير محسومة؛ تحليل الخيارات ناقص أو لا يطابق ترتيبها."
+        )
+
+    normalized_entries = []
+    for index, (option, entry) in enumerate(zip(options, analysis)):
+        if not isinstance(entry, dict):
+            return (
+                f"{stem['display']}\n"
+                "الإجابة: غير محسومة؛ أحد أحكام الخيارات غير صالح."
+            )
+        expected_label = labels[index] if index < len(labels) else str(index + 1)
+        supplied_label = str(entry.get("label") or "").strip()
+        if supplied_label != expected_label or not isinstance(entry.get("matches"), bool):
+            return (
+                f"{stem['display']}\n"
+                "الإجابة: غير محسومة؛ ترتيب أو تسميات الخيارات في التحليل غير مطابقة."
+            )
+        supplied_pair = str(entry.get("pair") or "").strip()
+        if supplied_pair:
+            parsed_pair = _parse_pair_line(supplied_pair)
+            if not parsed_pair or parsed_pair["signature"] != option["signature"]:
+                return (
+                    f"{stem['display']}\n"
+                    "الإجابة: غير محسومة؛ نص أحد الخيارات في التحليل لا يطابق السؤال."
+                )
+        relation = str(entry.get("relation") or "").strip()
+        if not relation:
+            return (
+                f"{stem['display']}\n"
+                "الإجابة: غير محسومة؛ علاقة أحد الخيارات لم تُحدد."
+            )
+        normalized_entries.append({
+            "label": expected_label,
+            "relation": relation,
+            "reason": str(entry.get("reason") or "").strip(),
+            "model_matches": entry["matches"],
+        })
+
+    if source_relation.get("conflict") or (decision and decision.get("status") == "conflict"):
+        source_label = " / ".join(source_relation.get("relations") or []) or "تعارض في مفتاح الإجابة"
+        return (
+            f"{stem['display']}\n"
+            f"العلاقة في المصدر: {source_label}\n"
+            "الإجابة: غير محسومة؛ توجد أدلة مصدرية متعارضة ولا يصح ترجيح خيار آليًا."
+        )
+
+    effective_stem_relation = source_relation.get("relation") or model_stem_relation
+    stem_is_source = bool(source_relation.get("relation"))
+    option_evidence = {
+        int(item.get("option_index")): item
+        for item in (result.get("option_relation_evidence") or [])
+        if item.get("option_index") is not None
+    }
+    matches = []
+    lines = [
+        stem["display"],
+        f"العلاقة: {effective_stem_relation}"
+        + (" (مستخرجة من المصدر)." if stem_is_source else " (استنتاج من تحليل السؤال)."),
+        "",
+    ]
+
+    for index, (option, entry) in enumerate(zip(options, normalized_entries)):
+        evidence = option_evidence.get(index)
+        match_state = entry["model_matches"]
+        relation_display = entry["relation"]
+        if evidence and evidence.get("records"):
+            if evidence.get("conflict"):
+                match_state = None
+                relation_display = "توجد علاقات مصدرية مختلفة"
+            elif evidence.get("relation"):
+                relation_display = evidence["relation"]
+                if stem_is_source:
+                    match_state = _relations_match(
+                        effective_stem_relation, evidence["relation"]
+                    )
+        if match_state is True:
+            matches.append(index)
+            status = "يطابق"
+        elif match_state is False:
+            status = "لا يطابق"
+        else:
+            status = "غير محسوم"
+        reason = f" — {entry['reason']}" if entry["reason"] else ""
+        lines.append(
+            f"{entry['label']}) {option['display']} — العلاقة: {relation_display} ({status}){reason}"
+        )
+
+    lines.append("")
+    if len(matches) == 1:
+        index = matches[0]
+        lines.append(f"الإجابة الصحيحة: {labels[index]}) {options[index]['display']}")
+    elif len(matches) > 1:
+        lines.append("الإجابة: غير محسومة؛ أكثر من خيار واحد طابق العلاقة.")
+    else:
+        lines.append("الإجابة: غير محسومة؛ لم يظهر خيار واحد مؤكد يطابق العلاقة.")
+    return "\n".join(lines)
+
+
 def format_direct_analogy_answer(
     result: Optional[Dict[str, Any]],
 ) -> Optional[str]:
@@ -566,7 +786,7 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
     nonmatching_labels = set()
     for line in text.splitlines():
         option_match = re.match(
-            r"^\s*([أإآاابجدد])\s*[).:：\-]\s*(.+)$",
+            r"^\s*([أإآاابجدهـو])\s*[).:：\-]\s*(.+)$",
             line,
         )
         if not option_match:
@@ -583,7 +803,7 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
         r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?"
         r"|الخيار\s+الأقرب(?:\s+أو\s+المعتمد)?"
         r"|الخيار\s+المعتمد|الاختيار\s+(?:الصحيح|المعتمد))"
-        r"[^\n]{0,100}?([أإآاابجدد])\s*[).:：]"
+        r"[^\n]{0,100}?([أإآاابجدهـو])\s*[).:：]"
     )
     selected = list(answer_pattern.finditer(text))
     if not selected:
@@ -766,7 +986,7 @@ def search_verbal_analogy_evidence(
             )
             records.setdefault(key, dict(row))
 
-    scored, exact_rows = [], []
+    scored, exact_rows, stem_relation_rows = [], [], []
     for row in records.values():
         row_pairs = _row_pairs(row)
         signatures = {item["signature"] for item in row_pairs}
@@ -782,7 +1002,7 @@ def search_verbal_analogy_evidence(
         reversed_stem_match = bool(
             question_pair
             and question_pair["reverse_signature"] == stem["signature"]
-            and _is_category_relation(_relation_hint(row))
+            and _inverse_relation(_relation_hint(row)) is not None
         )
         exact_stem = direct_stem_match or reversed_stem_match
         matched_options, reversed_options, option_stem_matches = [], [], []
@@ -796,7 +1016,7 @@ def search_verbal_analogy_evidence(
             elif (
                 question_pair
                 and question_pair["reverse_signature"] == option["signature"]
-                and _is_category_relation(_relation_hint(row))
+                and _inverse_relation(_relation_hint(row)) is not None
             ):
                 option_stem_matches.append(index)
         evidence_queries = row.get("_evidence_queries", [])
@@ -822,6 +1042,8 @@ def search_verbal_analogy_evidence(
         row.pop("_evidence_queries", None)
         if exact_stem:
             exact_rows.append(row)
+        if exact_stem or reversed_stem_match:
+            stem_relation_rows.append(row)
         scored.append(row)
 
     scored.sort(key=lambda row: (
@@ -848,11 +1070,16 @@ def search_verbal_analogy_evidence(
             option_stem_rows.append(row)
             option_priority_ids.add(row.get("id"))
     priority_ids = exact_ids | option_priority_ids
-    selected = exact_rows + option_stem_rows + [
+    reversed_stem_rows = [
+        row for row in stem_relation_rows
+        if row["analogy_evidence"].get("reversed_stem_match")
+    ]
+    selected = exact_rows + reversed_stem_rows + option_stem_rows + [
         row for row in scored
         if row.get("id") not in priority_ids
         and not row["analogy_evidence"]["exact_stem_match"]
-    ][:max(0, 14 - len(exact_rows) - len(option_stem_rows))]
+        and not row["analogy_evidence"].get("reversed_stem_match")
+    ][:max(0, 14 - len(exact_rows) - len(reversed_stem_rows) - len(option_stem_rows))]
     selected = selected[:24]
     # Aggregate relationship labels before trimming explanatory context rows,
     # so every direct relation found by the source queries can be displayed.
@@ -860,7 +1087,7 @@ def search_verbal_analogy_evidence(
     return {
         "stem": stem, "options": option_pairs, "rows": selected,
         "exact_rows": [row for row in selected if row["analogy_evidence"]["exact_stem_match"]],
-        "stem_relation_evidence": _source_relation_for_stem(exact_rows),
+        "stem_relation_evidence": _source_relation_for_stem(stem_relation_rows),
         "option_relation_evidence": option_relation_evidence,
         "query_count": len(candidates), "query_errors": query_errors,
     }
@@ -887,7 +1114,10 @@ def _build_option_relation_evidence(
             matching_rows.append({
                 "id": row.get("id"),
                 "question_text": row.get("question_text"),
-                "relation": _relation_hint(row),
+                "relation": (
+                    _inverse_relation(_relation_hint(row))
+                    if reversed_match else _relation_hint(row)
+                ),
                 "explanation": str(row.get("explanation") or "").strip() or None,
                 "reversed": reversed_match,
                 "section_name": row.get("section_name"),
