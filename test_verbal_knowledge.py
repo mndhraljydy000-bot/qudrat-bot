@@ -437,6 +437,33 @@ class VerbalKnowledgeTests(unittest.TestCase):
         }
         self.assertIsNone(build_direct_analogy_decision(result))
 
+    def test_model_option_breakdown_without_final_answer_does_not_select_first_option(self):
+        from verbal_knowledge import _selected_option_from_answer
+
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع\\nج) قدم : حذاء\\nد) خشب : طاولة"
+        )
+        response = (
+            "أ) اتحاد : قوة: قوة وصفة (لا يطابق)\\n"
+            "ب) سيارة : شارع: يتحرك في (يطابق)\\n"
+            "ج) قدم : حذاء: يلبس في (لا يطابق)\\n"
+            "د) خشب : طاولة: مصنوع من (لا يطابق)"
+        )
+        self.assertIsNone(_selected_option_from_answer(response, pairs[1:]))
+
+    def test_model_explicit_final_answer_uses_its_final_label(self):
+        from verbal_knowledge import _selected_option_from_answer
+
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع"
+        )
+        response = (
+            "أ) اتحاد : قوة: لا يطابق\\n"
+            "ب) سيارة : شارع: يطابق\\n"
+            "الإجابة الصحيحة: ب) سيارة : شارع"
+        )
+        self.assertEqual(_selected_option_from_answer(response, pairs[1:]), 1)
+
     def test_guard_rejects_answer_when_another_option_is_the_only_match(self):
         from verbal_knowledge import guard_verbal_answer_consistency
 
