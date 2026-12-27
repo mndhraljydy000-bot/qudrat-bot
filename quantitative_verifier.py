@@ -294,7 +294,16 @@ def _strip_math_wrappers(value: str) -> str:
 
 def is_quantitative_question(text: Any) -> bool:
     """Recognize quantitative prompts for answer formatting without changing retrieval policy."""
-    raw = str(text or "").translate(_DIGIT_TRANSLATION)
+    raw_text = str(text or "")
+    photo_marker = "النص المستخرج من الصورة للاستدلال والبحث فقط:"
+    if photo_marker in raw_text:
+        raw_text = raw_text.split(photo_marker, 1)[1]
+        raw_text = re.split(
+            r"\n\s*\n(?:اعتمد على صورة الطالب نفسها|هذه مسألة)",
+            raw_text,
+            maxsplit=1,
+        )[0]
+    raw = raw_text.translate(_DIGIT_TRANSLATION)
     value = _fold_arabic(raw)
     if not value:
         return False
@@ -311,7 +320,8 @@ def is_quantitative_question(text: Any) -> bool:
         r"[ء-يA-Za-z]\s*=\s*[0-9٠-٩]+\s*[ء-يA-Za-z]",
         raw,
     ))
-    if has_numeric_operation or has_variable_equality:
+    has_numeric_ratio = bool(re.search(r"[0-9٠-٩]+\s*[:：]\s*[0-9٠-٩]+", raw))
+    if has_numeric_operation or has_variable_equality or has_numeric_ratio:
         return True
 
     verbal_context_markers = (
