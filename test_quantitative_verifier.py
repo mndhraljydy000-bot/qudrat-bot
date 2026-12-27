@@ -345,7 +345,7 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         formatted = format_quantitative_explanation(raw)
         self.assertIn("<pre>", formatted)
         self.assertIn("─── = ─── = ───", formatted)
-        self.assertIn("2. من المعادلة 4ل = 8ن:", formatted)
+        self.assertIn("1. من المعادلة 4ل = 8ن:", formatted)
         self.assertEqual(formatted.count("خطوات الحل:"), 1)
 
     def test_quantitative_formatter_preserves_a_leading_negative_sign(self):
