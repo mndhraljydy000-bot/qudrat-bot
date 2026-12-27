@@ -579,8 +579,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         from verbal_knowledge import guard_verbal_answer_consistency
 
         pairs = parse_analogy_pairs(
-            "ماء : ثلج\\n"
-            "أ) فضة : ذهب\\n"
+            "ماء : ثلج\n"
+            "أ) فضة : ذهب\n"
             "ب) خبز : دقيق"
         )
         evidence = {
@@ -596,9 +596,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
             ],
         }
         response = (
-            "العلاقة: تحول من سائل إلى صلب\\n"
-            "أ) فضة : ذهب: تصنيف مواد (لا يطابق)\\n"
-            "ب) خبز : دقيق: مادة خام ومنتج (يطابق)\\n"
+            "العلاقة: تحول من سائل إلى صلب\n"
+            "أ) فضة : ذهب: تصنيف مواد (لا يطابق)\n"
+            "ب) خبز : دقيق: مادة خام ومنتج (يطابق)\n"
             "الإجابة الصحيحة: أ) فضة : ذهب"
         )
         guarded = guard_verbal_answer_consistency(response)
