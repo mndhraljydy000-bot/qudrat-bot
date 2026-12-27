@@ -43,6 +43,16 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["display"], "سيارة : طيارة")
         self.assertEqual(pairs[3]["display"], "نحو : كتابة")
 
+    def test_parser_preserves_duplicate_option_positions(self):
+        pairs = parse_analogy_pairs(
+            "قلم : كتابة\\n"
+            "أ) كتاب : قراءة\\n"
+            "ب) كتاب : قراءة\\n"
+            "ج) قلم : كتابة"
+        )
+        self.assertEqual(len(pairs), 3)
+        self.assertEqual(pairs[1]["signature"], pairs[2]["signature"])
+
     def test_parses_options_collapsed_into_one_ocr_line(self):
         pairs = parse_analogy_pairs(
             "السؤال: كان : صار أ) سيارة : طيارة ب) طباعة : تأليف "
