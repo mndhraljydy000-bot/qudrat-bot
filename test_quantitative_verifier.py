@@ -250,6 +250,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         self.assertTrue(is_quantitative_question("12 + 8 = ؟"))
 
+    def test_photo_instruction_wrapper_does_not_replace_raw_ocr_classification(self):
+        ocr_text = "احسب مساحة المثلث"
+        wrapped_prompt = (
+            "طلب الطالب: حل السؤال الظاهر في الصورة بإيجاز.\\n"
+            "النص المستخرج من الصورة للاستدلال والبحث فقط:\\n"
+            + ocr_text
+        )
+        self.assertFalse(is_quantitative_question(wrapped_prompt))
+        self.assertTrue(is_quantitative_question(ocr_text))
+
     def test_universal_quantitative_format_detector_does_not_misclassify_verbal_word_count(self):
         self.assertFalse(
             is_quantitative_question("احسب عدد الكلمات في الفقرة 12")
