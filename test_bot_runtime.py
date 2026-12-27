@@ -295,6 +295,10 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("النسب:", result)
         self.assertIn("انتهى.", result)
 
+    def test_telegram_html_sanitizer_preserves_fraction_pre_whitespace(self):
+        source = "<pre>  ٨\n────\n  ٢</pre>"
+        self.assertEqual(sanitize_telegram_html(source), source)
+
     def test_latex_text_and_bold_wrappers_are_unwrapped(self):
         result = normalize_math_output_for_telegram(
             r"\mathbf{٨} \times \text{س} \div \mathrm{٢}"
