@@ -347,6 +347,14 @@ def build_direct_analogy_decision(
 
     stem_relation_summary = _source_relation_for_stem(exact_rows)
     relation_hint = stem_relation_summary.get("relation")
+    if stem_relation_summary.get("conflict"):
+        return {
+            "status": "conflict",
+            "reason": "conflicting_stem_relations",
+            "relation_hint": None,
+            "relations": stem_relation_summary.get("relations") or [],
+            "matching_option_set_record_ids": [row.get("id") for row in exact_rows],
+        }
 
     category_relation = _is_category_relation(relation_hint)
     current_option_set = tuple(sorted(
@@ -398,6 +406,39 @@ def build_direct_analogy_decision(
 
     option_index = leading_options[0]
     supporting_rows = votes[option_index]
+    option_evidence = next(
+        (
+            item for item in (result.get("option_relation_evidence") or [])
+            if int(item.get("option_index", -1)) == option_index
+        ),
+        None,
+    )
+    if option_evidence:
+        option_relation = option_evidence.get("relation")
+        option_keys = set(option_evidence.get("semantic_keys") or [])
+        stem_keys = set(stem_relation_summary.get("semantic_keys") or [])
+        relation_conflict = bool(option_evidence.get("conflict"))
+        relation_mismatch = bool(
+            relation_hint
+            and stem_keys
+            and option_relation
+            and option_keys
+            and not (stem_keys & option_keys)
+            and not (
+                _is_category_relation(relation_hint)
+                and _is_category_relation(option_relation)
+            )
+        )
+        if relation_conflict or relation_mismatch:
+            return {
+                "status": "conflict",
+                "reason": "stored_answer_conflicts_with_relation_evidence",
+                "relation_hint": relation_hint,
+                "option_relation": option_relation,
+                "option_index": option_index,
+                "matching_option_set_record_ids": [row.get("id") for row in matching_set_rows],
+                "supporting_record_ids": [row.get("id") for row in supporting_rows],
+            }
     return {
         "status": "supported",
         "relation_hint": relation_hint,
