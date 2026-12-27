@@ -686,13 +686,12 @@ def format_structured_analogy_answer(
                 "الإجابة: غير محسومة؛ ترتيب أو تسميات الخيارات في التحليل غير مطابقة."
             )
         supplied_pair = str(entry.get("pair") or "").strip()
-        if supplied_pair:
-            parsed_pair = _parse_pair_line(supplied_pair)
-            if not parsed_pair or parsed_pair["signature"] != option["signature"]:
-                return (
-                    f"{stem['display']}\n"
-                    "الإجابة: غير محسومة؛ نص أحد الخيارات في التحليل لا يطابق السؤال."
-                )
+        parsed_pair = _parse_pair_line(supplied_pair)
+        if not parsed_pair or parsed_pair["signature"] != option["signature"]:
+            return (
+                f"{stem['display']}\n"
+                "الإجابة: غير محسومة؛ نص أحد الخيارات في التحليل ناقص أو لا يطابق السؤال."
+            )
         relation = str(entry.get("relation") or "").strip()
         if not relation:
             return (
