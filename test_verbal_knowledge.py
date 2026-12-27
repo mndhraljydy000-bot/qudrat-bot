@@ -63,6 +63,13 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["display"], "سيارة : طيارة")
         self.assertEqual(pairs[4]["display"], "حدث : زمان")
 
+    def test_numeric_ratios_are_not_misclassified_as_verbal_analogies(self):
+        self.assertFalse(
+            is_verbal_analogy_question(
+                "3 : 5\nأ) 6 : 10\nب) 8 : 9\nج) 2 : 7"
+            )
+        )
+
     def test_geometry_description_is_never_retrieved_as_a_verbal_analogy(self):
         geometry_text = (
             "مثلث يضم الرؤوس : أ، ب\n"
