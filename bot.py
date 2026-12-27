@@ -399,14 +399,18 @@ def ask_gemini(
     verbal_evidence_context=None, verbal_evidence=None,
     allow_deterministic=True, question_text_for_classification=None,
 ):
+    # Use the original question/OCR text for classification and deterministic
+    # solving. A follow-up instruction wrapper must not hide the actual exercise.
+    classification_text = str(question_text_for_classification or user_text or "")
+
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
     # without an LLM. Skip this path for student photos so image-dependent
     # details are never inferred from OCR text alone.
     if allow_deterministic and image_bytes is None and not image_b64:
         deterministic_answer = (
-            solve_algebraic_chain_ratio(user_text)
-            or solve_triangle_similarity_from_text(user_text)
-            or solve_simple_numeric_comparison(user_text)
+            solve_algebraic_chain_ratio(classification_text)
+            or solve_triangle_similarity_from_text(classification_text)
+            or solve_simple_numeric_comparison(classification_text)
         )
         if deterministic_answer:
             print("Supported quantitative solver handled the question deterministically; Gemini call skipped.")
@@ -418,7 +422,6 @@ def ask_gemini(
 
     # Classify the actual question/OCR text, not the instruction wrapper
     # ("النص المستخرج من الصورة...") that is added for Gemini vision prompts.
-    classification_text = str(question_text_for_classification or user_text or "")
     quantitative_response = (
         not verbal_evidence
         and not is_verbal_analogy_question(classification_text)
@@ -1066,6 +1069,7 @@ def handle_text(message):
             source_images=source_images,
             verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
             verbal_evidence=analogy_evidence,
+            question_text_for_classification=search_text,
         )
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(
