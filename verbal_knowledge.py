@@ -16,7 +16,7 @@ _PAIR_SPLIT_RE = re.compile(r"\s*(?::|：|→|->)\s*", re.UNICODE)
 _PREFIX_RE = re.compile(r"^\s*(?:(?:سؤال(?:\s+التناظر)?|السؤال(?:\s+الأصلي)?|التناظر)\s*[:：]\s*)", re.IGNORECASE)
 _OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
 _INLINE_OPTION_SPLIT_RE = re.compile(
-    r"\\s+(?=(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]|[1-6])\\s*[\\).:\\-])"
+    r"\s+(?=(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]|[1-6])\s*[\).:\-])"
 )
 
 
@@ -581,7 +581,7 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
     matching_labels = set()
     for line in text.splitlines():
         option_match = re.match(
-            r"^\\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\\s*[).:：\\-]\\s*(.+)$",
+            r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：\-]\s*(.+)$",
             line,
         )
         if not option_match:
@@ -589,7 +589,7 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
         label, description = option_match.groups()
         normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
         negative = bool(re.search(
-            r"(?:لا\\s+يطابق|لا\\s+تطابق|لا\\s+يتطابق|غير\\s+مطابق|ليس\\s+مطابق)",
+            r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
             description,
         ))
         if negative:
@@ -600,10 +600,10 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
             matching_labels.add(normalized_label)
 
     answer_pattern = re.compile(
-        r"(?:الإجابة(?:\\s+(?:الصحيحة|النهائية|المعتمدة))?"
-        r"|الخيار\\s+الأقرب(?:\\s+أو\\s+المعتمد)?"
-        r"|الخيار\\s+المعتمد|الاختيار\\s+(?:الصحيح|المعتمد))"
-        r"[^\\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\\s*[).:：]"
+        r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?"
+        r"|الخيار\s+الأقرب(?:\s+أو\s+المعتمد)?"
+        r"|الخيار\s+المعتمد|الاختيار\s+(?:الصحيح|المعتمد))"
+        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
     )
     selected = list(answer_pattern.finditer(text))
     if not selected:
