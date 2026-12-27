@@ -495,7 +495,7 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
         # If the model listed several choices but omitted a final answer, do
         # not mistake the first or last item in that breakdown for its choice.
         bare_pattern = re.compile(
-            r"^\\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\\s*[).:：]\\s*(.+)$",
+            r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]\s*(.+)$",
             re.MULTILINE,
         )
         bare_matches = list(bare_pattern.finditer(text))
