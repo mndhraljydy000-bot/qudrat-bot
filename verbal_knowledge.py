@@ -972,24 +972,11 @@ def _recover_analogy_query_from_source_rows(
         if len(option_pairs) < 2 or any(pair is None for pair in option_pairs):
             continue
         normalized_pairs = [pair for pair in option_pairs if pair is not None]
-        # Do not overwrite OCR that already supplied a full choice set.
-        if len(observed_options) >= len(normalized_pairs):
-            continue
-        source_signatures = [pair["signature"] for pair in normalized_pairs]
-        remaining = list(source_signatures)
-        subset_matches = True
-        for observed in observed_options:
-            try:
-                remaining.remove(observed["signature"])
-            except ValueError:
-                subset_matches = False
-                break
-        if not subset_matches:
-            continue
-        option_sets.add(tuple(sorted(source_signatures)))
+        option_sets.add(tuple(sorted(pair["signature"] for pair in normalized_pairs)))
         candidates.append((row, normalized_pairs))
 
-    # A same-stem question with multiple saved choice sets is not safe to rebuild.
+    # Consider every complete same-stem version before matching OCR's partial
+    # choices. A different saved option set makes reconstruction ambiguous.
     if not candidates or len(option_sets) != 1:
         return None
 
@@ -997,6 +984,15 @@ def _recover_analogy_query_from_source_rows(
     if not canonical_stem:
         return None
     canonical_options = candidates[0][1]
+    if len(observed_options) >= len(canonical_options):
+        return None
+    remaining = [pair["signature"] for pair in canonical_options]
+    for observed in observed_options:
+        try:
+            remaining.remove(observed["signature"])
+        except ValueError:
+            return None
+
     lines = [canonical_stem["display"]]
     for index, pair in enumerate(canonical_options):
         label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
