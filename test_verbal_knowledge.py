@@ -393,6 +393,33 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         self.assertEqual(pairs, [])
 
+    def test_direct_answer_is_blocked_when_relation_evidence_contradicts_the_source_key(self):
+        source = row(
+            7002,
+            "حصان : مضمار",
+            ["اتحاد : قوة", "سيارة : شارع"],
+            "اتحاد : قوة",
+            "العلاقة: يتحرك في",
+        )
+        result = {
+            "exact_rows": [source],
+            "options": parse_analogy_pairs(
+                "حصان : مضمار\\nأ) اتحاد : قوة\\nب) سيارة : شارع"
+            )[1:],
+            "option_relation_evidence": [{
+                "option_index": 0,
+                "relation": "صفة وموصوف",
+                "semantic_keys": ["attribute"],
+                "conflict": False,
+            }],
+        }
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "conflict")
+        self.assertEqual(
+            decision["reason"],
+            "stored_answer_conflicts_with_relation_evidence",
+        )
+
     def test_incomplete_exact_source_rows_cannot_resolve_a_direct_answer(self):
         source = row(
             7001,
