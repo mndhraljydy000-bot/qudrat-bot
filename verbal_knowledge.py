@@ -14,7 +14,7 @@ _LETTERS = ("أ", "ب", "ج", "د", "هـ", "و")
 _RELATION_RE = re.compile(r"(?:العلاقة|علاقة)\s*[:：]?\s*([^\n،؛;]{1,100})", re.IGNORECASE)
 _PAIR_SPLIT_RE = re.compile(r"\s*(?::|：|→|->)\s*", re.UNICODE)
 _PREFIX_RE = re.compile(r"^\s*(?:(?:سؤال(?:\s+التناظر)?|السؤال(?:\s+الأصلي)?|التناظر)\s*[:：]\s*)", re.IGNORECASE)
-_OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
+_OPTION_LABEL_RE = re.compile(r"^\s*(?:(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]|[1-6])\s*[\).:\-]\s*|[*•▪◦\-–—]+\s*)")
 _INLINE_OPTION_SPLIT_RE = re.compile(
     r"\s+(?=(?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]|[1-6])\s*[\).:\-])"
 )
