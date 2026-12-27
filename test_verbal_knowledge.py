@@ -261,7 +261,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         result = search_verbal_analogy_evidence(
             FakeRpc({}),
-            "سرب : طير\\nأ) قبيلة : رجل",
+            "سرب : طير\nأ) قبيلة : رجل",
             source_rows=[first, second],
         )
         self.assertIsNotNone(result)
