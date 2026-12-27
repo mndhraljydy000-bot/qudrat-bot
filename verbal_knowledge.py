@@ -583,7 +583,7 @@ def format_verbal_answer_with_database_relations(
 
     lines.append("")
     if selection_state == "conflict":
-        lines.append("الإجابة: غير محسومة؛ توجد أدلة أو إجابات متعارضة في سجلات السؤال المطابقة.")
+        lines.append("الإجابة: غير محسومة؛ توجد إجابات متعارضة في سجلات السؤال المطابقة أو تعارض بين مفتاح الإجابة والعلاقة.")
     elif selection_state == "guard":
         lines.append("الإجابة: غير محسومة؛ لم يثبت أن الخيار المختار يطابق العلاقة وحده.")
     elif selected_index is not None:
@@ -659,7 +659,7 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
     ):
         return (
             f"لا أستطيع اعتماد الخيار {normalized_label})؛ لأن التحليل لم يثبت أن هذا الخيار "
-            "هو المطابق الوحيد لعلاقة الزوج الأصلي. لذلك لن أختار خيارًا بالتخمين، "
+            "هو المطابق الوحيد لعلاقة الزوج الأصلي. لذلك لن أختار الخيار الأقرب بالتخمين، "
             "ويجب إعادة فحص العلاقة ومقارنة الخيارات أو الرجوع إلى نسخة السؤال في المصدر."
         )
     return text
