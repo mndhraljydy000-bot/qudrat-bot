@@ -788,8 +788,12 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
             print(
                 f"Photo request [{photo_trace_id}] verbal analogy evidence: "
-                f"queries={analogy_evidence.get('query_count')}, "
-                f"errors={analogy_evidence.get('query_errors')}, "
+                f"queries={analogy_evidence.get('query_count')} "
+                f"(candidate={analogy_evidence.get('candidate_query_count')}, "
+                f"direct={analogy_evidence.get('direct_query_count')}), "
+                f"errors={analogy_evidence.get('query_errors')} "
+                f"(candidate={analogy_evidence.get('candidate_query_errors')}, "
+                f"direct={analogy_evidence.get('direct_query_errors')}), "
                 f"exact_ids={exact_ids}, "
                 f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
                 f"decision={decision.get('status') if decision else 'unresolved'}."
