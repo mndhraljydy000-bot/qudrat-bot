@@ -34,14 +34,17 @@ _POLL_COUNT_PREFIX_RE = re.compile(
     rf"\s+(?=[^\n]*[\u0600-\u06ffA-Za-z][^\n]*[:：])",
     re.IGNORECASE,
 )
+_QUESTION_NUMBER_SEPARATOR = (
+    rf"(?:\s*[).:\-]\s*|\s+(?=[\u0600-\u06ffA-Za-z]))"
+)
 _QUESTION_NUMBER_PREFIX_RE = re.compile(
     rf"^\s*(?:سؤال(?:\s+رقم)?|السؤال(?:\s+رقم)?)?\s*"
-    rf"[{_DIGIT_CHARS}]{{1,3}}\s*[).:\-]\s*"
+    rf"[{_DIGIT_CHARS}]{{1,3}}{_QUESTION_NUMBER_SEPARATOR}"
 )
 _NEXT_QUESTION_AFTER_OPTION_RE = re.compile(
     rf"^\s*(?:أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:\-]\s*"
     rf"(?:سؤال(?:\s+رقم)?|السؤال(?:\s+رقم)?)?\s*"
-    rf"[{_DIGIT_CHARS}]{{1,3}}\s*[).:\-]\s*"
+    rf"[{_DIGIT_CHARS}]{{1,3}}{_QUESTION_NUMBER_SEPARATOR}"
 )
 
 
