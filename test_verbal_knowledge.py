@@ -500,7 +500,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertTrue(answer.endswith("الإجابة: أ) سيارة : طيارة"))
 
     def test_verbal_context_never_exposes_internal_database_ids(self):
-        pairs = parse_analogy_pairs("كان : صار\\nأ) سيارة : طيارة\\nب) حدث : زمان")
+        pairs = parse_analogy_pairs("كان : صار\nأ) سيارة : طيارة\nب) حدث : زمان")
         source = row(146, "كان : صار", ["سيارة : طيارة"], "سيارة : طيارة", "العلاقة: فئة")
         result = {
             "stem": pairs[0],
@@ -611,6 +611,78 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
         self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
 
+
+    def test_real_ocr_number_spacing_and_next_question_boundary_retrieves_4096(self):
+        query = (
+            "٢ سرب : طير\n"
+            "أ) أ قبيلة : رجل\n"
+            "ب) ب جماعة : قوم\n"
+            "ج) ج إصبع : يد\n"
+            "د) د شبل : أسد\n"
+            "هـ) ٣ صَرَة : جُل"
+        )
+        pairs = parse_analogy_pairs(query)
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            [
+                "سرب : طير",
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+        )
+        exact = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة : مجموعة من",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            query,
+            source_rows=[exact],
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
+        self.assertEqual([item["id"] for item in result["exact_rows"]], [4096])
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
+        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+
+    def test_real_ocr_unpunctuated_question_number_retrieves_3774(self):
+        query = (
+            "٤ البر : صلة الرحم\n"
+            "أ) قتال : مبارزة\n"
+            "ب) إصلاح : إحسان\n"
+            "ج) اجتهاد : علم\n"
+            "د) سحاب : نجوم"
+        )
+        exact = row(
+            3774,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : علم", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            query,
+            source_rows=[exact],
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
+        self.assertEqual([item["id"] for item in result["exact_rows"]], [3774])
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        answer = format_direct_analogy_answer(result)
+        self.assertTrue(answer.startswith("البر : صلة الرحم\nالعلاقة: من أنواعه"))
+        self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
 
     def test_formatter_preserves_linguistic_relation_when_source_has_no_complete_relation(self):
         from verbal_knowledge import guard_verbal_answer_consistency

@@ -1341,7 +1341,7 @@ class SourceRagTests(unittest.TestCase):
     def test_passage_only_detector_rejects_questions_and_choices(self):
         text = (
             "قطعة الأشجار تتحدث عن فوائد الأشجار وحماية التربة. "
-            "أنسب عنوان للنص؟\\nأ) الزراعة\\nب) الصناعة"
+            "أنسب عنوان للنص؟\nأ) الزراعة\nب) الصناعة"
         )
         self.assertFalse(is_passage_only_text(text))
 
@@ -1989,6 +1989,38 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual(resolved["status"], "supported")
         self.assertEqual(resolved["label"], "ب")
         self.assertEqual(resolved["option_text"], "٤")
+
+    def test_exact_lookup_strips_unpunctuated_question_number_and_relation_line(self):
+        verbal = dict(
+            self.saved,
+            id=71004,
+            source_page_id=84,
+            question_text="سرب : طير",
+            options=["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            stored_answer="قبيلة : رجل",
+            explanation="العلاقة: مجموعة من",
+            source_file="ihab_verbal.pdf",
+        )
+        page = dict(self.page, id=84, source_code="ihab_verbal", scan_page=21)
+        query = (
+            "٢ سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد\n"
+            "د) شبل : أسد"
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={"questions": [verbal], "source_pages": [page]},
+        )
+        exact = search_exact_source_questions(client, query)
+        self.assertEqual([row["id"] for row in exact], [71004])
+        self.assertTrue(exact[0]["exact_stem_match"])
+        self.assertTrue(exact[0]["exact_option_set_match"])
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["option_text"], "قبيلة : رجل")
 
     def test_exact_lookup_handles_verbal_questions_as_well(self):
         verbal = dict(

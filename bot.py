@@ -4,6 +4,7 @@ import base64
 import re
 import time
 import threading
+import uuid
 import telebot
 from telebot import apihelper
 from flask import Flask, request
@@ -654,6 +655,7 @@ def is_reply_to_this_bot(message):
 
 def process_photo_for_answer(reply_message, photo_message, student_instruction):
     """Answer the user's actual request using the attached or replied-to photo."""
+    photo_trace_id = uuid.uuid4().hex[:10]
     try:
         send_typing_action(reply_message)
         file_info = bot.get_file(photo_message.photo[-1].file_id)
@@ -671,8 +673,9 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         deterministic_photo_answer = None
         protected_kind = None
         print(
-            f"Photo OCR completed: chars={len(extracted_text)}, "
-            f"caption_chars={len(caption)}, image_bytes={len(image_bytes)}."
+            f"Photo request [{photo_trace_id}] OCR completed: "
+            f"chars={len(extracted_text)}, caption_chars={len(caption)}, "
+            f"image_bytes={len(image_bytes)}."
         )
 
         if not auto_section_lookup and extracted_text.strip():
@@ -741,6 +744,11 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         search_text = retrieval_text or caption
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
+        print(
+            f"Photo request [{photo_trace_id}] exact-source lookup: "
+            f"rows={len(exact_source_rows)}, "
+            f"ids={[row.get('id') for row in exact_source_rows[:12]]}."
+        )
         analogy_evidence = (
             search_verbal_analogy_evidence(
                 supabase, search_text, source_rows=exact_source_rows
@@ -770,11 +778,16 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 if analogy_evidence:
                     similar = []
 
+        print(
+            f"Photo request [{photo_trace_id}] similar-source lookup: "
+            f"rows={len(similar)}, ids="
+            f"{[row.get('id') for row in similar[:12] if isinstance(row, dict)]}."
+        )
         if analogy_evidence:
             decision = build_direct_analogy_decision(analogy_evidence)
             exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
             print(
-                "Photo verbal analogy evidence: "
+                f"Photo request [{photo_trace_id}] verbal analogy evidence: "
                 f"queries={analogy_evidence.get('query_count')}, "
                 f"errors={analogy_evidence.get('query_errors')}, "
                 f"exact_ids={exact_ids}, "
@@ -936,6 +949,10 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             )
             answer_engine = GEMINI_MODEL
         sent_message = reply_safely(reply_message, response_text)
+        print(
+            f"Photo request [{photo_trace_id}] reply result: "
+            f"sent={sent_message is not None}, engine={answer_engine}."
+        )
         answer_id = persist_answer_message(
             reply_message,
             sent_message,
@@ -946,7 +963,10 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         )
         attach_answer_feedback(sent_message, answer_id)
     except Exception as exc:
-        print("Photo processing Error:", type(exc).__name__)
+        print(
+            f"Photo processing Error [{photo_trace_id}]:",
+            type(exc).__name__,
+        )
         reply_safely(reply_message, "عذراً، حدث خطأ في معالجة الصورة.")
 
 
