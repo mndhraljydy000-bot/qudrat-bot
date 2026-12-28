@@ -665,6 +665,22 @@ def _is_transient_source_rpc_error(exc: Exception) -> bool:
         return False
 
 
+def _execute_source_table_query(query: Any, operation: str) -> Any:
+    """Execute a read-only table query with one bounded retry on transient failures."""
+    for attempt in range(2):
+        try:
+            return query.execute()
+        except Exception as exc:
+            if attempt or not _is_transient_source_rpc_error(exc):
+                raise
+            logger.warning(
+                "Exact source %s query had transient %s; retrying once",
+                operation,
+                type(exc).__name__,
+            )
+            time.sleep(0.35)
+
+
 def _execute_source_search_rpc(
     supabase_client: Any,
     candidate: str,
@@ -752,8 +768,8 @@ def _search_exact_open_answer_question(
                 "image_storage_path,audit_status"
             )
             .in_("id", page_ids)
-            .execute()
         )
+        page_response = _execute_source_table_query(page_response, "source-page")
         page_rows = getattr(page_response, "data", None)
         pages = {
             row["id"]: row
@@ -2125,8 +2141,8 @@ def search_exact_source_questions(
             )
             .eq("question_text", stem)
             .limit(safe_count)
-            .execute()
         )
+        response = _execute_source_table_query(response, "question")
         raw_rows = getattr(response, "data", None)
         query_options = _parse_query_option_lines(query_text)
         query_option_keys = sorted(
@@ -2192,7 +2208,8 @@ def search_exact_source_questions(
         return results[:safe_count]
     except Exception as exc:
         logger.warning(
-            "Exact source question lookup unavailable (%s)", type(exc).__name__
+            "Exact source question lookup unavailable after bounded retry (%s)",
+            type(exc).__name__,
         )
         return []
 
