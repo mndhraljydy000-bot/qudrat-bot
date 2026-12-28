@@ -787,7 +787,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             decision = build_direct_analogy_decision(analogy_evidence)
             exact_ids = [row.get("id") for row in analogy_evidence.get("exact_rows", [])]
             print(
-                f"Photo request [{photo_trace_id}] verbal analogy evidence: " 
+                f"Photo request [{photo_trace_id}] verbal analogy evidence: "
                 f"queries={analogy_evidence.get('query_count')}, "
                 f"errors={analogy_evidence.get('query_errors')}, "
                 f"exact_ids={exact_ids}, "
