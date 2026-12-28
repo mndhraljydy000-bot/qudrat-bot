@@ -2172,15 +2172,15 @@ def search_exact_source_questions(
             return []
 
         page_ids = list(dict.fromkeys(row["source_page_id"] for row in exact_rows))
-        page_response = (
+        page_query = (
             supabase_client.table("source_pages")
             .select(
                 "id,source_code,scan_page,printed_page_label,"
                 "image_storage_path,audit_status"
             )
             .in_("id", page_ids)
-            .execute()
         )
+        page_response = _execute_source_table_query(page_query, "source-page")
         page_rows = getattr(page_response, "data", None)
         pages = {
             row["id"]: row
