@@ -31,6 +31,10 @@ _SEARCH_RPC_EXECUTOR = ThreadPoolExecutor(
     thread_name_prefix="source-rag",
 )
 _VALID_PATH = re.compile(r"^(?:muaser/muaser_p\d{3}|einstein/einstein_p\d{3})\.png$")
+_SOURCE_QUESTION_NUMBER_PREFIX = re.compile(
+    r"^\s*(?:سؤال(?:\s+رقم)?|السؤال(?:\s+رقم)?)?\s*"
+    r"[0-9٠-٩۰-۹]{1,3}(?:\s*[).:\-]\s*|\s+(?=[\u0600-\u06ffA-Za-z]))"
+)
 
 SOURCE_NAMES = {
     "muaser": "المعاصر",
@@ -2085,7 +2089,12 @@ def _source_query_stem(query_text: str) -> str:
             line,
         ):
             continue
-        kept.append(line)
+        if re.match(r"^(?:العلاقة|علاقة)\s*[:：]", line, re.IGNORECASE):
+            continue
+        if not kept:
+            line = _SOURCE_QUESTION_NUMBER_PREFIX.sub("", line, count=1).strip()
+        if line:
+            kept.append(line)
     return "\n".join(kept).strip()
 
 
