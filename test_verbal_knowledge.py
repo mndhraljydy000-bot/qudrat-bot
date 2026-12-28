@@ -65,7 +65,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(calls["count"], 1)
 
     def test_query_count_includes_candidate_and_direct_lookups(self):
-        query = "كان : صار\\nأ) سيارة : طيارة\\nب) طباعة : تأليف"
+        query = "كان : صار\nأ) سيارة : طيارة\nب) طباعة : تأليف"
         result = search_verbal_analogy_evidence(FakeRpc({}), query)
         self.assertEqual(
             result["query_count"],
