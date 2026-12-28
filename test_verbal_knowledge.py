@@ -53,6 +53,34 @@ class VerbalKnowledgeTests(unittest.TestCase):
             self.assertEqual(_execute_lookup_with_retry(operation), "recovered")
         self.assertEqual(calls["count"], 2)
 
+    def test_verbal_rpc_retries_transient_connection_error(self):
+        class RemoteProtocolError(Exception):
+            pass
+
+        class FlakyRpc:
+            def __init__(self):
+                self.calls = 0
+
+            def execute(self):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RemoteProtocolError("temporary disconnect")
+                return SimpleNamespace(data=[{"id": 77, "source_code": "ihab_verbal"}])
+
+        class Client:
+            def __init__(self):
+                self.query = FlakyRpc()
+
+            def rpc(self, name, args):
+                return self.query
+
+        client = Client()
+        from unittest.mock import patch
+        with patch("verbal_knowledge.time.sleep"):
+            rows = _query_rpc(client, "سرب طير", 8)
+        self.assertEqual([item["id"] for item in rows], [77])
+        self.assertEqual(client.query.calls, 2)
+
     def test_non_transient_read_error_is_not_retried(self):
         calls = {"count": 0}
 
