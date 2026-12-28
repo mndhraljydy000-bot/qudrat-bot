@@ -1341,7 +1341,7 @@ class SourceRagTests(unittest.TestCase):
     def test_passage_only_detector_rejects_questions_and_choices(self):
         text = (
             "قطعة الأشجار تتحدث عن فوائد الأشجار وحماية التربة. "
-            "أنسب عنوان للنص؟\\nأ) الزراعة\\nب) الصناعة"
+            "أنسب عنوان للنص؟\nأ) الزراعة\nب) الصناعة"
         )
         self.assertFalse(is_passage_only_text(text))
 
@@ -2003,11 +2003,11 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         )
         page = dict(self.page, id=84, source_code="ihab_verbal", scan_page=21)
         query = (
-            "٢ سرب : طير\\n"
-            "العلاقة: غير مسجلة.\\n"
-            "أ) قبيلة : رجل\\n"
-            "ب) جماعة : قوم\\n"
-            "ج) إصبع : يد\\n"
+            "٢ سرب : طير\n"
+            "العلاقة: غير مسجلة.\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد\n"
             "د) شبل : أسد"
         )
         client = FakeTableSupabase(
