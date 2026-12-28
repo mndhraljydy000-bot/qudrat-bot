@@ -640,10 +640,12 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "العلاقة : مجموعة من",
         )
         result = search_verbal_analogy_evidence(
-            FakeRpc({"سرب طير": [exact]}),
+            FakeRpc({}),
             query,
+            source_rows=[exact],
         )
         self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
         self.assertEqual([item["id"] for item in result["exact_rows"]], [4096])
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "supported")
@@ -668,10 +670,12 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "العلاقة: من أنواعه",
         )
         result = search_verbal_analogy_evidence(
-            FakeRpc({"البر صلة الرحم": [exact]}),
+            FakeRpc({}),
             query,
+            source_rows=[exact],
         )
         self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
         self.assertEqual([item["id"] for item in result["exact_rows"]], [3774])
         decision = build_direct_analogy_decision(result)
         self.assertEqual(decision["status"], "supported")
