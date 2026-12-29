@@ -101,13 +101,18 @@ def normalize_phrase(value: Any) -> str:
 def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
     original = str(line or "").strip()
     leading_label = re.match(
-        r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:\-]\s*",
+        r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])\s*[).:\-]\s*",
         original,
     )
     option_label = None
     if leading_label:
         raw_label = leading_label.group(1)
-        option_label = "أ" if raw_label in {"أ", "إ", "آ", "ا"} else raw_label
+        english_labels = {"a": "أ", "b": "ب", "c": "ج", "d": "د", "e": "هـ", "f": "و"}
+        option_label = (
+            english_labels.get(raw_label.casefold())
+            if raw_label.isascii() and raw_label.isalpha()
+            else ("أ" if raw_label in {"إ", "آ", "ا"} else raw_label)
+        )
     cleaned = _OPTION_LABEL_RE.sub("", original)
     cleaned = _PREFIX_RE.sub("", cleaned)
     cleaned = cleaned.strip(" \t\r\n*•،؛;,.()[]{}<>«»\"'")
@@ -122,19 +127,31 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
     if option_label:
         # Some OCR output repeats the option marker inside the option text:
         # "أ) أ قبيلة : رجل". Remove only the same standalone leading label.
-        duplicate_prefix = re.match(r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)(?=\s+)", left)
+        english_labels = {"a": "أ", "b": "ب", "c": "ج", "d": "د", "e": "هـ", "f": "و"}
+        duplicate_prefix = re.match(
+            r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])(?=\s+)",
+            left,
+        )
         if duplicate_prefix:
-            duplicate_label = duplicate_prefix.group(1)
-            duplicate_label = "أ" if duplicate_label in {"إ", "آ", "ا"} else duplicate_label
+            raw_duplicate = duplicate_prefix.group(1)
+            duplicate_label = (
+                english_labels.get(raw_duplicate.casefold())
+                if raw_duplicate.isascii() and raw_duplicate.isalpha()
+                else ("أ" if raw_duplicate in {"إ", "آ", "ا"} else raw_duplicate)
+            )
             if duplicate_label == option_label:
                 left = left[duplicate_prefix.end():].strip()
         trailing_label = re.search(
-            r"\s+[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[\)\]]?\s*$",
+            r"\s+[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])\s*[\)\]]?\s*$",
             right,
         )
         if trailing_label:
             raw_suffix = trailing_label.group(1)
-            normalized_suffix = "أ" if raw_suffix in {"أ", "إ", "آ", "ا"} else raw_suffix
+            normalized_suffix = (
+                english_labels.get(raw_suffix.casefold())
+                if raw_suffix.isascii() and raw_suffix.isalpha()
+                else ("أ" if raw_suffix in {"إ", "آ", "ا"} else raw_suffix)
+            )
             if normalized_suffix == option_label:
                 right = right[:trailing_label.start()].strip()
     left_norm, right_norm = normalize_phrase(left), normalize_phrase(right)
@@ -357,8 +374,100 @@ def _relation_semantic_key(value: Any) -> str:
         for phrase in movement_phrases
     ):
         return "movement-in"
+    if normalized in {
+        "مجموعة من", "يتكون من", "تتكون من", "يتألف من", "تتالف من",
+        "يضم", "تضم", "يشمل", "تشمل",
+    }:
+        return "group-of"
+    if normalized in {
+        "من انواعه", "من انواع", "نوع من", "احد انواع", "احد انواعه",
+        "من اقسامه", "من اقسام",
+    }:
+        return "type-of"
+    if normalized in {"ترادف", "مترادف", "مرادف", "مترادفان"}:
+        return "synonym"
     return normalized
 
+
+def _with_arabic_definite_article(value: Any) -> str:
+    """Add a definite article without breaking an already definite construct phrase."""
+    phrase = re.sub(r"\s+", " ", str(value or "").strip())
+    if not phrase:
+        return phrase
+    words = phrase.split()
+    if words[0].startswith("ال") or any(word.startswith("ال") for word in words[1:]):
+        return phrase
+    return "ال" + phrase
+
+
+def _group_member_plural(value: Any) -> Optional[str]:
+    """Use explicit common Arabic plurals; abstain rather than inventing a malformed reason."""
+    return {
+        "رجل": "رجالًا",
+        "طير": "طيورًا",
+        "شخص": "أشخاصًا",
+        "طالب": "طلابًا",
+        "عضو": "أعضاءً",
+        "امرأة": "نساءً",
+        "طفل": "أطفالًا",
+        "إنسان": "بشرًا",
+    }.get(normalize_phrase(value))
+
+
+def _build_analogy_answer_explanation(
+    stem: Dict[str, Any],
+    option: Dict[str, Any],
+    relation_hint: Any,
+) -> Optional[str]:
+    """Explain the chosen current option by applying the source relation to both pairs."""
+    relation_key = _relation_semantic_key(relation_hint)
+    if relation_key == "movement-in":
+        feminine_subjects = {
+            "سيارة", "دراجة", "حافلة", "شاحنة", "مركبة", "عربة",
+            "طائرة", "سفينة", "دراجه", "حافله", "شاحنه",
+        }
+
+        def movement_sentence(pair: Dict[str, Any]) -> str:
+            subject_key = normalize_phrase(pair.get("left"))
+            subject = _with_arabic_definite_article(pair.get("left"))
+            place = _with_arabic_definite_article(pair.get("right"))
+            verb = "تسير" if subject_key in feminine_subjects else "يسير"
+            return f"{subject} {verb} في {place}"
+
+        return f"{movement_sentence(option)}، كما أن {movement_sentence(stem)}."
+
+    if relation_key == "group-of":
+        def group_sentence(pair: Dict[str, Any]) -> Optional[str]:
+            plural = _group_member_plural(pair.get("right"))
+            if not plural:
+                return None
+            subject_key = normalize_phrase(pair.get("left"))
+            subject = _with_arabic_definite_article(pair.get("left"))
+            feminine = subject_key.endswith("ة") or subject_key.endswith("ه")
+            verb = "تضم" if feminine else "يضم"
+            return f"{subject} {verb} {plural}"
+
+        option_sentence = group_sentence(option)
+        stem_sentence = group_sentence(stem)
+        if option_sentence and stem_sentence:
+            return f"{option_sentence}، كما أن {stem_sentence}."
+
+    if relation_key == "type-of":
+        return (
+            f"{_with_arabic_definite_article(option.get('right'))} نوع من "
+            f"{_with_arabic_definite_article(option.get('left'))}، مثلما أن "
+            f"{_with_arabic_definite_article(stem.get('right'))} نوع من "
+            f"{_with_arabic_definite_article(stem.get('left'))}."
+        )
+
+    if relation_key == "synonym":
+        return (
+            f"{_with_arabic_definite_article(option.get('left'))} و"
+            f"{_with_arabic_definite_article(option.get('right'))} مترادفان في المعنى، "
+            f"مثلما أن {_with_arabic_definite_article(stem.get('left'))} و"
+            f"{_with_arabic_definite_article(stem.get('right'))} متقاربان في المعنى."
+        )
+    return None
 
 def _source_explains_designated_route(rows: List[Dict[str, Any]]) -> bool:
     """Recognize the source's explicit distinction between marked routes and open spaces."""
@@ -481,6 +590,10 @@ def _build_designated_route_decision(
             if row.get("explanation")
             and _source_explains_designated_route([row])
         ],
+        "answer_explanation": _build_analogy_answer_explanation(
+            result["stem"], current_options[option_index],
+            stem_relation_summary.get("relation"),
+        ),
         "matching_option_set_record_ids": [],
         "matched_by_source_explanation": True,
         "all_supporting_records_unverified": all(
@@ -1170,9 +1283,19 @@ def format_verbal_answer_with_database_relations(
         option = options[selected_index]
         label = _option_label_for_pair(option, selected_index)
         lines.append(f"الإجابة: {label}) {option['display']}")
-        explanation = _model_answer_explanation(answer_text) or _source_answer_explanation(decision)
+        explanation = _model_answer_explanation(answer_text)
+        if not explanation and decision and decision.get("status") == "supported":
+            explanation = (
+                decision.get("answer_explanation")
+                or _build_analogy_answer_explanation(
+                    stem, option,
+                    decision.get("relation_hint") or stem_evidence.get("relation"),
+                )
+            )
+            if not explanation and not decision.get("matched_by_source_explanation"):
+                explanation = _source_answer_explanation(decision)
         if explanation:
-            lines.append(explanation)
+            lines.extend(["", f"سبب الاختيار: {explanation}"])
     else:
         lines.append("الإجابة: لم أتمكن من حسم خيار من المعطيات المتاحة.")
     return "\n".join(lines)

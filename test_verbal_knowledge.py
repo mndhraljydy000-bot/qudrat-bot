@@ -588,7 +588,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["option_index"], 0)
         answer = format_direct_analogy_answer(result)
         self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
-        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+        self.assertTrue(answer.endswith(
+            "سبب الاختيار: القبيلة تضم رجالًا، كما أن السرب يضم طيورًا."
+        ))
 
 
     def test_real_ocr_number_spacing_and_next_question_boundary_retrieves_4096(self):
@@ -631,7 +633,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["option_index"], 0)
         answer = format_direct_analogy_answer(result)
         self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
-        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+        self.assertTrue(answer.endswith(
+            "سبب الاختيار: القبيلة تضم رجالًا، كما أن السرب يضم طيورًا."
+        ))
 
     def test_real_ocr_unpunctuated_question_number_retrieves_3774(self):
         query = (
@@ -661,7 +665,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["option_index"], 0)
         answer = format_direct_analogy_answer(result)
         self.assertTrue(answer.startswith("البر : صلة الرحم\nالعلاقة: من أنواعه"))
-        self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
+        self.assertTrue(answer.endswith(
+            "سبب الاختيار: المبارزة نوع من القتال، مثلما أن صلة الرحم نوع من البر."
+        ))
 
     def test_formatter_preserves_linguistic_relation_when_source_has_no_complete_relation(self):
         from verbal_knowledge import guard_verbal_answer_consistency
@@ -828,8 +834,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "ب) سيارة : شارع\n"
             "ج) قدم : حذاء\n"
             "د) خشب : طاولة\n\n"
-            "الإجابة: ب) سيارة : شارع\n"
-            "السيارة تسير في شارع، كما يسير الحصان في المضمار.",
+            "الإجابة: ب) سيارة : شارع\n\n"
+            "سبب الاختيار: السيارة تسير في شارع، كما يسير الحصان في المضمار.",
         )
 
     def test_analysis_section_can_classify_current_options_without_repeating_their_text(self):
@@ -966,6 +972,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
         formatted = format_direct_analogy_answer(evidence)
         self.assertIn("الإجابة: ب) سيارة : شارع", formatted)
+        self.assertIn(
+            "سبب الاختيار: السيارة تسير في الشارع، كما أن الحصان يسير في المضمار.",
+            formatted,
+        )
+        self.assertNotIn("الإجابة ج هي الأصح", formatted)
         self.assertNotIn("غير محسومة", formatted)
 
         single_page_evidence = search_verbal_analogy_evidence(
@@ -973,6 +984,87 @@ class VerbalKnowledgeTests(unittest.TestCase):
             question,
         )
         self.assertIsNone(build_direct_analogy_decision(single_page_evidence))
+
+    def test_english_ocr_labels_with_duplicate_arabic_markers_resolve_sarb_answer(self):
+        question = (
+            "سرب : طير\n"
+            "A) أ قبيلة : رجل\n"
+            "B) ب جماعة : قوم\n"
+            "C) ج إصبع : يد\n"
+            "D) د شبل : أسد"
+        )
+        source = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        source["source_page_id"] = 442
+
+        evidence = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            question,
+            source_rows=[source],
+        )
+
+        self.assertIsNotNone(evidence)
+        self.assertEqual(
+            [item["display"] for item in evidence["options"]],
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+        )
+        self.assertEqual(
+            [item["option_label"] for item in evidence["options"]],
+            ["أ", "ب", "ج", "د"],
+        )
+        decision = build_direct_analogy_decision(evidence)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+
+        formatted = format_direct_analogy_answer(evidence)
+        self.assertIn("الإجابة: أ) قبيلة : رجل", formatted)
+        self.assertIn(
+            "سبب الاختيار: القبيلة تضم رجالًا، كما أن السرب يضم طيورًا.",
+            formatted,
+        )
+        self.assertNotIn("أ قبيلة", formatted)
+        self.assertNotIn("ب جماعة", formatted)
+
+    def test_kind_of_analogy_explanation_is_applied_to_both_pairs_and_separated(self):
+        question = (
+            "البر : صلة الرحم\n"
+            "أ) قتال : مبارزة\n"
+            "ب) إصلاح : إحسان\n"
+            "ج) اجتهاد : علم\n"
+            "د) سحاب : نجوم"
+        )
+        source = row(
+            3774,
+            "البر : صلة الرحم",
+            ["قتال : مبارزة", "إصلاح : إحسان", "اجتهاد : علم", "سحاب : نجوم"],
+            "قتال : مبارزة",
+            "العلاقة: من أنواعه",
+        )
+        source["source_page_id"] = 369
+
+        evidence = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            question,
+            source_rows=[source],
+        )
+        decision = build_direct_analogy_decision(evidence)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+
+        formatted = format_direct_analogy_answer(evidence)
+        self.assertIn("الإجابة: أ) قتال : مبارزة", formatted)
+        self.assertIn(
+            "\n\nسبب الاختيار: المبارزة نوع من القتال، مثلما أن صلة الرحم نوع من البر.",
+            formatted,
+        )
+        self.assertTrue(formatted.endswith(
+            "سبب الاختيار: المبارزة نوع من القتال، مثلما أن صلة الرحم نوع من البر."
+        ))
 
     def test_source_answer_variant_survives_hamza_loss_in_ocr(self):
         question = (
