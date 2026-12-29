@@ -1977,7 +1977,7 @@ def _parse_query_option_lines(query_text: str) -> List[Tuple[str, str]]:
     return parsed if len(parsed) >= 2 else []
 
 
-def _source_option_texts(options: Any) -> List[str]:
+def _source_option_texts(options: Any, *, min_count: int = 2) -> List[str]:
     if isinstance(options, str):
         try:
             import json
@@ -1986,7 +1986,7 @@ def _source_option_texts(options: Any) -> List[str]:
                 options = decoded
         except (ValueError, TypeError):
             return []
-    if not isinstance(options, list) or len(options) < 2:
+    if not isinstance(options, list) or len(options) < max(1, int(min_count)):
         return []
     values = []
     for option in options:
@@ -2001,7 +2001,9 @@ def _source_option_texts(options: Any) -> List[str]:
     return values
 
 
-def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
+def _resolve_saved_option_answer(
+    row: Dict[str, Any], *, allow_partial: bool = False
+) -> Optional[str]:
     """Map a saved label or exact option text to the actual saved option text."""
     answer = str(row.get("stored_answer") or "").strip()
     if not answer:
@@ -2021,7 +2023,9 @@ def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
     normalized_answer = _normalize_source_option(answer)
     answer_without_label = _strip_option_label(answer)
     answer_text_key = _normalize_source_option(answer_without_label)
-    option_texts = _source_option_texts(raw_options)
+    option_texts = _source_option_texts(
+        raw_options, min_count=1 if allow_partial else 2
+    )
     if not option_texts:
         return None
 
@@ -2061,6 +2065,93 @@ def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
         if _normalize_source_option(option) == normalized_answer
     ]
     return matches[0] if len(matches) == 1 else None
+
+
+def _is_option_only_incomplete_verbal_row(row: Dict[str, Any]) -> bool:
+    """Allow only verbal rows whose recorded defect is missing distractor choices."""
+    if (
+        row.get("source_code") != "ihab_verbal"
+        or not bool(row.get("incomplete"))
+        or bool(row.get("needs_image"))
+        or not str(row.get("question_text") or "").strip()
+    ):
+        return False
+
+    reason = str(row.get("incomplete_reason") or "").strip().casefold()
+    if reason == "missing_options":
+        return True
+    if not reason or not re.search(r"(?:خيارات?|الخيار|options?)", reason):
+        return False
+
+    # Do not promote records whose stem, wording, or reading context is itself
+    # reported as missing, even when the reason also mentions visible choices.
+    unsafe_markers = (
+        r"نص\s*السؤال",
+        r"لا\s*يوجد\s*نص",
+        r"السؤال\s*(?:غير\s*ظاهر|غير\s*واضح)",
+        r"السياق",
+        r"صياغة",
+        r"غير\s*مكتمل\s*الصيغة",
+        r"missing[_\s-]*question",
+        r"question\s+text",
+    )
+    if any(re.search(pattern, reason) for pattern in unsafe_markers):
+        return False
+    if re.search(r"(?:خيارات\s*فقط|options\s*only)", reason) and re.search(
+        r"(?:بدون|without)", reason
+    ):
+        return False
+    return True
+
+
+def _match_partial_verbal_source_answer(
+    row: Dict[str, Any],
+    query_options: List[Tuple[str, str]],
+) -> Optional[Dict[str, str]]:
+    """Map a saved answer from a partial verbal choice set to one current OCR choice.
+
+    Every choice retained in the source record must also be present exactly once in
+    the student's visible choice list, and the saved answer must map uniquely in
+    both lists. Missing distractors are tolerated; changed or ambiguous choices are not.
+    """
+    if not query_options or not _is_option_only_incomplete_verbal_row(row):
+        return None
+
+    source_options = _source_option_texts(row.get("options"), min_count=1)
+    if not source_options:
+        return None
+    source_keys = [_normalize_source_option(value) for value in source_options]
+    if any(not key for key in source_keys) or len(set(source_keys)) != len(source_keys):
+        return None
+
+    answer_text = _resolve_saved_option_answer(row, allow_partial=True)
+    if not answer_text:
+        return None
+    answer_key = _normalize_source_option(answer_text)
+    if sum(key == answer_key for key in source_keys) != 1:
+        return None
+
+    current_answer_matches = [
+        (label, option_text)
+        for label, option_text in query_options
+        if _normalize_source_option(option_text) == answer_key
+    ]
+    if len(current_answer_matches) != 1:
+        return None
+
+    # Treat the database's choices as a known subset, not as a complete set.
+    # This guards against using an answer from a different version of the stem.
+    for source_key in source_keys:
+        current_matches = [
+            option_text
+            for _, option_text in query_options
+            if _normalize_source_option(option_text) == source_key
+        ]
+        if len(current_matches) != 1:
+            return None
+
+    current_label, _ = current_answer_matches[0]
+    return {"answer_text": answer_text, "current_label": current_label}
 
 
 
@@ -2233,9 +2324,29 @@ def resolve_exact_source_answer(
         if not row_stem or row_stem != normalized_stem:
             continue
 
+        # A narrowly-scoped exception for the user's verbal corpus: a row may
+        # be answer-usable even when some distractors were not extracted, provided
+        # its exact stem and every saved choice match the current question, and
+        # its saved answer maps uniquely to one visible choice.
+        if bool(row.get("incomplete")) and _is_option_only_incomplete_verbal_row(row):
+            if bool(row.get("needs_image")):
+                image_required_candidates.append(row)
+                continue
+            partial_match = _match_partial_verbal_source_answer(row, query_options)
+            if partial_match is None:
+                incomplete_candidates.append(row)
+                continue
+            candidates.append({
+                "row": row,
+                "answer_text": partial_match["answer_text"],
+                "current_label": partial_match["current_label"],
+                "partial_options": True,
+            })
+            continue
+
         source_options = _source_option_texts(row.get("options"))
         if query_options:
-            # An MCQ is exact only when every choice matches, including duplicates.
+            # A normal MCQ is direct only when every choice matches, including duplicates.
             if not source_options:
                 continue
             if sorted(_normalize_source_option(text) for text in source_options) != query_option_keys:
@@ -2336,6 +2447,14 @@ def resolve_exact_source_answer(
             for item in winning_candidates
             if item["row"].get("source_code")
         }),
+        "partial_options_used": any(
+            bool(item.get("partial_options")) for item in winning_candidates
+        ),
+        "partial_option_record_ids": [
+            item["row"].get("id")
+            for item in winning_candidates
+            if item.get("partial_options")
+        ],
     }
 
 
@@ -2368,10 +2487,17 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
             else f"الإجابة الصحيحة: {option_text}"
         )
     )
+    partial_note = ""
+    if result.get("partial_options_used"):
+        partial_note = (
+            "\n\nملاحظة: سجل اللفظي يحفظ مجموعة خيارات جزئية، لكن جميع الخيارات "
+            "المحفوظة فيه تطابقت مع السؤال الحالي، والإجابة المسجلة طابقت خيارًا واحدًا "
+            "بوضوح. لم نفترض أي خيار غير محفوظ."
+        )
     explanation = str(result.get("explanation") or "").strip()
     if explanation:
-        return answer_line + "\n\nالشرح المحفوظ في المصدر:\n" + explanation
-    return answer_line + "\n\nلا يتوفر شرح محفوظ للسؤال المطابق في قاعدة البيانات."
+        return answer_line + partial_note + "\n\nالشرح المحفوظ في المصدر:\n" + explanation
+    return answer_line + partial_note + "\n\nلا يتوفر شرح محفوظ للسؤال المطابق في قاعدة البيانات."
 
 
 def build_source_context(
