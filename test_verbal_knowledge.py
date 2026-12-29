@@ -1289,9 +1289,6 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(assignments.get("GEMINI_MODEL"), "gemini-3.5-flash-lite")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
 
     def test_direct_analogy_is_blocked_when_exact_source_requires_review(self):
         query = (
@@ -1316,3 +1313,10 @@ if __name__ == "__main__":
         })
 
         self.assertIsNone(decision)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+
+
+    
