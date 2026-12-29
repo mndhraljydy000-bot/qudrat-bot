@@ -2244,6 +2244,77 @@ class SourceContextMatchQualityTests(unittest.TestCase):
         self.assertIn("الشرح الموثوق", context)
 
 
+    def test_explicit_source_review_warning_overrides_an_exact_saved_answer(self):
+        row = question(
+            "ihab_verbal",
+            question_text="السؤال المطابق نصيًا",
+            options=["الخيار الأول", "الخيار الثاني"],
+            stored_answer="ب",
+            explanation="شرح محفوظ لكنه يحتاج مراجعة.",
+            needs_image=False,
+            exact_stem_match=True,
+            exact_option_set_match=True,
+            source_review_needs_review=True,
+            source_review_warning="الإجابة غير محسومة في المصدر.",
+        )
+        query = (
+            "السؤال المطابق نصيًا\n"
+            "أ) الخيار الأول\n"
+            "ب) الخيار الثاني"
+        )
+
+        context = build_source_context([row])
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertIn("غير محسومة بسبب تحذير المراجعة", context)
+        self.assertIn("الإجابة غير محسومة في المصدر", context)
+        self.assertIn("لا تعتمد الإجابة أو الشرح المحفوظين كحقيقة نهائية", context)
+        self.assertEqual(result["status"], "review_required")
+
+    def test_warning_text_alone_blocks_direct_source_answer(self):
+        row = question(
+            "ihab_verbal",
+            question_text="السؤال المطابق نصيًا",
+            options=["الخيار الأول", "الخيار الثاني"],
+            stored_answer="ب",
+            needs_image=False,
+            source_review_warning="توجد إجابتان متعارضتان.",
+        )
+        query = (
+            "السؤال المطابق نصيًا\n"
+            "أ) الخيار الأول\n"
+            "ب) الخيار الثاني"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "review_required")
+
+    def test_administrative_page_audit_status_alone_does_not_block_source_answer(self):
+        row = question(
+            "ihab_verbal",
+            question_text="السؤال المطابق نصيًا",
+            options=["الخيار الأول", "الخيار الثاني"],
+            stored_answer="ب",
+            needs_image=False,
+            exact_stem_match=True,
+            exact_option_set_match=True,
+            page_audit_status="needs_review",
+        )
+        query = (
+            "السؤال المطابق نصيًا\n"
+            "أ) الخيار الأول\n"
+            "ب) الخيار الثاني"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+        context = build_source_context([row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertIn("الإجابة المسجلة في المصدر: ب", context)
+        self.assertIn("لا تعني وحدها وجود تحذير على إجابة السؤال", context)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

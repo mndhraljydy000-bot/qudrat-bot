@@ -402,6 +402,7 @@ def build_direct_analogy_decision(
             isinstance(row, dict)
             and not bool(row.get("incomplete"))
             and not bool(row.get("source_review_needs_review"))
+            and not bool(str(row.get("source_review_warning") or "").strip())
         )
     ]
     current_options = result.get("options") or []

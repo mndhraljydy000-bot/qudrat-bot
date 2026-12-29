@@ -2670,7 +2670,13 @@ def resolve_exact_source_answer(
         if not row_stem or row_stem != normalized_stem:
             continue
 
-        if row.get("source_code") == "ihab_verbal" and row.get("source_review_needs_review"):
+        if (
+            row.get("source_code") == "ihab_verbal"
+            and (
+                bool(row.get("source_review_needs_review"))
+                or bool(str(row.get("source_review_warning") or "").strip())
+            )
+        ):
             review_required_candidates.append(row)
             continue
 
@@ -3018,6 +3024,10 @@ def build_source_context(
             and options
             and question.get("exact_option_set_match") is not True
         )
+        source_review_warning = str(question.get("source_review_warning") or "").strip()
+        source_review_flagged = bool(question.get("source_review_needs_review")) or bool(
+            source_review_warning
+        )
         answer_line = (
             "لا تستخدم الإجابة المسجلة: هذا السجل معلّم بأنه غير مكتمل."
             if incomplete
@@ -3025,9 +3035,17 @@ def build_source_context(
                 "لا تعتمد حرف الإجابة المحفوظ: نص السؤال مطابق لكن تطابق الخيارات لم يثبت."
                 if exact_option_unconfirmed
                 else (
-                    f"الإجابة المسجلة في المصدر: {answer_label}."
-                    if answer_label is not None
-                    else "الإجابة المسجلة: لا توجد."
+                    (
+                        f"الإجابة المسجلة في المصدر (غير محسومة بسبب تحذير المراجعة): {answer_label}."
+                        if answer_label is not None
+                        else "الإجابة المسجلة غير محسومة بسبب تحذير المراجعة."
+                    )
+                    if source_review_flagged
+                    else (
+                        f"الإجابة المسجلة في المصدر: {answer_label}."
+                        if answer_label is not None
+                        else "الإجابة المسجلة: لا توجد."
+                    )
                 )
             )
         )
@@ -3035,16 +3053,20 @@ def build_source_context(
             "السجل معلّم بأنه غير مكتمل؛ لا تعتمد إجابته أو شرحه ولا تستنتج الجزء المفقود."
             if incomplete
             else (
-                "السؤال مطابق نصيًا، لكن خيارات الطالب لم تُطابق خيارات المصدر؛ لا تنقل حرف الإجابة قبل التحقق."
-                if exact_option_unconfirmed
+                "السجل يحمل تحذير مراجعة مرتبطًا بالسؤال؛ الإجابة والشرح المحفوظان غير محسومين ولا يجوز تقديم المفتاح كإجابة مؤكدة. استخدم أدلة مستقلة فقط، وامتنع عن الحسم إن لم تكفِ."
+                if source_review_flagged
                 else (
-                    "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
-                    "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
-                    if source_code in SOURCE_NAMES
+                    "السؤال مطابق نصيًا، لكن خيارات الطالب لم تُطابق خيارات المصدر؛ لا تنقل حرف الإجابة قبل التحقق."
+                    if exact_option_unconfirmed
                     else (
-                        "حالة الإجابة: موثقة."
-                        if verified
-                        else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                        "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
+                        "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
+                        if source_code in SOURCE_NAMES
+                        else (
+                            "حالة الإجابة: موثقة."
+                            if verified
+                            else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                        )
                     )
                 )
             )
@@ -3060,7 +3082,10 @@ def build_source_context(
             )
         page_audit_line = f"حالة تدقيق صورة الصفحة: {audit_status}."
         if source_code in SOURCE_NAMES:
-            page_audit_line += " هذه حالة إدارية لمسار الاستخراج/فحص الصفحة، وليست حكمًا على موثوقية المصدر المعتمد."
+            page_audit_line += (
+                " هذه حالة إدارية لمسار الاستخراج/فحص الصفحة، وليست حكمًا على موثوقية المصدر المعتمد أو إجابة السؤال بحد ذاتها."
+                " لا تعني وحدها وجود تحذير على إجابة السؤال؛ التحذير المرتبط بالسؤال يشار إليه بشكل منفصل ولا يجوز تجاهله."
+            )
 
         lines = [
             f"نتيجة مسترجعة {index}:",
@@ -3104,11 +3129,14 @@ def build_source_context(
                 "ملاحظة توضيحية مرتبطة بهذا السؤال في المصدر (خارج حقل الشرح): "
                 + str(question.get("source_review_note"))
             )
-        if question.get("source_review_warning"):
+        if source_review_flagged:
             lines.append(
-                "تنبيه مراجعة مرتبط بهذا السؤال: "
-                + str(question.get("source_review_warning"))
-                + " لا تستخدم هذه الملاحظة كدليل لاعتماد الإجابة؛ تعامل معها كسبب للتحفظ."
+                "تحذير مراجعة مرتبط بهذا السؤال: "
+                + (
+                    source_review_warning
+                    or "السجل معلّم بأنه يحتاج مراجعة دون تفاصيل إضافية."
+                )
+                + " لا تعتمد الإجابة أو الشرح المحفوظين كحقيقة نهائية؛ ابحث عن دليل مستقل، وامتنع إذا لم يكفِ."
             )
         if question.get("source_page_notes"):
             lines.append(

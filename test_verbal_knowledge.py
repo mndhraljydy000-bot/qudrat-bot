@@ -1315,6 +1315,46 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIsNone(decision)
 
 
+
+    def test_direct_analogy_is_blocked_by_review_warning_even_without_boolean_flag(self):
+        flagged = row(
+            9502,
+            "طريق : سفر",
+            ["قلم : كتابة", "سيف : قتال", "ماء : عطش", "كتاب : قراءة"],
+            answer="قلم : كتابة",
+        )
+        flagged["source_review_warning"] = "يوجد تعارض غير محسوم."
+
+        decision = build_direct_analogy_decision({
+            "exact_rows": [flagged],
+            "options": parse_analogy_pairs(
+                "طريق : سفر\n"
+                "أ) قلم : كتابة\n"
+                "ب) سيف : قتال\n"
+                "ج) ماء : عطش\n"
+                "د) كتاب : قراءة"
+            )[1:],
+        })
+
+        self.assertIsNone(decision)
+
+
+    def test_gemini_prompt_distinguishes_explicit_review_warning_from_admin_status(self):
+        from pathlib import Path
+
+        bot_text = Path("bot.py").read_text(encoding="utf-8")
+        prompt_start = bot_text.index("قواعد التعامل مع المصدر والصور")
+        prompt_block = bot_text[prompt_start:prompt_start + 1800]
+
+        self.assertIn("source_review_needs_review", prompt_block)
+        self.assertIn("page_audit_status", prompt_block)
+        self.assertNotIn(
+            "verified=false أو pending أو needs_review",
+            prompt_block,
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
