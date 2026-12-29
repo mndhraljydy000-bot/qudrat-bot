@@ -1300,9 +1300,12 @@ def _passage_records_for_question(
             item for item in records
             if item.get("id") is not None and str(item.get("id")) == str(linked_id)
         ]
-        return matched
+        if matched:
+            return matched
+        # Legacy single-passage pages may not carry a passage ID in the JSON.
+        return records if len(records) == 1 else []
 
-    return records if len(records) == 1 else records
+    return records
 
 
 def _attach_verbal_page_passages(
@@ -1326,6 +1329,7 @@ def _attach_verbal_page_passages(
             or _verbal_subcategory_from_type(row.get("verbal_type")) == "reading_comprehension"
         )
     ]
+    reading_target_ids = {id(row) for row in reading_targets}
     page_ids = list(dict.fromkeys(row["source_page_id"] for row in targets))
     passages_by_page: Dict[Any, List[Dict[str, Any]]] = {}
 
@@ -1400,7 +1404,7 @@ def _attach_verbal_page_passages(
         if relevant_page_notes:
             row["source_page_notes"] = relevant_page_notes
 
-        if row not in reading_targets:
+        if id(row) not in reading_target_ids:
             continue
 
         selected_raw_passages = _passage_records_for_question(raw, raw_question)
