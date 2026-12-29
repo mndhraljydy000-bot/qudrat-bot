@@ -853,7 +853,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             return
 
         exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
-        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+        if exact_source_answer and exact_source_answer.get("status") in {"conflict", "review_required"}:
             reply_safely(
                 reply_message,
                 format_exact_source_answer(exact_source_answer),
@@ -1199,7 +1199,7 @@ def handle_text(message):
             return
 
         exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
-        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+        if exact_source_answer and exact_source_answer.get("status") in {"conflict", "review_required"}:
             reply_safely(message, format_exact_source_answer(exact_source_answer))
             return
         if exact_source_answer and exact_source_answer.get("status") == "supported":
