@@ -1851,6 +1851,112 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
         self.assertNotIn("٤", format_exact_source_answer(result))
 
 
+    def test_verbal_incomplete_option_only_record_uses_saved_answer_and_explanation(self):
+        incomplete = {
+            "id": 9101,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع", "جود : شجاعة", "بؤس : يأس"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "missing_options",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\\n"
+            "أ) ذائع : شائع\\n"
+            "ب) جود : شجاعة\\n"
+            "ج) بؤس : يأس\\n"
+            "د) صفاء : نقاء"
+        )
+
+        result = resolve_exact_source_answer(query, [incomplete])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "أ")
+        self.assertEqual(result["option_text"], "ذائع : شائع")
+        self.assertEqual(result["explanation"], "العلاقة: ترادف")
+        self.assertTrue(result["partial_options_used"])
+        formatted = format_exact_source_answer(result)
+        self.assertIn("لم نفترض أي خيار غير محفوظ", formatted)
+        self.assertIn("العلاقة: ترادف", formatted)
+
+    def test_verbal_partial_record_can_use_a_single_saved_correct_choice(self):
+        incomplete = {
+            "id": 9102,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "بقية الخيارات غير ظاهرة في الصورة",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\\n"
+            "أ) صفاء : نقاء\\n"
+            "ب) ذائع : شائع\\n"
+            "ج) جود : شجاعة\\n"
+            "د) بؤس : يأس"
+        )
+
+        result = resolve_exact_source_answer(query, [incomplete])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "ذائع : شائع")
+        self.assertTrue(result["partial_options_used"])
+
+    def test_verbal_partial_record_is_rejected_when_saved_choices_do_not_match_current_question(self):
+        incomplete = {
+            "id": 9103,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع", "جود : شجاعة", "بؤس : يأس"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "missing_options",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\\n"
+            "أ) ذائع : شائع\\n"
+            "ب) صفاء : نقاء\\n"
+            "ج) كريم : بخيل\\n"
+            "د) طير : عش"
+        )
+
+        result = resolve_exact_source_answer(query, [incomplete])
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertNotIn("ذائع : شائع", format_exact_source_answer(result))
+
+    def test_verbal_record_with_missing_question_text_is_not_promoted_by_option_match(self):
+        incomplete = {
+            "id": 9104,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع", "جود : شجاعة", "بؤس : يأس"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "نص السؤال غير ظاهر بالكامل",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\\n"
+            "أ) ذائع : شائع\\n"
+            "ب) جود : شجاعة\\n"
+            "ج) بؤس : يأس\\n"
+            "د) صفاء : نقاء"
+        )
+
+        self.assertIsNone(resolve_exact_source_answer(query, [incomplete]))
+
+
 class IncompleteSourceContextSafetyTests(unittest.TestCase):
     def test_incomplete_record_does_not_expose_saved_answer_or_explanation(self):
         row = question(
