@@ -1291,3 +1291,28 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+    def test_direct_analogy_is_blocked_when_exact_source_requires_review(self):
+        query = (
+            "طريق : سفر\n"
+            "أ) قلم : كتابة\n"
+            "ب) سيف : قتال\n"
+            "ج) ماء : عطش\n"
+            "د) كتاب : قراءة"
+        )
+        pairs = parse_analogy_pairs(query)
+        flagged = row(
+            9501,
+            "طريق : سفر",
+            ["قلم : كتابة", "سيف : قتال", "ماء : عطش", "كتاب : قراءة"],
+            answer="قلم : كتابة",
+        )
+        flagged["source_review_needs_review"] = True
+
+        decision = build_direct_analogy_decision({
+            "exact_rows": [flagged],
+            "options": pairs[1:],
+        })
+
+        self.assertIsNone(decision)
