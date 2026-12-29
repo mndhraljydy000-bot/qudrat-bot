@@ -11,6 +11,7 @@ from verbal_knowledge import (
     should_use_direct_analogy_answer,
     format_verbal_answer_with_database_relations,
     is_verbal_analogy_question,
+    direct_analogy_unresolved_reason,
 )
 
 
@@ -1351,6 +1352,132 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn(
             "verified=false أو pending أو needs_review",
             prompt_block,
+        )
+
+
+
+
+    def test_multiple_source_option_versions_recover_only_the_uniquely_matching_set(self):
+        first = row(
+            9511,
+            "سرب : طير",
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+            answer="قبيلة : رجل",
+            explanation="العلاقة: مجموعة من",
+        )
+        second = row(
+            9512,
+            "سرب : طير",
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "مدينة : شارع",
+            ],
+            answer="مدينة : شارع",
+            explanation="العلاقة: مجموعة من",
+        )
+        ocr_with_disambiguating_choice = (
+            "سرب : طير\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد\n"
+            "د) شبل : أسد"
+        )
+
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            ocr_with_disambiguating_choice,
+            source_rows=[first, second],
+        )
+
+        self.assertIsNotNone(result)
+        self.assertTrue(result["source_option_fallback"])
+        self.assertEqual(
+            [item["display"] for item in result["options"]],
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+        )
+        self.assertEqual(
+            [item["id"] for item in result["exact_rows"]],
+            [9511],
+        )
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+
+    def test_multiple_source_option_versions_remain_ambiguous_on_shared_subset(self):
+        first = row(
+            9521,
+            "سرب : طير",
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+            answer="قبيلة : رجل",
+        )
+        second = row(
+            9522,
+            "سرب : طير",
+            [
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "مدينة : شارع",
+            ],
+            answer="مدينة : شارع",
+        )
+        ocr_shared_subset = (
+            "سرب : طير\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد"
+        )
+
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            ocr_shared_subset,
+            source_rows=[first, second],
+        )
+
+        self.assertIsNotNone(result)
+        self.assertFalse(result["source_option_fallback"])
+        self.assertEqual(result["exact_rows"], [])
+        self.assertIsNone(build_direct_analogy_decision(result))
+
+    def test_unresolved_diagnostics_identify_option_set_mismatch(self):
+        result = {
+            "exact_rows": [
+                row(
+                    9531,
+                    "سرب : طير",
+                    ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+                    answer="قبيلة : رجل",
+                )
+            ],
+            "options": parse_analogy_pairs(
+                "سرب : طير\n"
+                "أ) قبيلة : رجل\n"
+                "ب) جماعة : قوم\n"
+                "ج) إصبع : يد\n"
+                "د) مدينة : شارع"
+            )[1:],
+        }
+
+        self.assertEqual(
+            direct_analogy_unresolved_reason(result),
+            "option_set_mismatch",
         )
 
 

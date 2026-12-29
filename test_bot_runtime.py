@@ -71,6 +71,13 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("طول أ ب = 16 سم", prompt)
         self.assertIn("لا تحل السؤال", prompt)
 
+    def test_question_ocr_prompt_preserves_verbal_analogy_choices_line_by_line(self):
+        prompt = build_question_ocr_prompt()
+        self.assertIn("سؤال تناظر لفظي", prompt)
+        self.assertIn("كل خيار في سطر مستقل", prompt)
+        self.assertIn("احتفظ بحرفه واكتب بعده [غير واضح]", prompt)
+        self.assertIn("لا تحذف خيارًا", prompt)
+
     def test_question_ocr_prompt_includes_caption(self):
         self.assertIn("تعليق الطالب: اشرح", build_question_ocr_prompt("اشرح"))
 

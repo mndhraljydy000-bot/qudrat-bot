@@ -385,6 +385,52 @@ def _option_pair_set(
     return tuple(sorted(parsed))
 
 
+def direct_analogy_unresolved_reason(
+    result: Optional[Dict[str, Any]],
+) -> str:
+    """Return a compact, non-content diagnostic for an unresolved direct decision."""
+    if not result:
+        return "no_analogy_evidence"
+
+    exact_rows = [
+        row for row in (result.get("exact_rows") or [])
+        if (
+            isinstance(row, dict)
+            and not bool(row.get("incomplete"))
+            and not bool(row.get("source_review_needs_review"))
+            and not bool(str(row.get("source_review_warning") or "").strip())
+        )
+    ]
+    if not exact_rows:
+        return "no_eligible_exact_stem_rows"
+
+    current_options = result.get("options") or []
+    if not current_options:
+        return "no_readable_option_pairs"
+
+    summary = _source_relation_for_stem(exact_rows)
+    if summary.get("conflict"):
+        return "conflicting_stem_relations"
+
+    category_relation = _is_category_relation(summary.get("relation"))
+    current_set = tuple(sorted(
+        _undirected_pair_signature(pair) if category_relation else pair["signature"]
+        for pair in current_options
+    ))
+    matching_rows = [
+        row for row in exact_rows
+        if _option_pair_set(
+            row.get("options"), undirected=category_relation
+        ) == current_set
+    ]
+    if not matching_rows:
+        return "option_set_mismatch"
+
+    if not any(_parse_pair_line(_resolved_stored_answer(row) or "") for row in matching_rows):
+        return "stored_answer_not_mapped_to_a_choice"
+    return "direct_decision_unresolved"
+
+
 def build_direct_analogy_decision(
     result: Optional[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
@@ -969,14 +1015,16 @@ def _recover_analogy_query_from_source_rows(
     if not parsed:
         return None
     stem, observed_options = parsed[0], parsed[1:]
-    candidates: List[Tuple[Dict[str, Any], List[Dict[str, str]]]] = []
-    option_sets = set()
+    candidates: Dict[
+        Tuple[Any, ...], List[Tuple[Dict[str, Any], List[Dict[str, str]]]]
+    ] = {}
     for row in source_rows or []:
         if (
             not isinstance(row, dict)
             or bool(row.get("incomplete"))
             or bool(row.get("needs_image"))
             or bool(row.get("source_review_needs_review"))
+            or bool(str(row.get("source_review_warning") or "").strip())
         ):
             continue
         source_stem = _parse_pair_line(row.get("question_text") or "")
@@ -987,32 +1035,54 @@ def _recover_analogy_query_from_source_rows(
         if len(option_pairs) < 2 or any(pair is None for pair in option_pairs):
             continue
         normalized_pairs = [pair for pair in option_pairs if pair is not None]
-        option_sets.add(tuple(sorted(pair["signature"] for pair in normalized_pairs)))
-        candidates.append((row, normalized_pairs))
+        option_set = tuple(sorted(pair["signature"] for pair in normalized_pairs))
+        candidates.setdefault(option_set, []).append((row, normalized_pairs))
 
-    # Consider every complete same-stem version before matching OCR's partial
-    # choices. A different saved option set makes reconstruction ambiguous.
-    if not candidates or len(option_sets) != 1:
+    if not candidates:
         return None
 
-    canonical_stem = _parse_pair_line(candidates[0][0].get("question_text") or "")
+    def contains_observed_choices(
+        canonical_options: List[Dict[str, str]],
+    ) -> bool:
+        if len(observed_options) > len(canonical_options):
+            return False
+        remaining = [pair["signature"] for pair in canonical_options]
+        for observed in observed_options:
+            try:
+                remaining.remove(observed["signature"])
+            except ValueError:
+                return False
+        return True
+
+    # Several source versions may share a stem but have different choices.
+    # OCR is allowed to select one version only when every recognized choice
+    # fits that version and exactly one distinct saved option set contains them.
+    matching_sets = [
+        option_set
+        for option_set, records in candidates.items()
+        if contains_observed_choices(records[0][1])
+    ]
+    if observed_options:
+        if len(matching_sets) != 1:
+            return None
+        selected_set = matching_sets[0]
+    else:
+        # With no readable choices, only a single complete source version is safe.
+        if len(candidates) != 1:
+            return None
+        selected_set = next(iter(candidates))
+
+    selected_records = candidates[selected_set]
+    canonical_row, canonical_options = selected_records[0]
+    canonical_stem = _parse_pair_line(canonical_row.get("question_text") or "")
     if not canonical_stem:
         return None
-    canonical_options = candidates[0][1]
-    if len(observed_options) > len(canonical_options):
-        return None
-    remaining = [pair["signature"] for pair in canonical_options]
-    for observed in observed_options:
-        try:
-            remaining.remove(observed["signature"])
-        except ValueError:
-            return None
 
     lines = [canonical_stem["display"]]
     for index, pair in enumerate(canonical_options):
         label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
         lines.append(f"{label}) {pair['display']}")
-    return "\n".join(lines), [item[0] for item in candidates]
+    return "\n".join(lines), [item[0] for item in selected_records]
 
 
 def search_verbal_analogy_evidence(

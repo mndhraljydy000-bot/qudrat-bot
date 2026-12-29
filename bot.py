@@ -50,6 +50,7 @@ from source_rag import (
 from verbal_knowledge import (
     build_verbal_analogy_context,
     build_direct_analogy_decision,
+    direct_analogy_unresolved_reason,
     format_analogy_section_lookup,
     format_direct_analogy_answer,
     search_verbal_analogy_evidence,
@@ -793,7 +794,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 f"errors={analogy_evidence.get('query_errors')}, "
                 f"exact_ids={exact_ids}, "
                 f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
-                f"decision={decision.get('status') if decision else 'unresolved'}."
+                f"decision={decision.get('status') if decision else 'unresolved'}, "
+                f"unresolved_reason={direct_analogy_unresolved_reason(analogy_evidence) if not decision else 'none'}."
             )
 
 
@@ -1141,7 +1143,8 @@ def handle_text(message):
                 f"errors={analogy_evidence.get('query_errors')}, "
                 f"exact_ids={exact_ids}, "
                 f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
-                f"decision={decision.get('status') if decision else 'unresolved'}."
+                f"decision={decision.get('status') if decision else 'unresolved'}, "
+                f"unresolved_reason={direct_analogy_unresolved_reason(analogy_evidence) if not decision else 'none'}."
             )
 
 
