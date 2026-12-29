@@ -822,9 +822,18 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             return
 
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
+        analogy_exact_rows = (
+            analogy_evidence.get("exact_rows", [])
+            if isinstance(analogy_evidence, dict) else []
+        )
+        source_review_rows = (
+            list(exact_source_rows or [])
+            + list(similar or [])
+            + list(analogy_exact_rows or [])
+        )
         source_review_blocks_direct_analogy = any(
             isinstance(row, dict) and bool(row.get("source_review_needs_review"))
-            for row in exact_source_rows
+            for row in source_review_rows
         )
         if (
             direct_analogy_answer
@@ -1158,9 +1167,18 @@ def handle_text(message):
             return
 
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
+        analogy_exact_rows = (
+            analogy_evidence.get("exact_rows", [])
+            if isinstance(analogy_evidence, dict) else []
+        )
+        source_review_rows = (
+            list(exact_source_rows or [])
+            + list(similar or [])
+            + list(analogy_exact_rows or [])
+        )
         source_review_blocks_direct_analogy = any(
             isinstance(row, dict) and bool(row.get("source_review_needs_review"))
-            for row in exact_source_rows
+            for row in source_review_rows
         )
         if (
             direct_analogy_answer
