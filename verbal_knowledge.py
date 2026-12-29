@@ -1196,16 +1196,16 @@ def _model_option_analysis(
         positive = not negative and bool(re.search(positive_pattern, remainder))
         status = "لا يطابق" if negative else "يطابق" if positive else None
         relation = re.sub(
-            r"[\\(\\[]?\\s*" + negative_pattern + r"\\s*[\\)\\]]?",
+            r"[\(\[]?\s*" + negative_pattern + r"\s*[\)\]]?",
             "",
             remainder,
         )
         relation = re.sub(
-            r"[\\(\\[]?\\s*" + positive_pattern + r"\\s*[\\)\\]]?",
+            r"[\(\[]?\s*" + positive_pattern + r"\s*[\)\]]?",
             "",
             relation,
         )
-        relation = re.sub(r"\\s+", " ", relation).strip(" :-—؛،.()[]")
+        relation = re.sub(r"\s+", " ", relation).strip(" :-—؛،.()[]")
 
         if option_index in output:
             duplicate_indexes.add(option_index)
@@ -1403,6 +1403,43 @@ def verbal_answer_consistency_diagnostics(
             and selected_index == unique_index
             and _option_label_for_pair(options[selected_index], selected_index) == label
         )
+    else:
+        nonmatching_labels = set()
+        matching_labels = set()
+        option_line_re = re.compile(
+            r"^\s*(?:الخيار\s+)?((?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]))\s*[).:：\-]\s*(.+)$"
+        )
+        negative_pattern = (
+            r"(?:لا\s+(?:يطابق|تطابق|يتطابق|ينطبق|يتوافق|يشبه|يماثل)|"
+            r"غير\s+(?:مطابق|متوافق|مماثل)|ليس\s+(?:مطابق|متوافق|مماثل)|"
+            r"مختلف(?:ة)?|لا\s+يناسب)"
+        )
+        positive_pattern = (
+            r"(?:يطابق|تطابق|يتطابق|ينطبق|يناسب|يتوافق|تتوافق|يشبه|يماثل|"
+            r"مطابق(?:ة)?|متوافق(?:ة)?|مماثل(?:ة)?|نفس\s+العلاقة)"
+        )
+        for line in text.splitlines():
+            option_match = option_line_re.match(line)
+            if not option_match:
+                continue
+            raw_label, description = option_match.groups()
+            option_label = _normalize_model_option_label(raw_label)
+            negative = bool(re.search(negative_pattern, description))
+            positive = not negative and bool(re.search(positive_pattern, description))
+            if negative:
+                nonmatching_labels.add(option_label)
+                matching_labels.discard(option_label)
+            elif positive:
+                matching_labels.add(option_label)
+        accepted = (
+            label not in nonmatching_labels
+            and len(matching_labels) == 1
+            and label in matching_labels
+        )
+        analysis = {
+            index: {"status": "يطابق" if option_label in matching_labels else "لا يطابق"}
+            for index, option_label in enumerate(sorted(matching_labels | nonmatching_labels))
+        }
     return {
         "has_final_answer_label": bool(selected),
         "answer_label": label,
