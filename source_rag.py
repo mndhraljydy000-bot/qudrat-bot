@@ -2292,10 +2292,11 @@ def resolve_exact_source_answer(
     query_text: str,
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
-    """Use a saved answer only for an exact question stem and, for MCQ, exact choices.
+    """Resolve a saved answer for an exact stem and matching choices.
 
-    Similar records are learning context only. They are never eligible to become a
-    database-direct answer.
+    Normal MCQs require the full option set. Ihab verbal records explicitly marked
+    incomplete only for missing distractors may use the guarded saved-option subset
+    path below. Similar records are never eligible for a database-direct answer.
     """
     query_stem = _source_query_stem(query_text)
     normalized_stem = _normalize_source_option(query_stem)
