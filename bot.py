@@ -822,7 +822,24 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             return
 
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
-        if direct_analogy_answer and should_use_direct_analogy_answer(instruction):
+        analogy_exact_rows = (
+            analogy_evidence.get("exact_rows", [])
+            if isinstance(analogy_evidence, dict) else []
+        )
+        source_review_rows = (
+            list(exact_source_rows or [])
+            + list(similar or [])
+            + list(analogy_exact_rows or [])
+        )
+        source_review_blocks_direct_analogy = any(
+            isinstance(row, dict) and bool(row.get("source_review_needs_review"))
+            for row in source_review_rows
+        )
+        if (
+            direct_analogy_answer
+            and should_use_direct_analogy_answer(instruction)
+            and not source_review_blocks_direct_analogy
+        ):
             sent_message = reply_safely(reply_message, direct_analogy_answer)
             answer_id = persist_answer_message(
                 reply_message,
@@ -836,7 +853,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             return
 
         exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
-        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+        if exact_source_answer and exact_source_answer.get("status") in {"conflict", "review_required"}:
             reply_safely(
                 reply_message,
                 format_exact_source_answer(exact_source_answer),
@@ -1150,7 +1167,24 @@ def handle_text(message):
             return
 
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
-        if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
+        analogy_exact_rows = (
+            analogy_evidence.get("exact_rows", [])
+            if isinstance(analogy_evidence, dict) else []
+        )
+        source_review_rows = (
+            list(exact_source_rows or [])
+            + list(similar or [])
+            + list(analogy_exact_rows or [])
+        )
+        source_review_blocks_direct_analogy = any(
+            isinstance(row, dict) and bool(row.get("source_review_needs_review"))
+            for row in source_review_rows
+        )
+        if (
+            direct_analogy_answer
+            and should_use_direct_analogy_answer(current_instruction)
+            and not source_review_blocks_direct_analogy
+        ):
             print("Text analogy resolved directly from matching source records; Gemini answer generation skipped.")
             sent_message = reply_safely(message, direct_analogy_answer)
             answer_id = persist_answer_message(
@@ -1165,7 +1199,7 @@ def handle_text(message):
             return
 
         exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
-        if exact_source_answer and exact_source_answer.get("status") == "conflict":
+        if exact_source_answer and exact_source_answer.get("status") in {"conflict", "review_required"}:
             reply_safely(message, format_exact_source_answer(exact_source_answer))
             return
         if exact_source_answer and exact_source_answer.get("status") == "supported":

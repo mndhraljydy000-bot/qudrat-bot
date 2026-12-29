@@ -1851,6 +1851,112 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
         self.assertNotIn("٤", format_exact_source_answer(result))
 
 
+    def test_verbal_incomplete_option_only_record_uses_saved_answer_and_explanation(self):
+        incomplete = {
+            "id": 9101,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع", "جود : شجاعة", "بؤس : يأس"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "missing_options",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\n"
+            "أ) ذائع : شائع\n"
+            "ب) جود : شجاعة\n"
+            "ج) بؤس : يأس\n"
+            "د) صفاء : نقاء"
+        )
+
+        result = resolve_exact_source_answer(query, [incomplete])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "أ")
+        self.assertEqual(result["option_text"], "ذائع : شائع")
+        self.assertEqual(result["explanation"], "العلاقة: ترادف")
+        self.assertTrue(result["partial_options_used"])
+        formatted = format_exact_source_answer(result)
+        self.assertIn("لم نفترض أي خيار غير محفوظ", formatted)
+        self.assertIn("العلاقة: ترادف", formatted)
+
+    def test_verbal_partial_record_can_use_a_single_saved_correct_choice(self):
+        incomplete = {
+            "id": 9102,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "بقية الخيارات غير ظاهرة في الصورة",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\n"
+            "أ) صفاء : نقاء\n"
+            "ب) ذائع : شائع\n"
+            "ج) جود : شجاعة\n"
+            "د) بؤس : يأس"
+        )
+
+        result = resolve_exact_source_answer(query, [incomplete])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "ذائع : شائع")
+        self.assertTrue(result["partial_options_used"])
+
+    def test_verbal_partial_record_is_rejected_when_saved_choices_do_not_match_current_question(self):
+        incomplete = {
+            "id": 9103,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع", "جود : شجاعة", "بؤس : يأس"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "missing_options",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\n"
+            "أ) ذائع : شائع\n"
+            "ب) صفاء : نقاء\n"
+            "ج) كريم : بخيل\n"
+            "د) طير : عش"
+        )
+
+        result = resolve_exact_source_answer(query, [incomplete])
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertNotIn("ذائع : شائع", format_exact_source_answer(result))
+
+    def test_verbal_record_with_missing_question_text_is_not_promoted_by_option_match(self):
+        incomplete = {
+            "id": 9104,
+            "source_code": "ihab_verbal",
+            "question_text": "حطام : هشيم",
+            "options": ["ذائع : شائع", "جود : شجاعة", "بؤس : يأس"],
+            "stored_answer": "ذائع : شائع",
+            "explanation": "العلاقة: ترادف",
+            "incomplete": True,
+            "incomplete_reason": "نص السؤال غير ظاهر بالكامل",
+            "needs_image": False,
+        }
+        query = (
+            "حطام : هشيم\n"
+            "أ) ذائع : شائع\n"
+            "ب) جود : شجاعة\n"
+            "ج) بؤس : يأس\n"
+            "د) صفاء : نقاء"
+        )
+
+        self.assertIsNone(resolve_exact_source_answer(query, [incomplete]))
+
+
 class IncompleteSourceContextSafetyTests(unittest.TestCase):
     def test_incomplete_record_does_not_expose_saved_answer_or_explanation(self):
         row = question(
@@ -2140,3 +2246,516 @@ class SourceContextMatchQualityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class VerbalPassageEvidenceTests(unittest.TestCase):
+    def test_exact_verbal_match_attaches_highlights_and_question_side_notes(self):
+        stem = "من خلال النص فإن صفة التروي تعتبر:"
+        raw = {
+            "passage": {
+                "id": "P1",
+                "title": "قطعة الرفق",
+                "text": "يمكن تنمية صفة الرفق بالتدريب والمحاولة.",
+                "highlighted_sentences": ["صفة الرفق يمكن تنميتها بالتدريب والمحاولة."],
+            },
+            "questions": [{
+                "question_text": stem,
+                "options": ["نادرة", "منتشرة", "مكتسبة", "مندثرة"],
+                "stored_answer": "ج",
+                "review_note": "هذه الملاحظة تخص السؤال نفسه.",
+                "needs_review": False,
+                "passage_id": "P1",
+            }],
+        }
+        row = question(
+            "ihab_verbal",
+            id=9201,
+            source_page_id=920,
+            question_text=stem,
+            options=[
+                {"label": "أ", "text": "نادرة"},
+                {"label": "ب", "text": "منتشرة"},
+                {"label": "ج", "text": "مكتسبة"},
+                {"label": "د", "text": "مندثرة"},
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_order=2,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 550,
+                    "title": "قطعة الرفق",
+                    "passage_text": "نص القطعة المحفوظ في جدول passages.",
+                    "source_page_id": 920,
+                    "display_order": 1,
+                }],
+                "source_pages": [{
+                    "id": 920,
+                    "raw_extraction": raw,
+                    "content_blocks": {
+                        "page_notes": ["ملاحظة جانبية بجانب السؤال الثاني تخص صفة التروي."]
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_text"], "نص القطعة المحفوظ في جدول passages.")
+        self.assertEqual(
+            attached["passage_highlights"],
+            ["صفة الرفق يمكن تنميتها بالتدريب والمحاولة."],
+        )
+        self.assertEqual(
+            attached["source_review_note"],
+            "هذه الملاحظة تخص السؤال نفسه.",
+        )
+        self.assertEqual(
+            attached["source_page_notes"],
+            ["ملاحظة جانبية بجانب السؤال الثاني تخص صفة التروي."],
+        )
+        context = build_source_context([attached])
+        self.assertIn("جمل معلّمة في نص القطعة بالمصدر", context)
+        self.assertIn("صفة الرفق يمكن تنميتها بالتدريب والمحاولة.", context)
+        self.assertIn("ملاحظة توضيحية مرتبطة بهذا السؤال", context)
+        self.assertIn("ملاحظة جانبية بجانب السؤال الثاني", context)
+
+    def test_question_review_note_marked_needs_review_blocks_direct_answer(self):
+        stem = "العدل : الميزان العلاقة: يمثله"
+        row = question(
+            "ihab_verbal",
+            id=9202,
+            source_page_id=921,
+            question_text=stem,
+            options=["المطرقة : القاضي", "السلام : الحمامة", "القوة : الشجاعة", "الليل : السواد"],
+            stored_answer="ب",
+            explanation=None,
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+            incomplete=False,
+            source_review_warning="العلامة البصرية غير حاسمة بين خيارين.",
+            source_review_needs_review=True,
+        )
+        query = (
+            stem + "\n"
+            "أ) المطرقة : القاضي\n"
+            "ب) السلام : الحمامة\n"
+            "ج) القوة : الشجاعة\n"
+            "د) الليل : السواد"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "review_required")
+        formatted = format_exact_source_answer(result)
+        self.assertIn("يحتاج مراجعة", formatted)
+        self.assertNotIn("الإجابة الصحيحة: ب)", formatted)
+
+    def test_question_side_note_is_not_attached_when_raw_choices_do_not_match(self):
+        stem = "سؤال له خيارات مختلفة"
+        row = question(
+            "ihab_verbal",
+            id=9203,
+            source_page_id=922,
+            question_text=stem,
+            options=["أول", "ثان", "ثالث", "رابع"],
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 922,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["أول", "ثان", "ثالث", "خيار مختلف"],
+                            "review_note": "ملاحظة تخص نسخة أخرى من السؤال.",
+                            "needs_review": False,
+                        }]
+                    },
+                    "content_blocks": {"page_notes": []},
+                }]
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertNotIn("source_review_note", attached)
+        self.assertNotIn("source_review_warning", attached)
+
+    def test_page_note_for_another_question_is_not_attached_even_if_words_overlap(self):
+        row = question(
+            "ihab_verbal",
+            id=9204,
+            source_page_id=923,
+            question_text="السؤال عن التروي والرفق.",
+            options=["التدريب", "السرعة", "العنف", "الإهمال"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_order=3,
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 923,
+                    "raw_extraction": {"questions": []},
+                    "content_blocks": {
+                        "page_notes": ["ملاحظة بجانب السؤال الثاني عن التروي والرفق."]
+                    },
+                }]
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertNotIn("source_page_notes", attached)
+
+    def test_reading_comprehension_without_saved_explanation_uses_passage_context(self):
+        stem = "ما الفكرة التي يؤكدها النص؟"
+        row = question(
+            "ihab_verbal",
+            id=9205,
+            question_text=stem,
+            options=["الرفق", "العنف", "التسرع", "الإهمال"],
+            stored_answer="أ",
+            explanation=None,
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text="يمكن تنمية الرفق بالتدريب، وله أثر جميل في العلاقات.",
+            passage_highlights=["يمكن تنمية الرفق بالتدريب."],
+            needs_image=False,
+            incomplete=False,
+        )
+        query = (
+            stem + "\n"
+            "أ) الرفق\n"
+            "ب) العنف\n"
+            "ج) التسرع\n"
+            "د) الإهمال"
+        )
+
+        self.assertIsNone(resolve_exact_source_answer(query, [row]))
+
+
+    def test_raw_question_needs_review_blocks_direct_answer_without_note_text(self):
+        stem = "العدل : الميزان العلاقة: يمثله"
+        row = question(
+            "ihab_verbal",
+            id=9206,
+            source_page_id=926,
+            question_text=stem,
+            options=[
+                "المطرقة : القاضي",
+                "السلام : الحمامة",
+                "القوة : الشجاعة",
+                "الليل : السواد",
+            ],
+            stored_answer="ب",
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+            incomplete=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 926,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": [
+                                "المطرقة : القاضي",
+                                "السلام : الحمامة",
+                                "القوة : الشجاعة",
+                                "الليل : السواد",
+                            ],
+                            "stored_answer": "ب",
+                            "review_note": None,
+                            "needs_review": True,
+                        }]
+                    },
+                    "content_blocks": {"page_notes": []},
+                }]
+            },
+        )
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+        query = (
+            stem + "\n"
+            "أ) المطرقة : القاضي\n"
+            "ب) السلام : الحمامة\n"
+            "ج) القوة : الشجاعة\n"
+            "د) الليل : السواد"
+        )
+
+        self.assertTrue(attached["source_review_needs_review"])
+        result = resolve_exact_source_answer(query, [attached])
+        self.assertEqual(result["status"], "review_required")
+        self.assertIn(
+            "معلّم في الاستخراج بأنه يحتاج مراجعة",
+            format_exact_source_answer(result),
+        )
+
+    def test_review_required_page_note_blocks_the_numbered_question(self):
+        stem = "سؤال واضح لكن توجد عبارة غير واضحة بجانبه"
+        row = question(
+            "ihab_verbal",
+            id=9207,
+            source_page_id=927,
+            question_text=stem,
+            options=["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+            category="verbal",
+            subcategory="contextual_error",
+            question_order=9,
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 927,
+                    "raw_extraction": {"questions": []},
+                    "content_blocks": {
+                        "page_notes": [
+                            "السؤال 9 يحتاج مراجعة بسبب العبارة غير الواضحة التي تظهر بعد نص السؤال."
+                        ]
+                    },
+                }]
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertTrue(attached["source_review_needs_review"])
+        self.assertIn("يحتاج مراجعة", attached["source_review_warning"])
+        self.assertNotIn("source_page_notes", attached)
+
+    def test_review_required_exact_duplicate_blocks_other_clean_direct_candidates(self):
+        stem = "سرب : طير"
+        options = [
+            "قبيلة : رجل",
+            "جماعة : قوم",
+            "إصبع : يد",
+            "شبل : أسد",
+        ]
+        clean = {
+            "id": 9208,
+            "source_code": "ihab_verbal",
+            "question_text": stem,
+            "options": options,
+            "stored_answer": "قبيلة : رجل",
+            "explanation": "العلاقة: مجموعة من",
+            "incomplete": False,
+            "needs_image": False,
+        }
+        flagged = dict(
+            clean,
+            id=9209,
+            source_review_needs_review=True,
+            source_review_warning="يوجد تعارض غير محسوم في المصدر.",
+        )
+        query = (
+            stem + "\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد\n"
+            "د) شبل : أسد"
+        )
+
+        result = resolve_exact_source_answer(query, [clean, flagged])
+
+        self.assertEqual(result["status"], "review_required")
+
+
+    def test_multi_passage_page_uses_only_the_question_linked_passage(self):
+        stem = "يفهم من النص الثاني:"
+        row = question(
+            "ihab_verbal",
+            id=9301,
+            source_page_id=930,
+            question_text=stem,
+            options=[
+                {"label": "أ", "text": "خيار أول"},
+                {"label": "ب", "text": "خيار ثان"},
+                {"label": "ج", "text": "خيار ثالث"},
+                {"label": "د", "text": "خيار رابع"},
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=902,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [
+                    {
+                        "id": 901,
+                        "title": "القطعة الأولى",
+                        "passage_text": "النص الخاص بالقطعة الأولى.",
+                        "source_page_id": 930,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 902,
+                        "title": "القطعة الثانية",
+                        "passage_text": "النص الخاص بالقطعة الثانية.",
+                        "source_page_id": 930,
+                        "display_order": 2,
+                    },
+                ],
+                "source_pages": [{
+                    "id": 930,
+                    "raw_extraction": {
+                        "passages": [
+                            {
+                                "id": "P1",
+                                "source_order": 1,
+                                "text": "نص القطعة الأولى.",
+                                "highlighted_sentences": ["قرينة من القطعة الأولى."],
+                            },
+                            {
+                                "id": "P2",
+                                "source_order": 2,
+                                "text": "نص القطعة الثانية.",
+                                "highlighted_sentences": ["قرينة من القطعة الثانية."],
+                            },
+                        ],
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+                            "passage_id": None,
+                        }],
+                    },
+                    "content_blocks": {"page_notes": []},
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_text"], "النص الخاص بالقطعة الثانية.")
+        self.assertEqual(
+            attached["passage_highlights"],
+            ["قرينة من القطعة الثانية."],
+        )
+        self.assertNotIn("قرينة من القطعة الأولى.", build_source_context([attached]))
+        self.assertIn("قرينة من القطعة الثانية.", build_source_context([attached]))
+
+    def test_ambiguous_multi_passage_page_does_not_attach_all_passages(self):
+        stem = "يفهم من النص:"
+        row = question(
+            "ihab_verbal",
+            id=9302,
+            source_page_id=931,
+            question_text=stem,
+            options=["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=None,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [
+                    {
+                        "id": 903,
+                        "title": "الأولى",
+                        "passage_text": "نص أول غير مرتبط.",
+                        "source_page_id": 931,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 904,
+                        "title": "الثانية",
+                        "passage_text": "نص ثان غير مرتبط.",
+                        "source_page_id": 931,
+                        "display_order": 2,
+                    },
+                ],
+                "source_pages": [{
+                    "id": 931,
+                    "raw_extraction": {
+                        "passages": [
+                            {"id": "P1", "source_order": 1, "text": "نص أول غير مرتبط."},
+                            {"id": "P2", "source_order": 2, "text": "نص ثان غير مرتبط."},
+                        ],
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+                        }],
+                    },
+                    "content_blocks": {"page_notes": []},
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertIsNone(attached["passage_text"])
+        self.assertNotIn("passage_highlights", attached)
+
+    def test_review_required_note_on_linked_passage_blocks_direct_answer(self):
+        stem = "ماذا يفهم من القطعة؟"
+        row = question(
+            "ihab_verbal",
+            id=9303,
+            source_page_id=932,
+            question_text=stem,
+            options=["أول", "ثان", "ثالث", "رابع"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=905,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 905,
+                    "title": "قطعة غير مكتملة",
+                    "passage_text": "نص يحتوي على جزء مفقود.",
+                    "source_page_id": 932,
+                    "display_order": 1,
+                }],
+                "source_pages": [{
+                    "id": 932,
+                    "raw_extraction": {
+                        "passages": [{
+                            "id": "P1",
+                            "source_order": 1,
+                            "text": "نص يحتوي على جزء مفقود.",
+                            "review_note": "القطعة تحتوي على أجزاء مفقودة كما هو موضح بين القوسين.",
+                            "needs_review": True,
+                            "highlighted_sentences": [],
+                        }],
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["أول", "ثان", "ثالث", "رابع"],
+                            "passage_id": None,
+                        }],
+                    },
+                    "content_blocks": {"page_notes": []},
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertTrue(attached["source_review_needs_review"])
+        self.assertIn("أجزاء مفقودة", attached["source_review_warning"])

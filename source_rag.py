@@ -1114,121 +1114,465 @@ def search_source_questions(
     return list(non_verbal_rows.values())[:safe_count]
 
 
-def _extract_page_passage_text(raw_extraction: Any) -> Optional[str]:
-    """Extract passage text from the page-level JSON when no passage row exists."""
+def _coerce_page_extraction(raw_extraction: Any) -> Optional[Dict[str, Any]]:
+    """Parse a source page extraction without assuming its legacy or current shape."""
     raw = raw_extraction
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
         except (TypeError, ValueError):
             return None
-    if not isinstance(raw, dict):
-        return None
+    return raw if isinstance(raw, dict) else None
 
-    texts: List[str] = []
-    passage = raw.get("passage")
-    if isinstance(passage, dict) and isinstance(passage.get("text"), str):
-        texts.append(passage["text"].strip())
+
+def _source_page_passage_records(raw_extraction: Any) -> List[Dict[str, Any]]:
+    """Return structured passage records, preserving highlighted source sentences."""
+    raw = _coerce_page_extraction(raw_extraction)
+    if not raw:
+        return []
 
     passages = raw.get("passages")
-    if isinstance(passages, list):
-        for item in passages:
-            if isinstance(item, dict) and isinstance(item.get("text"), str):
-                texts.append(item["text"].strip())
-            elif isinstance(item, str):
-                texts.append(item.strip())
+    if isinstance(passages, list) and passages:
+        records = []
+        for index, item in enumerate(passages, start=1):
+            if isinstance(item, dict):
+                records.append(dict(item))
+            elif isinstance(item, str) and item.strip():
+                records.append({
+                    "text": item.strip(),
+                    "source_order": index,
+                    "highlighted_sentences": [],
+                })
+        return records
 
-    unique = list(dict.fromkeys(text for text in texts if text))
+    passage = raw.get("passage")
+    if isinstance(passage, dict):
+        return [dict(passage)]
+    if isinstance(passage, str) and passage.strip():
+        return [{"text": passage.strip(), "highlighted_sentences": []}]
+    return []
+
+
+def _extract_page_passage_text(raw_extraction: Any) -> Optional[str]:
+    """Extract passage text from the page-level JSON when no passage row exists."""
+    records = _source_page_passage_records(raw_extraction)
+    texts = [
+        str(item.get("text") or "").strip()
+        for item in records
+        if str(item.get("text") or "").strip()
+    ]
+    unique = list(dict.fromkeys(texts))
     return "\n\n".join(unique) if unique else None
 
+
+def _raw_verbal_question_for_row(
+    raw_extraction: Any,
+    row: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Find one exact source-page question before attaching its side notes."""
+    raw = _coerce_page_extraction(raw_extraction)
+    raw_questions = raw.get("questions") if raw else None
+    if not isinstance(raw_questions, list):
+        return None
+
+    row_stem = _normalize_arabic_search_text(row.get("question_text"))
+    row_options = _normalize_option_signature(row.get("options"))
+    if not row_stem and not row_options:
+        return None
+
+    matches = []
+    for item in raw_questions:
+        if not isinstance(item, dict):
+            continue
+        source_stem = _normalize_arabic_search_text(item.get("question_text"))
+        if row_stem:
+            if source_stem != row_stem:
+                continue
+        elif source_stem:
+            continue
+
+        source_options = _normalize_option_signature(item.get("options"))
+        if row_options != source_options:
+            continue
+        matches.append(item)
+
+    return matches[0] if len(matches) == 1 else None
+
+
+_PAGE_NOTE_ORDINALS = {
+    "الاول": 1,
+    "الاولى": 1,
+    "الثاني": 2,
+    "الثانية": 2,
+    "الثالث": 3,
+    "الثالثة": 3,
+    "الرابع": 4,
+    "الرابعة": 4,
+    "الخامس": 5,
+    "الخامسة": 5,
+    "السادس": 6,
+    "السادسة": 6,
+    "السابع": 7,
+    "السابعة": 7,
+    "الثامن": 8,
+    "الثامنة": 8,
+    "التاسع": 9,
+    "التاسعة": 9,
+    "العاشر": 10,
+    "العاشرة": 10,
+}
+
+
+def _page_note_texts(value: Any) -> List[str]:
+    """Normalize page-note containers while ignoring empty/administrative values."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return []
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, list):
+                value = parsed
+            else:
+                value = [stripped]
+        except (TypeError, ValueError):
+            value = [stripped]
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(
+        str(item).strip()
+        for item in value
+        if isinstance(item, str) and item.strip()
+    ))
+
+
+def _page_note_matches_question(note: str, row: Dict[str, Any]) -> bool:
+    """Attach a page note only when it names this question or overlaps its content."""
+    normalized_note = _normalize_arabic_search_text(note)
+    if not normalized_note:
+        return False
+
+    order = row.get("question_order")
+    try:
+        order = int(order) if order is not None else None
+    except (TypeError, ValueError):
+        order = None
+
+    if order is not None:
+        numeric_match = re.search(
+            r"(?:السؤال|سؤال)\s*(?:رقم\s*)?([0-9٠-٩۰-۹]{1,2})",
+            note,
+        )
+        if numeric_match:
+            digits = numeric_match.group(1).translate(
+                str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+            )
+            try:
+                return int(digits) == order
+            except ValueError:
+                return False
+
+        ordinal_match = re.search(
+            r"(?:السؤال|سؤال)\s+(الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?)",
+            normalized_note,
+        )
+        if ordinal_match:
+            return _PAGE_NOTE_ORDINALS.get(ordinal_match.group(1)) == order
+
+    option_values = _source_option_texts(row.get("options"), min_count=1)
+    row_text = " ".join([str(row.get("question_text") or ""), *option_values])
+    normalized_row = _normalize_arabic_search_text(row_text)
+    if normalized_note in normalized_row or normalized_row in normalized_note:
+        return True
+
+    note_tokens = set(_informative_tokens(note))
+    row_tokens = set(_informative_tokens(row_text))
+    overlap = note_tokens & row_tokens
+    if len(overlap) < 2 or not row_tokens:
+        return False
+    note_precision = len(overlap) / max(1, len(note_tokens))
+    question_coverage = len(overlap) / len(row_tokens)
+    return note_precision >= 0.5 or question_coverage >= 0.65
+
+
+def _is_page_note_review_warning(note: Any) -> bool:
+    """Identify source-page notes that signal uncertainty rather than explain an answer."""
+    normalized = _normalize_arabic_search_text(note)
+    warning_markers = (
+        "يحتاج مراجعة",
+        "تحتاج مراجعة",
+        "جاري التاكد",
+        "غير واضح",
+        "غير مفهوم",
+        "غير محسوم",
+        "تعارض",
+        "لا توجد اجابه",
+        "لا توجد اجابه مؤكده",
+        "الخيارين",
+        "الخياران",
+        "صيغتان",
+        "الحاله الاولي",
+        "الحاله الثانيه",
+        "الرجوع للنص",
+        "الرجوع للصيغ",
+        "يلزم التحقق",
+        "يحتاج التحقق",
+    )
+    return any(marker in normalized for marker in warning_markers)
+
+
+def _passage_records_for_question(
+    raw_extraction: Any,
+    raw_question: Optional[Dict[str, Any]],
+    passage_order: Any = None,
+) -> List[Dict[str, Any]]:
+    """Return only a uniquely linked passage, never every passage on a multi-passage page."""
+    records = _source_page_passage_records(raw_extraction)
+    if not records:
+        return []
+
+    linked_id = raw_question.get("passage_id") if isinstance(raw_question, dict) else None
+    if linked_id is not None:
+        matched = [
+            item for item in records
+            if item.get("id") is not None and str(item.get("id")) == str(linked_id)
+        ]
+        if len(matched) == 1:
+            return matched
+
+    if passage_order is not None:
+        try:
+            order = int(passage_order)
+        except (TypeError, ValueError):
+            order = None
+        if order is not None:
+            ordered_matches = []
+            for item in records:
+                try:
+                    item_order = int(item.get("source_order"))
+                except (TypeError, ValueError):
+                    continue
+                if item_order == order:
+                    ordered_matches.append(item)
+            if len(ordered_matches) == 1:
+                return ordered_matches
+
+    # Legacy rows without a passage link are safe only when the page has one passage.
+    return records if len(records) == 1 else []
 
 def _attach_verbal_page_passages(
     supabase_client: Any,
     rows: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Attach the source-page passage to reading-comprehension questions."""
+    """Attach exact question notes and passage evidence from the same source page."""
     targets = [
         row for row in rows
         if isinstance(row, dict)
         and row.get("source_code") == "ihab_verbal"
-        and row.get("subcategory") == "reading_comprehension"
         and row.get("source_page_id") is not None
-        and not row.get("passage_text")
     ]
     if not targets or not callable(getattr(supabase_client, "table", None)):
         return rows
 
+    reading_targets = [
+        row for row in targets
+        if (
+            row.get("subcategory") == "reading_comprehension"
+            or _verbal_subcategory_from_type(row.get("verbal_type")) == "reading_comprehension"
+        )
+    ]
+    reading_target_ids = {id(row) for row in reading_targets}
     page_ids = list(dict.fromkeys(row["source_page_id"] for row in targets))
     passages_by_page: Dict[Any, List[Dict[str, Any]]] = {}
-    try:
-        response = (
-            supabase_client.table("passages")
-            .select("id,title,passage_text,source_page_id,display_order")
-            .in_("source_page_id", page_ids)
-            .order("display_order")
-            .execute()
-        )
-        data = getattr(response, "data", None)
-        for passage in data if isinstance(data, list) else []:
-            if isinstance(passage, dict) and passage.get("passage_text"):
-                passages_by_page.setdefault(passage.get("source_page_id"), []).append(passage)
-    except Exception as exc:
-        logger.warning("Verbal same-page passage lookup failed (%s)", type(exc).__name__)
 
-    missing_pages = [page_id for page_id in page_ids if page_id not in passages_by_page]
-    raw_by_page: Dict[Any, str] = {}
-    if missing_pages:
+    pages_needing_passage = list(dict.fromkeys(
+        row["source_page_id"] for row in reading_targets
+    ))
+    if pages_needing_passage:
         try:
             response = (
-                supabase_client.table("source_pages")
-                .select("id,raw_extraction")
-                .in_("id", missing_pages)
+                supabase_client.table("passages")
+                .select("id,title,passage_text,source_page_id,display_order")
+                .in_("source_page_id", pages_needing_passage)
+                .order("display_order")
                 .execute()
             )
             data = getattr(response, "data", None)
-            for page in data if isinstance(data, list) else []:
-                if isinstance(page, dict):
-                    text = _extract_page_passage_text(page.get("raw_extraction"))
-                    if text:
-                        raw_by_page[page.get("id")] = text
+            for passage in data if isinstance(data, list) else []:
+                if isinstance(passage, dict) and passage.get("passage_text"):
+                    passages_by_page.setdefault(passage.get("source_page_id"), []).append(passage)
         except Exception as exc:
-            logger.warning("Verbal page-extraction lookup failed (%s)", type(exc).__name__)
+            logger.warning("Verbal same-page passage lookup failed (%s)", type(exc).__name__)
+
+    raw_pages: Dict[Any, Dict[str, Any]] = {}
+    try:
+        response = (
+            supabase_client.table("source_pages")
+            .select("id,raw_extraction,content_blocks")
+            .in_("id", page_ids)
+            .execute()
+        )
+        data = getattr(response, "data", None)
+        raw_pages = {
+            item.get("id"): item
+            for item in (data if isinstance(data, list) else [])
+            if isinstance(item, dict) and item.get("id") is not None
+        }
+    except Exception as exc:
+        logger.warning("Verbal page-extraction lookup failed (%s)", type(exc).__name__)
 
     for row in targets:
         page_id = row.get("source_page_id")
-        passages = passages_by_page.get(page_id, [])
-        if passages:
-            passage_text = "\n\n".join(
-                str(item["passage_text"]).strip()
-                for item in passages
-                if str(item.get("passage_text") or "").strip()
+        page = raw_pages.get(page_id, {})
+        raw = page.get("raw_extraction")
+        raw_question = _raw_verbal_question_for_row(raw, row)
+
+        # Per-question side notes are useful only after exact stem + ordered-choice matching.
+        if raw_question is not None:
+            source_note = str(raw_question.get("review_note") or "").strip()
+            if bool(raw_question.get("needs_review")):
+                row["source_review_warning"] = (
+                    source_note or "السجل معلّم في الاستخراج بأنه يحتاج مراجعة."
+                )
+                row["source_review_needs_review"] = True
+            elif source_note:
+                row["source_review_note"] = source_note
+                row["source_review_needs_review"] = False
+
+        content_blocks = page.get("content_blocks")
+        content_notes = (
+            content_blocks.get("page_notes")
+            if isinstance(content_blocks, dict)
+            else None
+        )
+        raw_page_notes = raw.get("page_notes") if isinstance(raw, dict) else None
+        note_candidates = list(dict.fromkeys(
+            _page_note_texts(content_notes) + _page_note_texts(raw_page_notes)
+        ))
+        relevant_page_notes = [
+            note for note in note_candidates
+            if (
+                _page_note_matches_question(note, row)
+                and not _is_page_note_review_warning(note)
             )
+        ]
+        relevant_review_warnings = [
+            note for note in note_candidates
+            if (
+                _page_note_matches_question(note, row)
+                and _is_page_note_review_warning(note)
+            )
+        ]
+        if relevant_page_notes:
+            row["source_page_notes"] = relevant_page_notes
+        if relevant_review_warnings:
+            row["source_review_needs_review"] = True
+            existing_warning = str(row.get("source_review_warning") or "").strip()
+            combined_warnings = [existing_warning] if existing_warning else []
+            combined_warnings.extend(relevant_review_warnings)
+            row["source_review_warning"] = " | ".join(dict.fromkeys(combined_warnings))
+
+        if id(row) not in reading_target_ids:
+            continue
+
+        page_passages = passages_by_page.get(page_id, [])
+        linked_passage = next(
+            (
+                item for item in page_passages
+                if row.get("passage_id") is not None
+                and str(item.get("id")) == str(row.get("passage_id"))
+            ),
+            None,
+        )
+        raw_linked_passages = _passage_records_for_question(raw, raw_question)
+        passage_order = (
+            linked_passage.get("display_order")
+            if linked_passage is not None
+            else (
+                raw_linked_passages[0].get("source_order")
+                if len(raw_linked_passages) == 1
+                else None
+            )
+        )
+        if linked_passage is None and passage_order is not None:
+            linked_passage = next(
+                (
+                    item for item in page_passages
+                    if item.get("display_order") is not None
+                    and str(item.get("display_order")) == str(passage_order)
+                ),
+                None,
+            )
+        if linked_passage is None and len(page_passages) == 1:
+            linked_passage = page_passages[0]
+            passage_order = linked_passage.get("display_order")
+
+        selected_raw_passages = _passage_records_for_question(
+            raw,
+            raw_question,
+            passage_order=passage_order,
+        )
+        highlights = []
+        evidence_records = []
+        for item in selected_raw_passages:
+            item_highlights = [
+                str(value).strip()
+                for value in (item.get("highlighted_sentences") or [])
+                if isinstance(value, str) and value.strip()
+            ] if isinstance(item.get("highlighted_sentences"), list) else []
+            for value in item_highlights:
+                if value not in highlights:
+                    highlights.append(value)
+            text_value = str(item.get("text") or "").strip()
+            passage_note = str(item.get("review_note") or "").strip()
+            passage_needs_review = (
+                item.get("needs_review") is True
+                or str(item.get("needs_review") or "").strip().casefold()
+                in {"true", "1", "yes"}
+            )
+            if passage_note:
+                if passage_needs_review:
+                    row["source_review_needs_review"] = True
+                    existing_warning = str(row.get("source_review_warning") or "").strip()
+                    row["source_review_warning"] = " | ".join(
+                        dict.fromkeys(
+                            value for value in (existing_warning, passage_note) if value
+                        )
+                    )
+                else:
+                    existing_passage_notes = list(row.get("source_passage_notes") or [])
+                    if passage_note not in existing_passage_notes:
+                        existing_passage_notes.append(passage_note)
+                    row["source_passage_notes"] = existing_passage_notes
+            if text_value or item_highlights or passage_note:
+                evidence_records.append({
+                    "title": str(item.get("title") or "").strip() or None,
+                    "highlighted_sentences": item_highlights,
+                    "source_note": passage_note or None,
+                    "needs_review": passage_needs_review,
+                })
+        if highlights:
+            row["passage_highlights"] = highlights
+        if evidence_records:
+            row["passage_evidence"] = evidence_records
+
+        # The passage table remains the preferred full-text source. Raw extraction
+        # is still read above so its highlights are not lost when a passage row exists.
+        if linked_passage is not None and not row.get("passage_text"):
+            passage_text = str(linked_passage.get("passage_text") or "").strip()
             if passage_text:
                 row["passage_text"] = passage_text
-                passage_ids = [
-                    item.get("id") for item in passages if item.get("id") is not None
-                ]
-                row["passage_ids"] = passage_ids
-                # Only expose a singular ID when the page has exactly one passage.
-                # Multi-passage pages are kept as page-level context, not a false FK.
-                if len(passages) == 1:
-                    row["passage_id"] = passage_ids[0] if passage_ids else None
-                else:
-                    row["passage_id"] = None
-                row["passage_title"] = (
-                    str(passages[0].get("title")).strip()
-                    if len(passages) == 1 and passages[0].get("title")
-                    else "نصوص القطع الموجودة في صفحة السؤال نفسها"
-                    if len(passages) > 1
-                    else row.get("passage_title")
-                )
+                row["passage_id"] = linked_passage.get("id")
+                row["passage_ids"] = [linked_passage.get("id")] if linked_passage.get("id") is not None else []
+                row["passage_title"] = linked_passage.get("title") or row.get("passage_title")
                 row["match_origin"] = "same_source_page_passage"
-        elif raw_by_page.get(page_id):
-            row["passage_text"] = raw_by_page[page_id]
-            row["match_origin"] = "source_page_raw_passage"
+        elif not row.get("passage_text") and len(selected_raw_passages) == 1:
+            fallback_text = str(selected_raw_passages[0].get("text") or "").strip()
+            if fallback_text:
+                row["passage_text"] = fallback_text
+                row["match_origin"] = "source_page_raw_passage"
 
     return rows
-
 
 def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
     """Map source labels only when they unambiguously name one question family."""
@@ -1977,7 +2321,7 @@ def _parse_query_option_lines(query_text: str) -> List[Tuple[str, str]]:
     return parsed if len(parsed) >= 2 else []
 
 
-def _source_option_texts(options: Any) -> List[str]:
+def _source_option_texts(options: Any, *, min_count: int = 2) -> List[str]:
     if isinstance(options, str):
         try:
             import json
@@ -1986,7 +2330,7 @@ def _source_option_texts(options: Any) -> List[str]:
                 options = decoded
         except (ValueError, TypeError):
             return []
-    if not isinstance(options, list) or len(options) < 2:
+    if not isinstance(options, list) or len(options) < max(1, int(min_count)):
         return []
     values = []
     for option in options:
@@ -2001,7 +2345,9 @@ def _source_option_texts(options: Any) -> List[str]:
     return values
 
 
-def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
+def _resolve_saved_option_answer(
+    row: Dict[str, Any], *, allow_partial: bool = False
+) -> Optional[str]:
     """Map a saved label or exact option text to the actual saved option text."""
     answer = str(row.get("stored_answer") or "").strip()
     if not answer:
@@ -2021,7 +2367,9 @@ def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
     normalized_answer = _normalize_source_option(answer)
     answer_without_label = _strip_option_label(answer)
     answer_text_key = _normalize_source_option(answer_without_label)
-    option_texts = _source_option_texts(raw_options)
+    option_texts = _source_option_texts(
+        raw_options, min_count=1 if allow_partial else 2
+    )
     if not option_texts:
         return None
 
@@ -2061,6 +2409,93 @@ def _resolve_saved_option_answer(row: Dict[str, Any]) -> Optional[str]:
         if _normalize_source_option(option) == normalized_answer
     ]
     return matches[0] if len(matches) == 1 else None
+
+
+def _is_option_only_incomplete_verbal_row(row: Dict[str, Any]) -> bool:
+    """Allow only verbal rows whose recorded defect is missing distractor choices."""
+    if (
+        row.get("source_code") != "ihab_verbal"
+        or not bool(row.get("incomplete"))
+        or bool(row.get("needs_image"))
+        or not str(row.get("question_text") or "").strip()
+    ):
+        return False
+
+    reason = str(row.get("incomplete_reason") or "").strip().casefold()
+    if reason == "missing_options":
+        return True
+    if not reason or not re.search(r"(?:خيارات?|الخيار|options?)", reason):
+        return False
+
+    # Do not promote records whose stem, wording, or reading context is itself
+    # reported as missing, even when the reason also mentions visible choices.
+    unsafe_markers = (
+        r"نص\s*السؤال",
+        r"لا\s*يوجد\s*نص",
+        r"السؤال\s*(?:غير\s*ظاهر|غير\s*واضح)",
+        r"السياق",
+        r"صياغة",
+        r"غير\s*مكتمل\s*الصيغة",
+        r"missing[_\s-]*question",
+        r"question\s+text",
+    )
+    if any(re.search(pattern, reason) for pattern in unsafe_markers):
+        return False
+    if re.search(r"(?:خيارات\s*فقط|options\s*only)", reason) and re.search(
+        r"(?:بدون|without)", reason
+    ):
+        return False
+    return True
+
+
+def _match_partial_verbal_source_answer(
+    row: Dict[str, Any],
+    query_options: List[Tuple[str, str]],
+) -> Optional[Dict[str, str]]:
+    """Map a saved answer from a partial verbal choice set to one current OCR choice.
+
+    Every choice retained in the source record must also be present exactly once in
+    the student's visible choice list, and the saved answer must map uniquely in
+    both lists. Missing distractors are tolerated; changed or ambiguous choices are not.
+    """
+    if not query_options or not _is_option_only_incomplete_verbal_row(row):
+        return None
+
+    source_options = _source_option_texts(row.get("options"), min_count=1)
+    if not source_options:
+        return None
+    source_keys = [_normalize_source_option(value) for value in source_options]
+    if any(not key for key in source_keys) or len(set(source_keys)) != len(source_keys):
+        return None
+
+    answer_text = _resolve_saved_option_answer(row, allow_partial=True)
+    if not answer_text:
+        return None
+    answer_key = _normalize_source_option(answer_text)
+    if sum(key == answer_key for key in source_keys) != 1:
+        return None
+
+    current_answer_matches = [
+        (label, option_text)
+        for label, option_text in query_options
+        if _normalize_source_option(option_text) == answer_key
+    ]
+    if len(current_answer_matches) != 1:
+        return None
+
+    # Treat the database's choices as a known subset, not as a complete set.
+    # This guards against using an answer from a different version of the stem.
+    for source_key in source_keys:
+        current_matches = [
+            option_text
+            for _, option_text in query_options
+            if _normalize_source_option(option_text) == source_key
+        ]
+        if len(current_matches) != 1:
+            return None
+
+    current_label, _ = current_answer_matches[0]
+    return {"answer_text": answer_text, "current_label": current_label}
 
 
 
@@ -2189,7 +2624,7 @@ def search_exact_source_questions(
                 "retrieval_evidence_count": 1,
             })
             results.append(merged)
-        return results[:safe_count]
+        return _attach_verbal_source_metadata(supabase_client, results[:safe_count])
     except Exception as exc:
         logger.warning(
             "Exact source question lookup unavailable (%s)", type(exc).__name__
@@ -2201,10 +2636,11 @@ def resolve_exact_source_answer(
     query_text: str,
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
-    """Use a saved answer only for an exact question stem and, for MCQ, exact choices.
+    """Resolve a saved answer for an exact stem and matching choices.
 
-    Similar records are learning context only. They are never eligible to become a
-    database-direct answer.
+    Normal MCQs require the full option set. Ihab verbal records explicitly marked
+    incomplete only for missing distractors may use the guarded saved-option subset
+    path below. Similar records are never eligible for a database-direct answer.
     """
     query_stem = _source_query_stem(query_text)
     normalized_stem = _normalize_source_option(query_stem)
@@ -2221,6 +2657,7 @@ def resolve_exact_source_answer(
     candidates = []
     incomplete_candidates = []
     image_required_candidates = []
+    review_required_candidates = []
     for row in retrieved_rows or []:
         if not isinstance(row, dict):
             continue
@@ -2233,9 +2670,33 @@ def resolve_exact_source_answer(
         if not row_stem or row_stem != normalized_stem:
             continue
 
+        if row.get("source_code") == "ihab_verbal" and row.get("source_review_needs_review"):
+            review_required_candidates.append(row)
+            continue
+
+        # A narrowly-scoped exception for the user's verbal corpus: a row may
+        # be answer-usable even when some distractors were not extracted, provided
+        # its exact stem and every saved choice match the current question, and
+        # its saved answer maps uniquely to one visible choice.
+        if bool(row.get("incomplete")) and _is_option_only_incomplete_verbal_row(row):
+            if bool(row.get("needs_image")):
+                image_required_candidates.append(row)
+                continue
+            partial_match = _match_partial_verbal_source_answer(row, query_options)
+            if partial_match is None:
+                incomplete_candidates.append(row)
+                continue
+            candidates.append({
+                "row": row,
+                "answer_text": partial_match["answer_text"],
+                "current_label": partial_match["current_label"],
+                "partial_options": True,
+            })
+            continue
+
         source_options = _source_option_texts(row.get("options"))
         if query_options:
-            # An MCQ is exact only when every choice matches, including duplicates.
+            # A normal MCQ is direct only when every choice matches, including duplicates.
             if not source_options:
                 continue
             if sorted(_normalize_source_option(text) for text in source_options) != query_option_keys:
@@ -2249,6 +2710,17 @@ def resolve_exact_source_answer(
             continue
         if bool(row.get("needs_image")):
             image_required_candidates.append(row)
+            continue
+
+        # Reading-comprehension answers without a saved explanation should reach
+        # Gemini with the exact passage and its highlighted evidence, rather than
+        # returning only a bare answer from the direct-answer shortcut.
+        if (
+            row.get("source_code") == "ihab_verbal"
+            and row.get("subcategory") == "reading_comprehension"
+            and not str(row.get("explanation") or "").strip()
+            and (row.get("passage_text") or row.get("passage_highlights"))
+        ):
             continue
 
         if query_options:
@@ -2276,6 +2748,17 @@ def resolve_exact_source_answer(
                 "answer_text": answer_text,
                 "current_label": None,
             })
+
+    if review_required_candidates:
+        return {
+            "status": "review_required",
+            "record_ids": [row.get("id") for row in review_required_candidates],
+            "review_notes": [
+                str(row.get("source_review_warning") or "").strip()
+                for row in review_required_candidates
+                if str(row.get("source_review_warning") or "").strip()
+            ],
+        }
 
     if not candidates:
         if incomplete_candidates:
@@ -2336,6 +2819,25 @@ def resolve_exact_source_answer(
             for item in winning_candidates
             if item["row"].get("source_code")
         }),
+        "partial_options_used": any(
+            bool(item.get("partial_options")) for item in winning_candidates
+        ),
+        "partial_option_record_ids": [
+            item["row"].get("id")
+            for item in winning_candidates
+            if item.get("partial_options")
+        ],
+        "source_review_notes": list(dict.fromkeys(
+            str(item["row"].get("source_review_note") or "").strip()
+            for item in winning_candidates
+            if str(item["row"].get("source_review_note") or "").strip()
+        )),
+        "source_page_notes": list(dict.fromkeys(
+            note
+            for item in winning_candidates
+            for note in (item["row"].get("source_page_notes") or [])
+            if isinstance(note, str) and note.strip()
+        )),
     }
 
 
@@ -2357,6 +2859,13 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
             "وجدت سجلًا مطابقًا، لكنه يعتمد على صورة أو رسم في المصدر. "
             "لا تكفي البيانات النصية لاعتماد إجابته."
         )
+    if status == "review_required":
+        note = "\n".join(result.get("review_notes") or [])
+        return (
+            "وجدت سجلًا مطابقًا، لكن ملاحظة مراجعة المصدر تشير إلى أن السؤال يحتاج مراجعة؛ "
+            "لذلك لن أعتمد الإجابة المسجلة وحدها."
+            + ("\n\nتنبيه المصدر: " + note if note else "")
+        )
     label = str(result.get("label") or "").strip()
     option_text = str(result.get("option_text") or "").strip()
     answer_line = (
@@ -2368,10 +2877,32 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
             else f"الإجابة الصحيحة: {option_text}"
         )
     )
+    partial_note = ""
+    if result.get("partial_options_used"):
+        partial_note = (
+            "\n\nملاحظة: سجل اللفظي يحفظ مجموعة خيارات جزئية، لكن جميع الخيارات "
+            "المحفوظة فيه تطابقت مع السؤال الحالي، والإجابة المسجلة طابقت خيارًا واحدًا "
+            "بوضوح. لم نفترض أي خيار غير محفوظ."
+        )
     explanation = str(result.get("explanation") or "").strip()
+    source_notes = list(result.get("source_review_notes") or [])
+    page_notes = list(result.get("source_page_notes") or [])
+    note_text = "\n".join(dict.fromkeys(
+        str(note).strip() for note in source_notes + page_notes if str(note).strip()
+    ))
     if explanation:
-        return answer_line + "\n\nالشرح المحفوظ في المصدر:\n" + explanation
-    return answer_line + "\n\nلا يتوفر شرح محفوظ للسؤال المطابق في قاعدة البيانات."
+        response = answer_line + partial_note + "\n\nالشرح المحفوظ في المصدر:\n" + explanation
+        if note_text:
+            response += "\n\nملاحظة إضافية مرتبطة بالسؤال في المصدر:\n" + note_text
+        return response
+    if note_text:
+        return (
+            answer_line + partial_note
+            + "\n\nملاحظة محفوظة مرتبطة بالسؤال في المصدر (ليست حقل الشرح):\n"
+            + note_text
+            + "\n\nلا يوجد شرح نصي منفصل محفوظ لهذا السؤال."
+        )
+    return answer_line + partial_note + "\n\nلا يتوفر شرح نصي منفصل محفوظ للسؤال المطابق في قاعدة البيانات."
 
 
 def build_source_context(
@@ -2567,6 +3098,33 @@ def build_source_context(
                 + str(question.get("answer_selection_method"))
                 + "."
             )
+
+        if question.get("source_review_note") and not question.get("incomplete"):
+            lines.append(
+                "ملاحظة توضيحية مرتبطة بهذا السؤال في المصدر (خارج حقل الشرح): "
+                + str(question.get("source_review_note"))
+            )
+        if question.get("source_review_warning"):
+            lines.append(
+                "تنبيه مراجعة مرتبط بهذا السؤال: "
+                + str(question.get("source_review_warning"))
+                + " لا تستخدم هذه الملاحظة كدليل لاعتماد الإجابة؛ تعامل معها كسبب للتحفظ."
+            )
+        if question.get("source_page_notes"):
+            lines.append(
+                "ملاحظات هامشية رُبطت بهذا السؤال بحسب رقم السؤال أو تطابق النص: "
+                + " | ".join(str(note) for note in question["source_page_notes"])
+            )
+        if question.get("source_passage_notes"):
+            lines.append(
+                "ملاحظات محفوظة على القطعة المرتبطة بهذا السؤال: "
+                + " | ".join(str(note) for note in question["source_passage_notes"])
+            )
+        if question.get("passage_highlights"):
+            lines.append(
+                "جمل معلّمة في نص القطعة بالمصدر (قرائن سياقية؛ ليست إجابة محددة بذاتها):"
+            )
+            lines.extend(str(value) for value in question["passage_highlights"] if str(value).strip())
 
         if bool(question.get("incomplete")):
             reason = question.get("incomplete_reason") or "لم يحدد سبب النقص."
