@@ -56,6 +56,7 @@ from verbal_knowledge import (
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
     guard_verbal_answer_consistency,
+    verbal_answer_consistency_diagnostics,
     format_verbal_answer_with_database_relations,
     is_verbal_analogy_question,
 )
@@ -591,15 +592,23 @@ def ask_gemini(
                 if isinstance(verbal_evidence, dict)
                 else None
             )
+            guard_diagnostics = verbal_answer_consistency_diagnostics(
+                answer_text,
+                options=current_options,
+            )
             guarded_text = guard_verbal_answer_consistency(
                 answer_text,
                 options=current_options,
             )
             if guarded_text != answer_text:
-                status = "withheld"
                 print(
                     "Verbal answer consistency guard: "
-                    f"status={status}, current_options={len(current_options or [])}."
+                    "status=withheld, "
+                    f"current_options={len(current_options or [])}, "
+                    f"selected_index={guard_diagnostics.get('selected_option_index')}, "
+                    f"unique_analysis_index={guard_diagnostics.get('unique_analysis_index')}, "
+                    f"analysis_count={guard_diagnostics.get('analysis_count')}, "
+                    f"analysis_statuses={guard_diagnostics.get('analysis_statuses')}."
                 )
             answer_text = guarded_text
         if verbal_evidence:
