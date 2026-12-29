@@ -475,8 +475,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("العلاقة: فئة وسائل نقل", answer)
         self.assertNotIn("تتابع مراحل", answer)
         self.assertNotIn("عكس الترتيب الزمني", answer)
-        self.assertIn("سبب الاختيار: كلاهما ينتمي إلى فئة وسائل النقل.", answer)
-        self.assertTrue(answer.endswith("سبب الاختيار: كلاهما ينتمي إلى فئة وسائل النقل."))
+        self.assertIn("كلاهما ينتمي إلى فئة وسائل النقل.", answer)
+        self.assertTrue(answer.endswith("كلاهما ينتمي إلى فئة وسائل النقل."))
 
     def test_verbal_context_never_exposes_internal_database_ids(self):
         pairs = parse_analogy_pairs("كان : صار\nأ) سيارة : طيارة\nب) حدث : زمان")
@@ -702,8 +702,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("استنتاج لغوي", formatted)
         self.assertNotIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
         self.assertNotIn("التقييم: يطابق", formatted)
-        self.assertIn("سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة.", formatted)
-        self.assertTrue(formatted.endswith("سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."))
+        self.assertIn("التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة.", formatted)
+        self.assertTrue(formatted.endswith("التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."))
         self.assertNotIn("العلاقة: غير مسجلة.", formatted)
 
     def test_formatter_can_resolve_one_uniquely_matching_model_analysis_without_final_line(self):
@@ -1075,7 +1075,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         evidence = result["option_relation_evidence"][0]
         self.assertEqual(evidence["relation"], "يتحرك في / يسير في")
         self.assertFalse(evidence["conflict"])
-        self.assertIn("أ) حصان : مضمار\nالعلاقة: يتحرك في / يسير في", answer)
+        self.assertIn("أ) حصان : مضمار", answer)
+        self.assertNotIn("العلاقة: يتحرك في / يسير في", answer)
+        self.assertIn("العلاقة: غير محسومة", answer)
 
     def test_part_whole_relation_does_not_reverse_page_book_order(self):
         query = (
