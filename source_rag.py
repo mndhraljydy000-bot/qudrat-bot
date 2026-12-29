@@ -1278,11 +1278,37 @@ def _page_note_matches_question(note: str, row: Dict[str, Any]) -> bool:
     note_tokens = set(_informative_tokens(note))
     row_tokens = set(_informative_tokens(row_text))
     overlap = note_tokens & row_tokens
-    return (
-        len(note_tokens) >= 2
-        and len(overlap) >= 2
-        and (len(overlap) / len(note_tokens)) >= 0.5
+    if len(overlap) < 2 or not row_tokens:
+        return False
+    note_precision = len(overlap) / max(1, len(note_tokens))
+    question_coverage = len(overlap) / len(row_tokens)
+    return note_precision >= 0.5 or question_coverage >= 0.65
+
+
+def _is_page_note_review_warning(note: Any) -> bool:
+    """Identify source-page notes that signal uncertainty rather than explain an answer."""
+    normalized = _normalize_arabic_search_text(note)
+    warning_markers = (
+        "يحتاج مراجعه",
+        "تحتاج مراجعه",
+        "جاري التاكد",
+        "غير واضح",
+        "غير مفهوم",
+        "غير محسوم",
+        "تعارض",
+        "لا توجد اجابه",
+        "لا توجد اجابه مؤكده",
+        "الخيارين",
+        "الخياران",
+        "صيغتان",
+        "الحاله الاولي",
+        "الحاله الثانيه",
+        "الرجوع للنص",
+        "الرجوع للصيغ",
+        "يلزم التحقق",
+        "يحتاج التحقق",
     )
+    return any(marker in normalized for marker in warning_markers)
 
 
 def _passage_records_for_question(
@@ -1379,13 +1405,14 @@ def _attach_verbal_page_passages(
         # Per-question side notes are useful only after exact stem + ordered-choice matching.
         if raw_question is not None:
             source_note = str(raw_question.get("review_note") or "").strip()
-            if source_note:
-                if bool(raw_question.get("needs_review")):
-                    row["source_review_warning"] = source_note
-                    row["source_review_needs_review"] = True
-                else:
-                    row["source_review_note"] = source_note
-                    row["source_review_needs_review"] = False
+            if bool(raw_question.get("needs_review")):
+                row["source_review_warning"] = (
+                    source_note or "السجل معلّم في الاستخراج بأنه يحتاج مراجعة."
+                )
+                row["source_review_needs_review"] = True
+            elif source_note:
+                row["source_review_note"] = source_note
+                row["source_review_needs_review"] = False
 
         content_blocks = page.get("content_blocks")
         content_notes = (
@@ -1399,10 +1426,26 @@ def _attach_verbal_page_passages(
         ))
         relevant_page_notes = [
             note for note in note_candidates
-            if _page_note_matches_question(note, row)
+            if (
+                _page_note_matches_question(note, row)
+                and not _is_page_note_review_warning(note)
+            )
+        ]
+        relevant_review_warnings = [
+            note for note in note_candidates
+            if (
+                _page_note_matches_question(note, row)
+                and _is_page_note_review_warning(note)
+            )
         ]
         if relevant_page_notes:
             row["source_page_notes"] = relevant_page_notes
+        if relevant_review_warnings:
+            row["source_review_needs_review"] = True
+            existing_warning = str(row.get("source_review_warning") or "").strip()
+            combined_warnings = [existing_warning] if existing_warning else []
+            combined_warnings.extend(relevant_review_warnings)
+            row["source_review_warning"] = " | ".join(dict.fromkeys(combined_warnings))
 
         if id(row) not in reading_target_ids:
             continue
