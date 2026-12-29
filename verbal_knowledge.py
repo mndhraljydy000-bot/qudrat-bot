@@ -374,6 +374,7 @@ def _source_explains_designated_route(rows: List[Dict[str, Any]]) -> bool:
         marker in normalize_phrase(row.get("explanation"))
         for row in (rows or [])
         if isinstance(row, dict) and row.get("explanation")
+        for marker in markers
     )
 
 
