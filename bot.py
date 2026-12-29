@@ -586,9 +586,21 @@ def ask_gemini(
         else:
             answer_text = fix_bidi(raw_response_text)
         if verbal_evidence_context:
-            guarded_text = guard_verbal_answer_consistency(answer_text)
+            current_options = (
+                verbal_evidence.get("options")
+                if isinstance(verbal_evidence, dict)
+                else None
+            )
+            guarded_text = guard_verbal_answer_consistency(
+                answer_text,
+                options=current_options,
+            )
             if guarded_text != answer_text:
-                print("Verbal answer consistency guard withheld a choice marked as non-matching.")
+                status = "withheld"
+                print(
+                    "Verbal answer consistency guard: "
+                    f"status={status}, current_options={len(current_options or [])}."
+                )
             answer_text = guarded_text
         if verbal_evidence:
             answer_text = format_verbal_answer_with_database_relations(
