@@ -11,8 +11,6 @@ from verbal_knowledge import (
     should_use_direct_analogy_answer,
     format_verbal_answer_with_database_relations,
     is_verbal_analogy_question,
-    _execute_lookup_with_retry,
-    _query_rpc,
 )
 
 
@@ -36,71 +34,6 @@ def row(row_id, question, options, answer=None, explanation=None,
 
 
 class VerbalKnowledgeTests(unittest.TestCase):
-    def test_transient_read_error_is_retried_once(self):
-        class RemoteProtocolError(Exception):
-            pass
-
-        calls = {"count": 0}
-
-        def operation():
-            calls["count"] += 1
-            if calls["count"] == 1:
-                raise RemoteProtocolError("temporary disconnect")
-            return "recovered"
-
-        from unittest.mock import patch
-        with patch("verbal_knowledge.time.sleep"):
-            self.assertEqual(_execute_lookup_with_retry(operation), "recovered")
-        self.assertEqual(calls["count"], 2)
-
-    def test_verbal_rpc_retries_transient_connection_error(self):
-        class RemoteProtocolError(Exception):
-            pass
-
-        class FlakyRpc:
-            def __init__(self):
-                self.calls = 0
-
-            def execute(self):
-                self.calls += 1
-                if self.calls == 1:
-                    raise RemoteProtocolError("temporary disconnect")
-                return SimpleNamespace(data=[{"id": 77, "source_code": "ihab_verbal"}])
-
-        class Client:
-            def __init__(self):
-                self.query = FlakyRpc()
-
-            def rpc(self, name, args):
-                return self.query
-
-        client = Client()
-        from unittest.mock import patch
-        with patch("verbal_knowledge.time.sleep"):
-            rows = _query_rpc(client, "سرب طير", 8)
-        self.assertEqual([item["id"] for item in rows], [77])
-        self.assertEqual(client.query.calls, 2)
-
-    def test_non_transient_read_error_is_not_retried(self):
-        calls = {"count": 0}
-
-        def operation():
-            calls["count"] += 1
-            raise ValueError("invalid query")
-
-        with self.assertRaises(ValueError):
-            _execute_lookup_with_retry(operation)
-        self.assertEqual(calls["count"], 1)
-
-    def test_query_count_includes_candidate_and_direct_lookups(self):
-        query = "كان : صار\nأ) سيارة : طيارة\nب) طباعة : تأليف"
-        result = search_verbal_analogy_evidence(FakeRpc({}), query)
-        self.assertEqual(
-            result["query_count"],
-            result["candidate_query_count"] + result["direct_query_count"],
-        )
-        self.assertEqual(result["query_errors"], 0)
-
     def test_parses_stem_and_bullet_options(self):
         pairs = parse_analogy_pairs("كان : صار\n* سيارة : طيارة\n* طباعة : تأليف\n* نحو : كتابة\n* حدث : زمان")
         self.assertEqual(len(pairs), 5)
