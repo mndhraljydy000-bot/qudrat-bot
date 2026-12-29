@@ -857,7 +857,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
     def test_source_answer_variant_resolves_only_with_two_independent_exact_stem_records(self):
         pairs = parse_analogy_pairs(
             "الكف : المنع\n"
-            "أ) اليد : القبض (السابق : اللاحق\n"
+            "أ) اليد : القبض\n"
             "ب) القبض : البسط\n"
             "ج) النور : الضياء\n"
             "د) الشتاء : الخريف"
@@ -926,6 +926,43 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "option_relation_evidence": [],
         }
         self.assertIsNone(build_direct_analogy_decision(evidence))
+
+    def test_horse_track_uses_source_marked_route_explanation_for_car_street(self):
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
+        )
+        saved = row(
+            3600,
+            "حصان : مضمار",
+            ["طائرة : سماء", "سفينة : بحر", "قطار : سكة", "سيارة : طريق"],
+            "قطار : سكة",
+            "العلاقة: يتحرك في (الإجابة ج هي الأصح لأن المضمار والسكة مسارات محددة على عكس باقي الخيارات المفتوحة ويمكن التحرك فيها بحرية)",
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [saved],
+            "stem_relation_evidence": {
+                "relation": "يتحرك في",
+                "relations": ["يتحرك في"],
+                "semantic_keys": ["movement-in"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": index, "relation": None, "records": [], "conflict": False}
+                for index in range(4)
+            ],
+        }
+        formatted = format_verbal_answer_with_database_relations(
+            "لا أستطيع اعتماد الخيار أ)؛ لم يثبت التطابق الوحيد.",
+            evidence,
+        )
+        self.assertIn("الإجابة: ب) سيارة : شارع", formatted)
+        self.assertNotIn("غير محسومة", formatted)
 
     def test_parser_keeps_visible_options_and_original_labels_when_one_choice_is_unreadable(self):
         pairs = parse_analogy_pairs(
@@ -1084,7 +1121,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("أ) فضة : ذهب", formatted)
         self.assertIn("ب) خبز : دقيق", formatted)
         self.assertNotIn("تصنيف مواد", formatted)
-        self.assertIn("الإجابة: غير محسومة", formatted)
+        self.assertIn("الإجابة: ب) خبز : دقيق", formatted)
+        self.assertNotIn("غير محسومة", formatted)
         self.assertNotIn("الإجابة: أ) فضة : ذهب", formatted)
 
     def test_guard_rejects_answer_when_another_option_is_the_only_match(self):
