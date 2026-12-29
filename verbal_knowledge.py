@@ -144,7 +144,16 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
         "left": left, "right": right, "display": f"{left} : {right}",
         "signature": f"{left_norm}\u241f{right_norm}",
         "reverse_signature": f"{right_norm}\u241f{left_norm}",
+        "option_label": option_label,
     }
+
+
+def _option_label_for_pair(pair: Dict[str, Any], index: int) -> str:
+    """Use the photographed option label when present; never renumber visible choices."""
+    label = str(pair.get("option_label") or "").strip()
+    if label:
+        return "أ" if label in {"إ", "آ", "ا"} else label
+    return _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
 
 
 def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
@@ -174,13 +183,24 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
             break
         pair = _parse_pair_line(line)
         if pair:
-            # Preserve duplicate choices: their original positions determine
-            # the answer letters, and duplicates make a direct answer ambiguous.
+            # Explicit labels survive missing/unreadable choices. Internal list
+            # indexes are only for evidence arrays, never for displayed letters.
             pairs.append(pair)
         elif index > 0 and _OPTION_LABEL_RE.match(line.strip()):
-            # Do not silently drop a malformed labelled choice and shift every
-            # later option letter to the left.
-            return []
+            # Skip an unreadable labelled choice but keep the next option's
+            # original label. A missing option must not shift B/C/D into A/B/C.
+            continue
+
+    used_labels = set()
+    for pair_index, pair in enumerate(pairs[1:]):
+        label = pair.get("option_label")
+        if not label:
+            label = next(
+                (candidate for candidate in _LETTERS if candidate not in used_labels),
+                str(pair_index + 1),
+            )
+            pair["option_label"] = label
+        used_labels.add(label)
     return pairs
 
 
@@ -613,11 +633,11 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
             return None
         label = bare_matches[0].group(1)
     normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
-    try:
-        index = _LETTERS.index(normalized)
-    except ValueError:
-        return None
-    return index if index < len(options) else None
+    matches = [
+        index for index, option in enumerate(options)
+        if _option_label_for_pair(option, index) == normalized
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _model_inferred_relation(answer_text: Any) -> Optional[str]:
@@ -660,12 +680,13 @@ def _model_option_analysis(
             continue
         raw_label, description = match.groups()
         label = "أ" if raw_label in {"أ", "إ", "آ", "ا"} else raw_label
-        try:
-            option_index = _LETTERS.index(label)
-        except ValueError:
+        matching_indexes = [
+            index for index, option in enumerate(options)
+            if _option_label_for_pair(option, index) == label
+        ]
+        if len(matching_indexes) != 1:
             continue
-        if option_index >= len(options):
-            continue
+        option_index = matching_indexes[0]
         expected = options[option_index]["display"]
         if not normalize_phrase(description).startswith(normalize_phrase(expected)):
             continue
@@ -792,7 +813,7 @@ def format_verbal_answer_with_database_relations(
     }
     lines.append("")
     for index, option in enumerate(options):
-        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        label = _option_label_for_pair(option, index)
         lines.append(f"{label}) {option['display']}")
         evidence = option_evidence.get(index)
         model_option = model_option_analysis.get(index)
@@ -820,7 +841,7 @@ def format_verbal_answer_with_database_relations(
         lines.append("الإجابة: غير محسومة؛ لم يثبت أن الخيار المختار يطابق العلاقة وحده.")
     elif selected_index is not None:
         option = options[selected_index]
-        label = _LETTERS[selected_index] if selected_index < len(_LETTERS) else str(selected_index + 1)
+        label = _option_label_for_pair(option, selected_index)
         lines.append(f"الإجابة: {label}) {option['display']}")
     else:
         lines.append("الإجابة: لم أتمكن من حسم خيار من المعطيات المتاحة.")
@@ -840,7 +861,7 @@ def format_direct_analogy_answer(
         return None
     index = int(decision["option_index"])
     pair = decision["option"]
-    label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+    label = _option_label_for_pair(pair, index)
     return format_verbal_answer_with_database_relations(
         f"الإجابة الصحيحة: {label}) {pair['display']}",
         result,
@@ -1054,35 +1075,25 @@ def _recover_analogy_query_from_source_rows(
                 return False
         return True
 
-    # Several source versions may share a stem but have different choices.
-    # OCR is allowed to select one version only when every recognized choice
-    # fits that version and exactly one distinct saved option set contains them.
+    # Source recovery may confirm a complete, already-readable option set, but
+    # must never fill missing choices or reorder the options visible to the user.
     matching_sets = [
         option_set
         for option_set, records in candidates.items()
         if contains_observed_choices(records[0][1])
     ]
-    if observed_options:
-        if len(matching_sets) != 1:
-            return None
-        selected_set = matching_sets[0]
-    else:
-        # With no readable choices, only a single complete source version is safe.
-        if len(candidates) != 1:
-            return None
-        selected_set = next(iter(candidates))
-
-    selected_records = candidates[selected_set]
-    canonical_row, canonical_options = selected_records[0]
-    canonical_stem = _parse_pair_line(canonical_row.get("question_text") or "")
-    if not canonical_stem:
+    if not observed_options or len(matching_sets) != 1:
         return None
 
-    lines = [canonical_stem["display"]]
-    for index, pair in enumerate(canonical_options):
-        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
-        lines.append(f"{label}) {pair['display']}")
-    return "\n".join(lines), [item[0] for item in selected_records]
+    selected_records = candidates[matching_sets[0]]
+    canonical_options = selected_records[0][1]
+    observed_signatures = [pair["signature"] for pair in observed_options]
+    canonical_signatures = [pair["signature"] for pair in canonical_options]
+    if observed_signatures != canonical_signatures:
+        return None
+    # Keep the student's actual OCR text and original labels. The source rows
+    # are evidence only; they are not permission to invent omitted distractors.
+    return query_text, [item[0] for item in selected_records]
 
 
 def search_verbal_analogy_evidence(
@@ -1348,7 +1359,7 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
         f"الزوج الأصلي للطالب: {stem['display']}.", "خيارات السؤال الحالية:",
     ]
     for index, pair in enumerate(options):
-        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        label = _option_label_for_pair(pair, index)
         lines.append(f"{label}) {pair['display']}")
     lines.extend([
         "",
@@ -1367,7 +1378,7 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
     lines.append("العلاقات المحفوظة لكل خيار:")
     option_evidence = result.get("option_relation_evidence") or []
     for index, pair in enumerate(options):
-        label = _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
+        label = _option_label_for_pair(pair, index)
         evidence = next(
             (item for item in option_evidence if item.get("option_index") == index),
             None,
@@ -1397,7 +1408,7 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
     if direct_decision and direct_decision.get("status") == "supported":
         option_index = direct_decision["option_index"]
         option = direct_decision["option"]
-        label = _LETTERS[option_index] if option_index < len(_LETTERS) else str(option_index + 1)
+        label = _option_label_for_pair(option, option_index)
         lines.append(
             f"قرار استرجاع مباشر: سجلّان/سجلات بنفس الزوج الأصلي ومجموعة الخيارات يدعمون "
             f"الخيار {label}) {option['display']} (عدد الأدلة: {direct_decision['support_count']})."
