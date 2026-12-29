@@ -421,7 +421,7 @@ def ask_gemini(
     image_bytes=None, image_mime_type="image/jpeg",
     verbal_evidence_context=None, verbal_evidence=None,
     allow_deterministic=True, question_text_for_classification=None,
-    question_kind=None,
+    question_kind=None, same_type_examples=None,
 ):
     # Use the original question/OCR text for classification and deterministic
     # solving. A follow-up instruction wrapper must not hide the actual exercise.
@@ -509,7 +509,7 @@ def ask_gemini(
         + " / "
         + str(question_kind.get("subcategory") or "نوع فرعي غير محسوم")
         + ". عدد الأمثلة المسترجعة من النوع نفسه: "
-        + str(len(similar_questions or []))
+        + str(len(same_type_examples or []))
         + "."
     )
     prompt += (
@@ -1005,6 +1005,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 verbal_evidence=analogy_evidence,
                 question_text_for_classification=retrieval_text,
                 question_kind=question_kind,
+                same_type_examples=similar,
             )
             answer_engine = GEMINI_MODEL
         sent_message = reply_safely(reply_message, response_text)
@@ -1298,6 +1299,7 @@ def handle_text(message):
             verbal_evidence=analogy_evidence,
             question_text_for_classification=search_text,
             question_kind=question_kind,
+            same_type_examples=similar,
         )
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(
