@@ -425,12 +425,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
             ["فئة وسائل نقل", "ترتيب إنتاجي", "قواعد وتطبيق", "ظرف زماني"],
         )
         answer = format_direct_analogy_answer(result)
-        self.assertIn("أ) سيارة : طيارة\nالعلاقة: فئة وسائل نقل", answer)
-        self.assertIn("ب) طباعة : تأليف\nالعلاقة: ترتيب إنتاجي", answer)
-        self.assertIn("ج) نحو : كتابة\nالعلاقة: قواعد وتطبيق", answer)
-        self.assertIn("د) حدث : زمان\nالعلاقة: ظرف زماني", answer)
+        self.assertIn("أ) سيارة : طيارة\nب) طباعة : تأليف\nج) نحو : كتابة\nد) حدث : زمان", answer)
+        self.assertNotIn("العلاقة: فئة وسائل نقل", answer)
+        self.assertNotIn("ترتيب إنتاجي", answer)
         self.assertIn("الإجابة: أ) سيارة : طيارة", answer)
-        self.assertIn("ترتيب إنتاجي", answer)
 
 
     def test_source_first_output_uses_database_relations_and_puts_answer_last(self):
@@ -465,19 +463,20 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "أ) سيارة : طيارة: من فئة وسائل النقل\n"
             "ب) طباعة : تأليف: عكس الترتيب الزمني\n"
             "ج) نحو : كتابة: ارتباط علمي\n"
-            "د) حدث : زمان: ظرفية"
+            "د) حدث : زمان: ظرفية\n"
+            "الإجابة الصحيحة: أ) سيارة : طيارة\n"
+            "سبب الاختيار: كلاهما ينتمي إلى فئة وسائل النقل."
         )
         answer = format_verbal_answer_with_database_relations(model_answer, evidence)
         self.assertTrue(answer.startswith("كان : صار\nالعلاقة: فئة"))
         self.assertLess(answer.index("العلاقة: فئة"), answer.index("أ) سيارة : طيارة"))
         self.assertLess(answer.index("د) حدث : زمان"), answer.index("الإجابة:"))
-        self.assertIn("أ) سيارة : طيارة\nالعلاقة: فئة وسائل نقل", answer)
-        self.assertIn("ب) طباعة : تأليف\nالعلاقة: ترتيب إنتاجي", answer)
-        self.assertIn("ج) نحو : كتابة\nالعلاقة: قواعد وتطبيق", answer)
-        self.assertIn("د) حدث : زمان\nالعلاقة: ظرف زماني", answer)
+        self.assertIn("أ) سيارة : طيارة\nب) طباعة : تأليف\nج) نحو : كتابة\nد) حدث : زمان", answer)
+        self.assertNotIn("العلاقة: فئة وسائل نقل", answer)
         self.assertNotIn("تتابع مراحل", answer)
         self.assertNotIn("عكس الترتيب الزمني", answer)
-        self.assertTrue(answer.endswith("الإجابة: أ) سيارة : طيارة"))
+        self.assertIn("سبب الاختيار: كلاهما ينتمي إلى فئة وسائل النقل.", answer)
+        self.assertTrue(answer.endswith("سبب الاختيار: كلاهما ينتمي إلى فئة وسائل النقل."))
 
     def test_verbal_context_never_exposes_internal_database_ids(self):
         pairs = parse_analogy_pairs("كان : صار\nأ) سيارة : طيارة\nب) حدث : زمان")
@@ -694,15 +693,17 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "ب) خبز : دقيق: منتج ومادة خام (لا يطابق)\n"
             "ج) تفاح : عصير: مادة تتحول إلى منتج (يطابق)\n"
             "د) مسمار : حديد: مصنوع من مادة (لا يطابق)\n"
-            "الإجابة الصحيحة: ج) تفاح : عصير"
+            "الإجابة الصحيحة: ج) تفاح : عصير\n"
+            "سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."
         )
         guarded = guard_verbal_answer_consistency(model_answer)
         formatted = format_verbal_answer_with_database_relations(guarded, evidence)
         self.assertIn("العلاقة: يتحول من سائل إلى صلب", formatted)
-        self.assertIn("استنتاج لغوي، غير موثق مباشرة", formatted)
-        self.assertIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
-        self.assertIn("التقييم: يطابق", formatted)
-        self.assertTrue(formatted.endswith("الإجابة: ج) تفاح : عصير"))
+        self.assertIn("استنتاج لغوي", formatted)
+        self.assertNotIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
+        self.assertNotIn("التقييم: يطابق", formatted)
+        self.assertIn("سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة.", formatted)
+        self.assertTrue(formatted.endswith("سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."))
         self.assertNotIn("العلاقة: غير مسجلة.", formatted)
 
     def test_formatter_can_resolve_one_uniquely_matching_model_analysis_without_final_line(self):
@@ -758,7 +759,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         answer = format_verbal_answer_with_database_relations(
             "العلاقة: انتقال (استنتاج لغوي غير موثق مباشرة في القاعدة)", evidence
         )
-        self.assertIn("العلاقة: يتحرك في (مسجلة في قاعدة البيانات)", answer)
+        self.assertIn("العلاقة: يتحرك في", answer)
+        self.assertNotIn("العلاقة: انتقال", answer)
         self.assertNotIn("العلاقة: انتقال", answer)
 
     def test_parser_preserves_duplicate_options_and_original_positions(self):
@@ -923,7 +925,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertTrue(guarded.startswith("لا أستطيع اعتماد الخيار أ"))
         formatted = format_verbal_answer_with_database_relations(guarded, evidence)
         self.assertIn("العلاقة: تحول من سائل إلى صلب", formatted)
-        self.assertIn("العلاقة المستنتجة: تصنيف مواد", formatted)
+        self.assertIn("أ) فضة : ذهب", formatted)
+        self.assertIn("ب) خبز : دقيق", formatted)
+        self.assertNotIn("تصنيف مواد", formatted)
         self.assertIn("الإجابة: غير محسومة", formatted)
         self.assertNotIn("الإجابة: أ) فضة : ذهب", formatted)
 
