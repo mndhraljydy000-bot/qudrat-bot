@@ -1864,10 +1864,10 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
             "needs_image": False,
         }
         query = (
-            "حطام : هشيم\\n"
-            "أ) ذائع : شائع\\n"
-            "ب) جود : شجاعة\\n"
-            "ج) بؤس : يأس\\n"
+            "حطام : هشيم\n"
+            "أ) ذائع : شائع\n"
+            "ب) جود : شجاعة\n"
+            "ج) بؤس : يأس\n"
             "د) صفاء : نقاء"
         )
 
@@ -1895,10 +1895,10 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
             "needs_image": False,
         }
         query = (
-            "حطام : هشيم\\n"
-            "أ) صفاء : نقاء\\n"
-            "ب) ذائع : شائع\\n"
-            "ج) جود : شجاعة\\n"
+            "حطام : هشيم\n"
+            "أ) صفاء : نقاء\n"
+            "ب) ذائع : شائع\n"
+            "ج) جود : شجاعة\n"
             "د) بؤس : يأس"
         )
 
@@ -1922,10 +1922,10 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
             "needs_image": False,
         }
         query = (
-            "حطام : هشيم\\n"
-            "أ) ذائع : شائع\\n"
-            "ب) صفاء : نقاء\\n"
-            "ج) كريم : بخيل\\n"
+            "حطام : هشيم\n"
+            "أ) ذائع : شائع\n"
+            "ب) صفاء : نقاء\n"
+            "ج) كريم : بخيل\n"
             "د) طير : عش"
         )
 
@@ -1947,10 +1947,10 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
             "needs_image": False,
         }
         query = (
-            "حطام : هشيم\\n"
-            "أ) ذائع : شائع\\n"
-            "ب) جود : شجاعة\\n"
-            "ج) بؤس : يأس\\n"
+            "حطام : هشيم\n"
+            "أ) ذائع : شائع\n"
+            "ب) جود : شجاعة\n"
+            "ج) بؤس : يأس\n"
             "د) صفاء : نقاء"
         )
 
