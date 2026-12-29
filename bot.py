@@ -407,11 +407,11 @@ def search_similar_questions(
     ]
     print(
         f"Question routing: category={category}, subcategory={subcategory}, "
-        f"candidates={len(candidates)}, same_type_examples={len(rows)}."
+        f"candidates={len(candidates)}, same_type_candidates={len(rows)}."
     )
     print(
         f"Source retrieval completed in {time.perf_counter() - started:.3f}s "
-        f"({len(rows)} same-type examples; sources={source_summary})."
+        f"({len(rows)} same-type candidates; sources={source_summary})."
     )
     return rows
 
