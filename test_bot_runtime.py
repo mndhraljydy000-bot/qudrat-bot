@@ -280,6 +280,27 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertNotIn("href", result)
         self.assertNotIn("class=", result)
 
+    def test_answer_and_reason_headings_keep_a_blank_line_after_sanitizing(self):
+        text = (
+            "البر : صلة الرحم\n"
+            "الإجابة: أ) قتال : مبارزة\n"
+            "سبب الاختيار: المبارزة نوع من القتال."
+        )
+        rendered = sanitize_telegram_html(text)
+        self.assertIn("\n\nالإجابة:", rendered)
+        self.assertIn("\n\nسبب الاختيار:", rendered)
+        self.assertEqual(sanitize_telegram_html(rendered), rendered)
+        self.assertIn("\n\nسبب الاختيار:", strip_telegram_html(rendered))
+
+    def test_inline_reason_heading_is_moved_to_its_own_paragraph(self):
+        rendered = sanitize_telegram_html(
+            "الإجابة: أ) قتال : مبارزة    سبب الاختيار: علاقة النوع."
+        )
+        self.assertIn(
+            "الإجابة: أ) قتال : مبارزة\n\nسبب الاختيار: علاقة النوع.",
+            rendered,
+        )
+
     def test_html_sanitizer_escapes_untrusted_text(self):
         result = sanitize_telegram_html("2 < 3 & 4 > 1")
         self.assertEqual(result, "2 &lt; 3 &amp; 4 &gt; 1")
