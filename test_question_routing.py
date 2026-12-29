@@ -1,0 +1,147 @@
+import unittest
+
+from question_routing import (
+    classify_question_kind,
+    filter_similar_question_examples,
+)
+
+
+class QuestionRoutingTests(unittest.TestCase):
+    def test_classifies_verbal_analogy_from_pair_structure(self):
+        text = (
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "analogy")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_classifies_reading_comprehension_before_generic_verbal(self):
+        result = classify_question_kind("ماذا نستنتج من النص؟\nأ) الصبر\nب) العلم\nج) العمل")
+        self.assertEqual(result["subcategory"], "reading_comprehension")
+
+    def test_classifies_sentence_completion_from_missing_blank(self):
+        result = classify_question_kind("من جدّ وجد، ومن زرع .......\nأ) حصد\nب) نام\nج) سافر")
+        self.assertEqual(result["subcategory"], "sentence_completion")
+
+    def test_classifies_odd_one_out_from_explicit_instruction(self):
+        result = classify_question_kind("اختر المفردة الشاذة:\nأ) كريم\nب) سخي\nج) جواد\nد) شجاع")
+        self.assertEqual(result["subcategory"], "odd_one_out")
+
+    def test_classifies_contextual_error_from_sentence_and_word_choices(self):
+        result = classify_question_kind(
+            "ظنونك السيئة سوف تقودك فأحسن الظن.\n"
+            "أ) ظنونك\nب) سوف\nج) تقودك\nد) فأحسن"
+        )
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "contextual_error")
+
+    def test_classifies_quantitative_geometry(self):
+        result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
+        self.assertEqual(result["category"], "quantitative")
+        self.assertEqual(result["subcategory"], "geometry")
+
+    def test_classifies_quantitative_data_analysis(self):
+        result = classify_question_kind("يوضح الجدول البيانات التالية، أوجد المتوسط الحسابي.")
+        self.assertEqual(result["category"], "quantitative")
+        self.assertEqual(result["subcategory"], "data_analysis")
+
+    def test_arabic_hamza_variants_do_not_break_subtype_markers(self):
+        contextual = classify_question_kind(
+            "الخطأ السياقي: حدد الكلمة التي لا تناسب معنى العبارة."
+        )
+        self.assertEqual(contextual["subcategory"], "contextual_error")
+
+        reading = classify_question_kind(
+            "استيعاب المقروء: ماذا نستنتج من القطعة؟"
+        )
+        self.assertEqual(reading["subcategory"], "reading_comprehension")
+
+        data = classify_question_kind(
+            "احسب الوسيط الإحصائي للقيم: ٢، ٤، ٦، ٨، ١٠."
+        )
+        self.assertEqual(data["category"], "quantitative")
+        self.assertEqual(data["subcategory"], "data_analysis")
+
+    def test_retrieval_keeps_only_three_same_subcategory_examples(self):
+        rows = [
+            {"id": 1, "category": "verbal", "subcategory": "analogy", "source_code": "ihab_verbal"},
+            {"id": 2, "category": "verbal", "subcategory": "contextual_error", "source_code": "ihab_verbal"},
+            {"id": 3, "category": "verbal", "subcategory": "analogy", "source_code": "ihab_verbal"},
+            {"id": 4, "category": "quantitative", "subcategory": "analogy", "source_code": "einstein"},
+            {"id": 5, "category": "verbal", "subcategory": "analogy", "source_code": "ihab_verbal"},
+            {"id": 6, "category": "verbal", "subcategory": "analogy", "source_code": "ihab_verbal"},
+        ]
+        result = filter_similar_question_examples(
+            rows,
+            {"category": "verbal", "subcategory": "analogy"},
+            limit=3,
+        )
+        self.assertEqual([row["id"] for row in result], [1, 3, 5])
+
+    def test_retrieval_can_supply_eight_same_type_candidates_for_model_reranking(self):
+        rows = [
+            {"id": index, "category": "verbal", "subcategory": "analogy", "source_code": "ihab_verbal"}
+            for index in range(1, 11)
+        ]
+        result = filter_similar_question_examples(
+            rows,
+            {"category": "verbal", "subcategory": "analogy", "confidence": "high"},
+            limit=8,
+        )
+        self.assertEqual(len(result), 8)
+        self.assertEqual([row["id"] for row in result], list(range(1, 9)))
+
+    def test_retrieval_uses_unlabelled_same_category_rows_only_as_subtype_fallback(self):
+        rows = [
+            {"id": 1, "category": "verbal", "subcategory": "contextual_error", "source_code": "ihab_verbal"},
+            {"id": 2, "category": "verbal", "subcategory": None, "source_code": "ihab_verbal"},
+            {"id": 3, "category": None, "subcategory": None, "source_code": "ihab_verbal"},
+            {"id": 4, "category": "quantitative", "subcategory": None, "source_code": "einstein"},
+        ]
+        result = filter_similar_question_examples(
+            rows,
+            {"category": "verbal", "subcategory": "analogy"},
+        )
+        self.assertEqual([row["id"] for row in result], [2, 3])
+
+    def test_retrieval_does_not_mix_categories_when_classifier_is_uncertain(self):
+        rows = [
+            {"id": 1, "category": "verbal", "subcategory": "analogy"},
+            {"id": 2, "category": "quantitative", "subcategory": "arithmetic"},
+        ]
+        self.assertEqual(
+            filter_similar_question_examples(
+                rows,
+                {"category": None, "subcategory": None, "confidence": "low"},
+            ),
+            [],
+        )
+        self.assertEqual(
+            filter_similar_question_examples(
+                rows,
+                {"category": "verbal", "subcategory": None, "confidence": "low"},
+            ),
+            [],
+        )
+
+    def test_retrieval_excludes_incomplete_and_review_flagged_examples(self):
+        rows = [
+            {"id": 1, "category": "verbal", "subcategory": "analogy"},
+            {"id": 2, "category": "verbal", "subcategory": "analogy", "incomplete": True},
+            {"id": 3, "category": "verbal", "subcategory": "analogy", "source_review_warning": "check"},
+            {"id": 4, "category": "verbal", "subcategory": "analogy", "needs_image": True},
+        ]
+        result = filter_similar_question_examples(
+            rows,
+            {"category": "verbal", "subcategory": "analogy"},
+        )
+        self.assertEqual([row["id"] for row in result], [1])
+
+
+if __name__ == "__main__":
+    unittest.main()

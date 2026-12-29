@@ -68,6 +68,10 @@ from quantitative_verifier import (
     is_triangle_similarity_question,
     is_algebraic_chain_ratio_question,
 )
+from question_routing import (
+    classify_question_kind,
+    filter_similar_question_examples,
+)
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -378,22 +382,36 @@ def generate_gemini_content(contents, thinking_level=None):
     raise GeminiTemporarilyUnavailable("No Gemini API key is currently ready")
 
 
-def search_similar_questions(query_text, expand_query=False):
-    """Search enabled sources and record retrieval latency without logging user text."""
+def search_similar_questions(
+    query_text, expand_query=False, question_kind=None, match_count=8
+):
+    """Return up to three eligible examples from the classified question subtype."""
     started = time.perf_counter()
-    rows = search_source_questions(
+    candidates = search_source_questions(
         supabase,
         query_text,
-        match_count=5,
+        match_count=8,
         expand_query=expand_query,
     )
+    rows = filter_similar_question_examples(
+        candidates,
+        question_kind,
+        limit=match_count,
+    )
+    category = (question_kind or {}).get("category") or "unknown"
+    subcategory = (question_kind or {}).get("subcategory") or "unknown"
     source_summary = [
         f"{row.get('source_code')}:{row.get('id')}"
-        for row in rows[:5] if isinstance(row, dict)
+        for row in rows
+        if isinstance(row, dict)
     ]
     print(
+        f"Question routing: category={category}, subcategory={subcategory}, "
+        f"candidates={len(candidates)}, same_type_candidates={len(rows)}."
+    )
+    print(
         f"Source retrieval completed in {time.perf_counter() - started:.3f}s "
-        f"({len(rows)} matches; sources={source_summary})."
+        f"({len(rows)} same-type candidates; sources={source_summary})."
     )
     return rows
 
@@ -403,10 +421,14 @@ def ask_gemini(
     image_bytes=None, image_mime_type="image/jpeg",
     verbal_evidence_context=None, verbal_evidence=None,
     allow_deterministic=True, question_text_for_classification=None,
+    question_kind=None, same_type_examples=None,
 ):
     # Use the original question/OCR text for classification and deterministic
     # solving. A follow-up instruction wrapper must not hide the actual exercise.
     classification_text = str(question_text_for_classification or user_text or "")
+    if question_kind is None:
+        from question_routing import classify_question_kind
+        question_kind = classify_question_kind(classification_text)
 
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
     # without an LLM. Skip this path for student photos so image-dependent
@@ -429,6 +451,9 @@ def ask_gemini(
     # ("النص المستخرج من الصورة...") that is added for Gemini vision prompts.
     quantitative_response = (
         not verbal_evidence
+        and question_kind.get("category") == "quantitative"
+    ) or (
+        not verbal_evidence
         and not is_verbal_analogy_question(classification_text)
         and (
             is_quantitative_question(classification_text)
@@ -444,7 +469,7 @@ def ask_gemini(
         "4. في الحساب البسيط، اكتب العملية والناتج مباشرة. وفي أسئلة النسب الجبرية أو المسائل متعددة الخطوات، اعرض الاشتقاق المختصر ولا تكتفِ بحرف أو قيمة مجردة.\n"
         "5. في التناظر اللفظي، ابحث أولًا عن ملاحظة العلاقة في نص السؤال أو شرح المصدر. إذا وُجدت عبارة مثل (العلاقة: يحتاج إلى) أو (صفة: موصوف) أو (مكان تواجد)، فاعتمدها كما هي ولا تستبدلها بتفسير عام.\n"
         "6. إذا لم توجد ملاحظة مسجلة في سجل مكتمل، فلا تكتب (العلاقة: غير مسجلة) وتنتهي؛ استنتج العلاقة من الزوج الأصلي بعبارة دقيقة تصف الطرف الأيسر بالنسبة إلى الطرف الأيمن. حافظ على الاتجاه: (صفحة : كتاب) تعني أن الصفحة جزء من الكتاب، ولا تعكسها إلى أن الكتاب جزء من الصفحة. ضع الاستنتاج بوضوح على أنه لغوي غير موثق مباشرة في القاعدة.\n"
-        "7. اشرح جميع الخيارات باختصار: اكتب نص الخيار كما هو ثم العلاقة الفعلية في 2 إلى 6 كلمات ثم حكمًا صريحًا (يطابق) أو (لا يطابق). لا تحذف أي خيار ولا تخلط حرفًا بنص خيار آخر.\n"
+        "7. بعد سطر العلاقة، اكتب جميع الخيارات الظاهرة كما هي وبأحرفها الأصلية فقط، دون شرح بجانبها. ثم أضف قسم (تحليل الخيارات للتحقق) واكتب فيه لكل خيار الحرف والنص والعلاقة الفعلية في 2 إلى 6 كلمات وحكمًا صريحًا (يطابق) أو (لا يطابق). هذا القسم مخصص للتحقق من صحة الاختيار، وسيعاد تنسيق الرد النهائي للمستخدم؛ لا تحذف خيارًا مقروءًا ولا تخترع خيارًا غير ظاهر.\n"
         "8. لا تحكم على الخيار من اسمه وحده؛ صنّف علاقته الفعلية ثم قارنها بعلاقة السؤال. فـ(سيارة : بنزين) علاقة احتياج/وقود، وتطابق سؤالًا علاقته (يحتاج إلى)، لكنها لا تطابق (حرب : رجال) إذا كانت علاقتها (مكان مشاركة). و(جمال : نساء) صفة، بينما (غابة : غزال) موطن/مكان تواجد.\n"
         "9. إذا سأل الطالب عن اسم قسم القطعة أو رقمه، فانقل اسم القسم ورقمه حرفيًا من بيانات المصدر المسترجعة. لا تستخدم رقم فقرة داخل القطعة ولا رقم قسم مجاور. إذا لم تتوفر بيانات موثوقة، قل إن القسم ورقمه غير متاحين بدل التخمين.\n"
         "10. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
@@ -474,10 +499,27 @@ def ask_gemini(
         "حافظ على ترتيب الأسطر والمسافات داخل <pre> ولا تحوّل الكسر العمودي إلى قسمة أفقية بعد إنشائه.\n"
         "30. في جميع أسئلة الكمي دون استثناء: ابدأ بسطر الإجابة (حرف الخيار وقيمته إن وُجدا، وإلا الناتج)، ثم اكتب (خطوات الحل:) في سطر مستقل، واترك سطرًا فارغًا، وبعدها اعرض الحل في خطوات مرقمة بصيغة 1. ثم 2. ثم 3. كل فكرة حسابية مستقلة في خطوة واضحة، ولا تدمج الحل كله في سطر واحد. لا تكرر المعطيات ولا تضف عبارات إنشائية.\n"
         "31. في تشابه المثلثات، طابق الرؤوس أولًا واستخرج الأضلاع المتناظرة منها فقط. اكتب تناسب الضلع المطلوب مع ضلعه المناظر، ثم عوّض بالأطوال المعلومة، ثم احسب الطول المطلوب. استخدم الكسور العمودية داخل <pre> عندما تجعل التناسب أو العملية أوضح، على نمط: البسط في الأعلى، خط الكسر تحته، والمقام في السطر التالي. حافظ على أسماء الأضلاع واتجاه التناظر الصحيح، ولا تختصر خطوات المطابقة الضرورية.\n"
-        "32. في التناظر اللفظي، إذا وصفت خيارًا بأنه لا يطابق العلاقة، يُمنع اختيار الحرف نفسه في الخلاصة. وإذا لم يطابق أي خيار العلاقة الأصلية، قل صراحة إن الخيارات لا تتضمن إجابة مطابقة؛ لا تختر الأقرب ولا تقدمه كإجابة معتمدة.\n"
+        "32. في التناظر اللفظي، إذا وصفت خيارًا بأنه لا يطابق العلاقة، يُمنع اختيار الحرف نفسه في الخلاصة. وإذا لم يطابق أي خيار العلاقة الأصلية، قل صراحة إن الخيارات لا تتضمن إجابة مطابقة؛ لا تختر الأقرب ولا تقدمه كإجابة معتمدة. بعد الإجابة اكتب سطر (سبب الاختيار:) بجملة قصيرة توضح كيف يطابق الخيار علاقة الزوج الأصلي.\n"
+        "36. تنسيق الرد النهائي للتناظر: الزوج الأصلي، ثم (العلاقة: ...)، ثم الخيارات الظاهرة فقط كل خيار في سطر وبحرفه الأصلي دون تعليقات، ثم (الإجابة: الحرف) ونص الخيار، ثم سبب الاختيار بجملة قصيرة. لا تعرض قسم (تحليل الخيارات للتحقق) في النتيجة النهائية.\n"
         "33. لا تستخدم إجابة أو شرح أي سجل معلّم بأنه incomplete أو ناقص. لا تعتبر تشابه النص وحده تطابقًا؛ الإجابة المحفوظة لا تُنسب إلى السؤال الحالي إلا عند تطابق نص السؤال ومجموعة الخيارات، مع مطابقة حرف الإجابة لنص الخيار الحالي حتى لو اختلف ترتيب الخيارات. إذا تعارضت سجلات مباشرة مطابقة، أو تعارض المصدر المطابق مع الحل الحسابي الواضح، امتنع عن اعتماد إجابة واذكر التعارض بدل التخمين. النتائج التقريبية تصلح للاستفادة من القاعدة التعليمية فقط، ولا تنسبها إلى السؤال الحالي.\n"
         "34. ميّز دائمًا بين السؤال المطابق والسؤال المشابه: عند التطابق النصي وتطابق مجموعة الخيارات، اعتمد إجابة المصدر وشرحه. إذا تطابق نص السؤال ولم تتطابق الخيارات أو لم تظهر كاملة، فلا تنقل حرف الإجابة؛ استفد من الشرح فقط. وإذا كان السجل لسؤال مشابه لا مطابق، فاستخرج منه العلاقة أو القانون أو خطوات الحل، ثم أعد تطبيقها على معطيات وخيارات سؤال الطالب من الصفر؛ لا تنقل إجابته المحفوظة أو ناتجه العددي إلى السؤال الحالي. صرّح عند الاستفادة من مثال مشابه بأنه مثال للاستدلال لا مفتاح الإجابة.\n"
         "35. وحّد تنسيق جميع أسئلة الكمي مهما اختلف نوعها: الإجابة أولًا، ثم عنوان (خطوات الحل:)، ثم خطوات مرقمة. في كل خطوة اذكر الفكرة الحسابية ثم اكتب المعادلة أو التناسب بوضوح. عند وجود كسور أو نسب، فضّل عرض البسط فوق خط الكسر والمقام تحته داخل <pre>، مع محاذاة الحدود المتساوية في أعمدة واضحة. لا تترك أسطر البسط وخط الكسر والمقام كنص عادي منفصل، ولا تختصر سلسلة الكسور إلى صيغة أفقية إذا كان العرض العمودي أوضح. اختم بالتعويض والحساب النهائي، مع الحفاظ على الرموز والقيم الصحيحة دون تغيير لمجرد التنسيق.\n\n"
+    )
+    prompt += (
+        "\nتصنيف السؤال قبل الاسترجاع: "
+        + str(question_kind.get("category") or "غير محسوم")
+        + " / "
+        + str(question_kind.get("subcategory") or "نوع فرعي غير محسوم")
+        + ". عدد المرشحين المسترجعين من النوع نفسه: "
+        + str(len(same_type_examples or []))
+        + "."
+    )
+    prompt += (
+        "\nلديك مرشحون مسترجعون من النوع الفرعي نفسه. اختر من بينهم أقرب ثلاثة دلاليًا للسؤال الحالي فقط "
+        "بناءً على علاقة السؤال أو المفهوم أو بنية المطلوب أو طريقة الحل؛ تجاهل المرشحين الأقل صلة حتى "
+        "لو تشابهت كلماتهم مع السؤال. إذا كان عدد المرشحين ثلاثة أو أقل فاستخدم المتاح منهم. "
+        "لا تنقل إجابة سؤال سابق؛ استخدم أمثلته وشروحه لفهم المبدأ ثم أعد حل السؤال الحالي من البداية. "
+        "لا تملأ خيارًا لم تتمكن من قراءته ولا تخترع خيارًا غير ظاهر."
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -506,6 +548,7 @@ def ask_gemini(
 
             "7. لا تتوقف عند ذكر علاقة الزوج الأصلي؛ المطلوب حسم الخيار أيضًا. افحص كل خيار بالعلاقة نفسها، واكتب بوضوح هل يطابقها أم لا.\n"
             "8. عند غياب سجل مباشر لعلاقة خيار، استنتج علاقته من معنى الزوج نفسه ووسمها (استنتاج لغوي غير موثق مباشرة في القاعدة). وإذا كانت علاقة الأصل (فئة/تصنيف)، فتحقق هل طرفا الخيار من النوع المحدد نفسه؛ لا تعتبر مجرد الارتباط أو الاشتراك في مجال واسع تطابقًا.\n"
+            "9. استخدم الأمثلة المشابهة المسترجعة من فئة التناظر لاستخراج أنماط العلاقات والشروحات، ثم طبّق العلاقة على خيارات الطالب الحالية حتى لو لم تكن موجودة حرفيًا في أمثلة المصدر.\n"
             "9. إذا كان خيار واحد فقط يطابق العلاقة بوضوح، فاختره صراحة بعبارة (الإجابة الصحيحة: الحرف) بعد المقارنة، واجعل وصفه يتضمن (يطابق) حتى يكون سبب الاختيار ظاهرًا. لا تمتنع لمجرد غياب سجل الخيار من القاعدة. أما إذا لم يوجد تطابق أو تعددت الخيارات المطابقة أو بقيت العلاقة ملتبسة، فاذكر أن الإجابة غير محسومة ولا تخمّن.\n"
             "\nأدلة التناظر المستخرجة من قاعدة البيانات:\n"
             + verbal_evidence_context
@@ -744,6 +787,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         section_lookup = auto_section_lookup or is_section_lookup_request(instruction)
 
         search_text = retrieval_text or caption
+        # Classify the actual question before retrieving same-type examples.
+        question_kind = classify_question_kind(search_text)
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         print(
@@ -751,34 +796,27 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             f"rows={len(exact_source_rows)}, "
             f"ids={[row.get('id') for row in exact_source_rows[:12]]}."
         )
+        similar = (
+            search_similar_questions(
+                search_text,
+                expand_query=section_lookup,
+                question_kind=question_kind,
+                match_count=8,
+            )
+            if search_text.strip()
+            else []
+        )
+        # Keep the three same-type examples even for analogy questions. Exact
+        # stem evidence and similar examples serve different purposes.
         analogy_evidence = (
             search_verbal_analogy_evidence(
-                supabase, search_text, source_rows=exact_source_rows
+                supabase,
+                search_text,
+                source_rows=list(exact_source_rows or []) + list(similar or []),
             )
             if search_text.strip()
             else None
         )
-        if analogy_evidence:
-            similar = []
-        else:
-            similar = (
-                search_similar_questions(search_text, expand_query=True)
-                if section_lookup and search_text.strip()
-                else search_similar_questions(search_text)
-                if search_text.strip()
-                else []
-            )
-            # OCR can capture the exact word-pair stem but miss or corrupt its
-            # option labels. Recover choices only from a complete source row
-            # whose question stem matches exactly and whose option set is unique.
-            if search_text.strip():
-                analogy_evidence = search_verbal_analogy_evidence(
-                    supabase,
-                    search_text,
-                    source_rows=list(exact_source_rows or []) + list(similar or []),
-                )
-                if analogy_evidence:
-                    similar = []
 
         print(
             f"Photo request [{photo_trace_id}] similar-source lookup: "
@@ -970,6 +1008,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
                 verbal_evidence=analogy_evidence,
                 question_text_for_classification=retrieval_text,
+                question_kind=question_kind,
+                same_type_examples=similar,
             )
             answer_engine = GEMINI_MODEL
         sent_message = reply_safely(reply_message, response_text)
@@ -1113,26 +1153,22 @@ def handle_text(message):
     try:
         send_typing_action(message)
         search_text = target_question_text or user_prompt
+        # Classify before retrieval so the examples come from the right subtype.
+        question_kind = classify_question_kind(search_text)
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         section_lookup = is_section_lookup_request(current_instruction)
-        analogy_evidence = search_verbal_analogy_evidence(
-            supabase, search_text, source_rows=exact_source_rows
+        similar = search_similar_questions(
+            search_text,
+            expand_query=section_lookup,
+            question_kind=question_kind,
+            match_count=8,
         )
-        if analogy_evidence:
-            similar = []
-        else:
-            similar = search_similar_questions(
-                search_text,
-                expand_query=section_lookup,
-            )
-            analogy_evidence = search_verbal_analogy_evidence(
-                supabase,
-                search_text,
-                source_rows=list(exact_source_rows or []) + list(similar or []),
-            )
-            if analogy_evidence:
-                similar = []
+        analogy_evidence = search_verbal_analogy_evidence(
+            supabase,
+            search_text,
+            source_rows=list(exact_source_rows or []) + list(similar or []),
+        )
 
         if analogy_evidence:
             decision = build_direct_analogy_decision(analogy_evidence)
@@ -1266,6 +1302,8 @@ def handle_text(message):
             verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
             verbal_evidence=analogy_evidence,
             question_text_for_classification=search_text,
+            question_kind=question_kind,
+            same_type_examples=similar,
         )
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(

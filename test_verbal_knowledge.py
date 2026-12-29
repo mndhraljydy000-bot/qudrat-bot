@@ -129,8 +129,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", answer)
 
 
-    def test_recovers_missing_ocr_options_from_one_exact_complete_source_set(self):
-        stem_only_ocr = "البر : صلة الرحم"
+    def test_stem_only_ocr_does_not_invent_options_from_a_saved_source_row(self):
         source = row(
             3774,
             "البر : صلة الرحم",
@@ -145,20 +144,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         result = search_verbal_analogy_evidence(
             FakeRpc({}),
-            stem_only_ocr,
+            "البر : صلة الرحم",
             source_rows=[source],
         )
-        self.assertIsNotNone(result)
-        self.assertTrue(result["source_option_fallback"])
-        self.assertEqual(len(result["options"]), 4)
-        self.assertEqual(result["exact_rows"][0]["id"], 3774)
-        decision = build_direct_analogy_decision(result)
-        self.assertEqual(decision["status"], "supported")
-        self.assertEqual(decision["option_index"], 0)
-        answer = format_direct_analogy_answer(result)
-        self.assertIn("البر : صلة الرحم", answer)
-        self.assertIn("العلاقة: من أنواعه", answer)
-        self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
+        self.assertIsNone(result)
 
     def test_recovers_shifted_partial_ocr_options_from_exact_source_row(self):
         ocr_text = (
@@ -187,24 +176,14 @@ class VerbalKnowledgeTests(unittest.TestCase):
             ocr_text,
         )
         self.assertIsNotNone(result)
-        self.assertTrue(result["source_option_fallback"])
+        self.assertFalse(result["source_option_fallback"])
         self.assertEqual(
             [item["display"] for item in result["options"]],
-            [
-                "قبيلة : رجل",
-                "جماعة : قوم",
-                "إصبع : يد",
-                "شبل : أسد",
-            ],
+            ["قبيلة : رجل"],
         )
+        self.assertEqual(result["options"][0]["option_label"], "أ")
         self.assertEqual(result["exact_rows"][0]["id"], 4096)
-        decision = build_direct_analogy_decision(result)
-        self.assertEqual(decision["status"], "supported")
-        self.assertEqual(decision["option_index"], 0)
-        answer = format_direct_analogy_answer(result)
-        self.assertIn("سرب : طير", answer)
-        self.assertIn("العلاقة: مجموعة من", answer)
-        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+        self.assertIsNone(build_direct_analogy_decision(result))
 
     def test_partial_ocr_source_fallback_rejects_an_unmatched_recognized_choice(self):
         source = row(
@@ -446,12 +425,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
             ["فئة وسائل نقل", "ترتيب إنتاجي", "قواعد وتطبيق", "ظرف زماني"],
         )
         answer = format_direct_analogy_answer(result)
-        self.assertIn("أ) سيارة : طيارة\nالعلاقة: فئة وسائل نقل", answer)
-        self.assertIn("ب) طباعة : تأليف\nالعلاقة: ترتيب إنتاجي", answer)
-        self.assertIn("ج) نحو : كتابة\nالعلاقة: قواعد وتطبيق", answer)
-        self.assertIn("د) حدث : زمان\nالعلاقة: ظرف زماني", answer)
+        self.assertIn("أ) سيارة : طيارة\nب) طباعة : تأليف\nج) نحو : كتابة\nد) حدث : زمان", answer)
+        self.assertNotIn("العلاقة: فئة وسائل نقل", answer)
+        self.assertNotIn("ترتيب إنتاجي", answer)
         self.assertIn("الإجابة: أ) سيارة : طيارة", answer)
-        self.assertIn("ترتيب إنتاجي", answer)
 
 
     def test_source_first_output_uses_database_relations_and_puts_answer_last(self):
@@ -486,19 +463,20 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "أ) سيارة : طيارة: من فئة وسائل النقل\n"
             "ب) طباعة : تأليف: عكس الترتيب الزمني\n"
             "ج) نحو : كتابة: ارتباط علمي\n"
-            "د) حدث : زمان: ظرفية"
+            "د) حدث : زمان: ظرفية\n"
+            "الإجابة الصحيحة: أ) سيارة : طيارة\n"
+            "سبب الاختيار: كلاهما ينتمي إلى فئة وسائل النقل."
         )
         answer = format_verbal_answer_with_database_relations(model_answer, evidence)
         self.assertTrue(answer.startswith("كان : صار\nالعلاقة: فئة"))
         self.assertLess(answer.index("العلاقة: فئة"), answer.index("أ) سيارة : طيارة"))
         self.assertLess(answer.index("د) حدث : زمان"), answer.index("الإجابة:"))
-        self.assertIn("أ) سيارة : طيارة\nالعلاقة: فئة وسائل نقل", answer)
-        self.assertIn("ب) طباعة : تأليف\nالعلاقة: ترتيب إنتاجي", answer)
-        self.assertIn("ج) نحو : كتابة\nالعلاقة: قواعد وتطبيق", answer)
-        self.assertIn("د) حدث : زمان\nالعلاقة: ظرف زماني", answer)
+        self.assertIn("أ) سيارة : طيارة\nب) طباعة : تأليف\nج) نحو : كتابة\nد) حدث : زمان", answer)
+        self.assertNotIn("العلاقة: فئة وسائل نقل", answer)
         self.assertNotIn("تتابع مراحل", answer)
         self.assertNotIn("عكس الترتيب الزمني", answer)
-        self.assertTrue(answer.endswith("الإجابة: أ) سيارة : طيارة"))
+        self.assertIn("كلاهما ينتمي إلى فئة وسائل النقل.", answer)
+        self.assertTrue(answer.endswith("كلاهما ينتمي إلى فئة وسائل النقل."))
 
     def test_verbal_context_never_exposes_internal_database_ids(self):
         pairs = parse_analogy_pairs("كان : صار\nأ) سيارة : طيارة\nب) حدث : زمان")
@@ -715,15 +693,17 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "ب) خبز : دقيق: منتج ومادة خام (لا يطابق)\n"
             "ج) تفاح : عصير: مادة تتحول إلى منتج (يطابق)\n"
             "د) مسمار : حديد: مصنوع من مادة (لا يطابق)\n"
-            "الإجابة الصحيحة: ج) تفاح : عصير"
+            "الإجابة الصحيحة: ج) تفاح : عصير\n"
+            "سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."
         )
         guarded = guard_verbal_answer_consistency(model_answer)
         formatted = format_verbal_answer_with_database_relations(guarded, evidence)
         self.assertIn("العلاقة: يتحول من سائل إلى صلب", formatted)
-        self.assertIn("استنتاج لغوي، غير موثق مباشرة", formatted)
-        self.assertIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
-        self.assertIn("التقييم: يطابق", formatted)
-        self.assertTrue(formatted.endswith("الإجابة: ج) تفاح : عصير"))
+        self.assertIn("استنتاج لغوي", formatted)
+        self.assertNotIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
+        self.assertNotIn("التقييم: يطابق", formatted)
+        self.assertIn("التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة.", formatted)
+        self.assertTrue(formatted.endswith("التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."))
         self.assertNotIn("العلاقة: غير مسجلة.", formatted)
 
     def test_formatter_can_resolve_one_uniquely_matching_model_analysis_without_final_line(self):
@@ -779,7 +759,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         answer = format_verbal_answer_with_database_relations(
             "العلاقة: انتقال (استنتاج لغوي غير موثق مباشرة في القاعدة)", evidence
         )
-        self.assertIn("العلاقة: يتحرك في (مسجلة في قاعدة البيانات)", answer)
+        self.assertIn("العلاقة: يتحرك في", answer)
+        self.assertNotIn("العلاقة: انتقال", answer)
         self.assertNotIn("العلاقة: انتقال", answer)
 
     def test_parser_preserves_duplicate_options_and_original_positions(self):
@@ -790,11 +771,118 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["signature"], pairs[2]["signature"])
         self.assertEqual(pairs[3]["display"], "بيت : باب")
 
-    def test_parser_refuses_to_shift_labels_when_a_labelled_choice_is_unreadable(self):
-        pairs = parse_analogy_pairs(
-            "قلم : كتابة\nأ) سيارة : شارع\nب) ؟؟؟\nج) بيت : باب"
+    def test_example_horse_track_uses_saved_relation_and_answers_new_options_cleanly(self):
+        query = (
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
         )
-        self.assertEqual(pairs, [])
+        pairs = parse_analogy_pairs(query)
+        saved = row(
+            9801,
+            "حصان : مضمار",
+            ["طائرة : سماء", "سفينة : بحر", "قطار : سكة", "سيارة : طريق"],
+            "قطار : سكة",
+            "العلاقة: يتحرك في",
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [saved],
+            "rows": [saved],
+            "stem_relation_evidence": {
+                "relation": "يتحرك في",
+                "relations": ["يتحرك في"],
+                "semantic_keys": ["movement-in"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        model_answer = (
+            "حصان : مضمار\n"
+            "العلاقة: يتحرك في\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة\n"
+            "تحليل الخيارات للتحقق:\n"
+            "أ) اتحاد : قوة: قوة وصفة (لا يطابق)\n"
+            "ب) سيارة : شارع: تتحرك السيارة في الشارع (يطابق)\n"
+            "ج) قدم : حذاء: يلبس في (لا يطابق)\n"
+            "د) خشب : طاولة: مادة وصناعة (لا يطابق)\n"
+            "الإجابة الصحيحة: ب) سيارة : شارع\n"
+            "سبب الاختيار: السيارة تسير في شارع، كما يسير الحصان في المضمار."
+        )
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        guarded = guard_verbal_answer_consistency(model_answer)
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertEqual(
+            formatted,
+            "حصان : مضمار\n"
+            "العلاقة: يتحرك في\n\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة\n\n"
+            "الإجابة: ب) سيارة : شارع\n"
+            "السيارة تسير في شارع، كما يسير الحصان في المضمار.",
+        )
+
+    def test_parser_keeps_visible_options_and_original_labels_when_one_choice_is_unreadable(self):
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) [غير واضح]\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
+        )
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            [
+                "حصان : مضمار",
+                "اتحاد : قوة",
+                "قدم : حذاء",
+                "خشب : طاولة",
+            ],
+        )
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ج", "د"],
+        )
+        answer = format_verbal_answer_with_database_relations(
+            "العلاقة: يتحرك في (استنتاج لغوي غير موثق مباشرة في القاعدة)",
+            {
+                "stem": pairs[0],
+                "options": pairs[1:],
+                "exact_rows": [],
+                "stem_relation_evidence": {
+                    "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+                },
+                "option_relation_evidence": [],
+            },
+        )
+        self.assertIn("أ) اتحاد : قوة", answer)
+        self.assertIn("ج) قدم : حذاء", answer)
+        self.assertIn("د) خشب : طاولة", answer)
+        self.assertNotIn("ب) قدم : حذاء", answer)
+
+    def test_model_answer_label_maps_to_visible_option_when_earlier_choice_is_missing(self):
+        from verbal_knowledge import _selected_option_from_answer, _model_option_analysis
+
+        options = parse_analogy_pairs(
+            "حصان : مضمار\nأ) اتحاد : قوة\nب) [غير واضح]\nج) قدم : حذاء"
+        )[1:]
+        response = (
+            "أ) اتحاد : قوة: لا يطابق\n"
+            "ج) قدم : حذاء: يتحرك في (يطابق)\n"
+            "الإجابة الصحيحة: ج) قدم : حذاء"
+        )
+        self.assertEqual(_selected_option_from_answer(response, options), 1)
+        analysis = _model_option_analysis(response, options)
+        self.assertEqual(analysis[1]["status"], "يطابق")
 
     def test_direct_answer_is_blocked_when_relation_evidence_contradicts_the_source_key(self):
         source = row(
@@ -897,7 +985,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertTrue(guarded.startswith("لا أستطيع اعتماد الخيار أ"))
         formatted = format_verbal_answer_with_database_relations(guarded, evidence)
         self.assertIn("العلاقة: تحول من سائل إلى صلب", formatted)
-        self.assertIn("العلاقة المستنتجة: تصنيف مواد", formatted)
+        self.assertIn("أ) فضة : ذهب", formatted)
+        self.assertIn("ب) خبز : دقيق", formatted)
+        self.assertNotIn("تصنيف مواد", formatted)
         self.assertIn("الإجابة: غير محسومة", formatted)
         self.assertNotIn("الإجابة: أ) فضة : ذهب", formatted)
 
@@ -1045,7 +1135,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         evidence = result["option_relation_evidence"][0]
         self.assertEqual(evidence["relation"], "يتحرك في / يسير في")
         self.assertFalse(evidence["conflict"])
-        self.assertIn("أ) حصان : مضمار\nالعلاقة: يتحرك في / يسير في", answer)
+        self.assertIn("أ) حصان : مضمار", answer)
+        self.assertNotIn("العلاقة: يتحرك في / يسير في", answer)
+        self.assertIn("العلاقة: غير محسومة", answer)
 
     def test_part_whole_relation_does_not_reverse_page_book_order(self):
         query = (
