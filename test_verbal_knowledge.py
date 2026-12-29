@@ -1013,7 +1013,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         guarded = guard_verbal_answer_consistency(response)
         self.assertIn("لا أستطيع اعتماد الخيار أ", guarded)
 
-    def test_database_relation_formatter_does_not_override_guard_veto(self):
+    def test_unique_database_relation_evidence_can_resolve_after_model_guard_veto(self):
         from verbal_knowledge import format_verbal_answer_with_database_relations
 
         pairs = parse_analogy_pairs(
@@ -1038,8 +1038,74 @@ class VerbalKnowledgeTests(unittest.TestCase):
         }
         guarded = "لا أستطيع اعتماد الخيار أ)؛ لم يثبت التطابق الوحيد."
         formatted = format_verbal_answer_with_database_relations(guarded, evidence)
-        self.assertIn("الإجابة: غير محسومة", formatted)
-        self.assertNotIn("الإجابة: ب)", formatted)
+        self.assertIn("العلاقة: يتحرك في", formatted)
+        self.assertIn("الإجابة: ب) سيارة : شارع", formatted)
+        self.assertNotIn("غير محسومة", formatted)
+
+    def test_synonym_source_evidence_resolves_the_synonym_option_after_guard_veto(self):
+        pairs = parse_analogy_pairs(
+            "الكف : المنع\n"
+            "أ) السابق : اللاحق\n"
+            "ب) القبض : البسط\n"
+            "ج) النور : الضياء\n"
+            "د) الشتاء : الخريف"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": "ترادف",
+                "relations": ["ترادف"],
+                "semantic_keys": ["synonymy"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": "تتابع", "semantic_keys": ["sequence"], "conflict": False},
+                {"option_index": 1, "relation": "تضاد", "semantic_keys": ["antonym"], "conflict": False},
+                {"option_index": 2, "relation": "ترادف", "semantic_keys": ["synonymy"], "conflict": False},
+                {"option_index": 3, "relation": "تتابع زمني", "semantic_keys": ["sequence"], "conflict": False},
+            ],
+        }
+        guarded = "لا أستطيع اعتماد الخيار أ)؛ لم يثبت التطابق الوحيد."
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertIn("الإجابة: ج) النور : الضياء", formatted)
+        self.assertNotIn("غير محسومة", formatted)
+
+    def test_model_answer_guard_accepts_bullets_bold_and_bidi_markers_with_current_options(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
+        )
+        response = (
+            "العلاقة: يتحرك في\n"
+            "• **أ) اتحاد : قوة** — قوة ووصف (لا يطابق)\n"
+            "• **ب) سيارة : شارع** — تتحرك السيارة في الشارع (يطابق)\n"
+            "• **ج) قدم : حذاء** — يلبس في (لا يطابق)\n"
+            "• **د) خشب : طاولة** — مادة وصناعة (لا يطابق)\n"
+            "الإجابة الصحيحة: **ب) سيارة : شارع**\u200e"
+        )
+        guarded = guard_verbal_answer_consistency(response, options=pairs[1:])
+        self.assertEqual(guarded, response)
+
+    def test_model_answer_guard_still_rejects_two_matching_options_with_current_options(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\nأ) سيارة : شارع\nب) قطار : سكة"
+        )
+        response = (
+            "• أ) سيارة : شارع: يتحرك في (يطابق)\n"
+            "• ب) قطار : سكة: يتحرك في (يطابق)\n"
+            "الإجابة الصحيحة: أ) سيارة : شارع"
+        )
+        guarded = guard_verbal_answer_consistency(response, options=pairs[1:])
+        self.assertTrue(guarded.startswith("لا أستطيع اعتماد الخيار أ"))
 
     def test_verbal_answer_guard_rejects_choice_marked_as_nonmatching(self):
         from verbal_knowledge import guard_verbal_answer_consistency
