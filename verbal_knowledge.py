@@ -810,9 +810,10 @@ def format_verbal_answer_with_database_relations(
         relation = stem_evidence.get("relation")
         stem_semantic_keys = set(stem_evidence.get("semantic_keys") or [])
         candidates = []
-        if guard_blocked:
-            selection_state = "guard"
-        if not guard_blocked and relation and stem_semantic_keys:
+        # A model-guard veto blocks the model's own choice, not independent
+        # source evidence. A single non-conflicting option with the same
+        # database relation signature may still resolve the question safely.
+        if relation and stem_semantic_keys:
             for evidence in result.get("option_relation_evidence") or []:
                 if evidence.get("conflict") or not evidence.get("relation"):
                     continue
@@ -827,6 +828,8 @@ def format_verbal_answer_with_database_relations(
         if len(candidates) == 1:
             selected_index = candidates[0]
             selection_state = "relation"
+        elif guard_blocked:
+            selection_state = "guard"
 
     if selected_index is None and not selection_state and not guard_blocked:
         selected_index = _selected_option_from_answer(answer_text, options)
