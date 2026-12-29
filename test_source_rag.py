@@ -2246,3 +2246,203 @@ class SourceContextMatchQualityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class VerbalPassageEvidenceTests(unittest.TestCase):
+    def test_exact_verbal_match_attaches_highlights_and_question_side_notes(self):
+        stem = "من خلال النص فإن صفة التروي تعتبر:"
+        raw = {
+            "passage": {
+                "id": "P1",
+                "title": "قطعة الرفق",
+                "text": "يمكن تنمية صفة الرفق بالتدريب والمحاولة.",
+                "highlighted_sentences": ["صفة الرفق يمكن تنميتها بالتدريب والمحاولة."],
+            },
+            "questions": [{
+                "question_text": stem,
+                "options": ["نادرة", "منتشرة", "مكتسبة", "مندثرة"],
+                "stored_answer": "ج",
+                "review_note": "هذه الملاحظة تخص السؤال نفسه.",
+                "needs_review": False,
+                "passage_id": "P1",
+            }],
+        }
+        row = question(
+            "ihab_verbal",
+            id=9201,
+            source_page_id=920,
+            question_text=stem,
+            options=[
+                {"label": "أ", "text": "نادرة"},
+                {"label": "ب", "text": "منتشرة"},
+                {"label": "ج", "text": "مكتسبة"},
+                {"label": "د", "text": "مندثرة"},
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_order=2,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 550,
+                    "title": "قطعة الرفق",
+                    "passage_text": "نص القطعة المحفوظ في جدول passages.",
+                    "source_page_id": 920,
+                    "display_order": 1,
+                }],
+                "source_pages": [{
+                    "id": 920,
+                    "raw_extraction": raw,
+                    "content_blocks": {
+                        "page_notes": ["ملاحظة جانبية بجانب السؤال الثاني تخص صفة التروي."]
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_text"], "نص القطعة المحفوظ في جدول passages.")
+        self.assertEqual(
+            attached["passage_highlights"],
+            ["صفة الرفق يمكن تنميتها بالتدريب والمحاولة."],
+        )
+        self.assertEqual(
+            attached["source_review_note"],
+            "هذه الملاحظة تخص السؤال نفسه.",
+        )
+        self.assertEqual(
+            attached["source_page_notes"],
+            ["ملاحظة جانبية بجانب السؤال الثاني تخص صفة التروي."],
+        )
+        context = build_source_context([attached])
+        self.assertIn("جمل معلّمة في نص القطعة بالمصدر", context)
+        self.assertIn("صفة الرفق يمكن تنميتها بالتدريب والمحاولة.", context)
+        self.assertIn("ملاحظة توضيحية مرتبطة بهذا السؤال", context)
+        self.assertIn("ملاحظة جانبية بجانب السؤال الثاني", context)
+
+    def test_question_review_note_marked_needs_review_blocks_direct_answer(self):
+        stem = "العدل : الميزان العلاقة: يمثله"
+        row = question(
+            "ihab_verbal",
+            id=9202,
+            source_page_id=921,
+            question_text=stem,
+            options=["المطرقة : القاضي", "السلام : الحمامة", "القوة : الشجاعة", "الليل : السواد"],
+            stored_answer="ب",
+            explanation=None,
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+            incomplete=False,
+            source_review_warning="العلامة البصرية غير حاسمة بين خيارين.",
+            source_review_needs_review=True,
+        )
+        query = (
+            stem + "\n"
+            "أ) المطرقة : القاضي\n"
+            "ب) السلام : الحمامة\n"
+            "ج) القوة : الشجاعة\n"
+            "د) الليل : السواد"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "review_required")
+        formatted = format_exact_source_answer(result)
+        self.assertIn("يحتاج مراجعة", formatted)
+        self.assertNotIn("الإجابة الصحيحة: ب)", formatted)
+
+    def test_question_side_note_is_not_attached_when_raw_choices_do_not_match(self):
+        stem = "سؤال له خيارات مختلفة"
+        row = question(
+            "ihab_verbal",
+            id=9203,
+            source_page_id=922,
+            question_text=stem,
+            options=["أول", "ثان", "ثالث", "رابع"],
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 922,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["أول", "ثان", "ثالث", "خيار مختلف"],
+                            "review_note": "ملاحظة تخص نسخة أخرى من السؤال.",
+                            "needs_review": False,
+                        }]
+                    },
+                    "content_blocks": {"page_notes": []},
+                }]
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertNotIn("source_review_note", attached)
+        self.assertNotIn("source_review_warning", attached)
+
+    def test_page_note_for_another_question_is_not_attached_even_if_words_overlap(self):
+        row = question(
+            "ihab_verbal",
+            id=9204,
+            source_page_id=923,
+            question_text="السؤال عن التروي والرفق.",
+            options=["التدريب", "السرعة", "العنف", "الإهمال"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_order=3,
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 923,
+                    "raw_extraction": {"questions": []},
+                    "content_blocks": {
+                        "page_notes": ["ملاحظة بجانب السؤال الثاني عن التروي والرفق."]
+                    },
+                }]
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertNotIn("source_page_notes", attached)
+
+    def test_reading_comprehension_without_saved_explanation_uses_passage_context(self):
+        stem = "ما الفكرة التي يؤكدها النص؟"
+        row = question(
+            "ihab_verbal",
+            id=9205,
+            question_text=stem,
+            options=["الرفق", "العنف", "التسرع", "الإهمال"],
+            stored_answer="أ",
+            explanation=None,
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text="يمكن تنمية الرفق بالتدريب، وله أثر جميل في العلاقات.",
+            passage_highlights=["يمكن تنمية الرفق بالتدريب."],
+            needs_image=False,
+            incomplete=False,
+        )
+        query = (
+            stem + "\n"
+            "أ) الرفق\n"
+            "ب) العنف\n"
+            "ج) التسرع\n"
+            "د) الإهمال"
+        )
+
+        self.assertIsNone(resolve_exact_source_answer(query, [row]))
