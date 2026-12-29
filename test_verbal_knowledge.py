@@ -10,6 +10,7 @@ from verbal_knowledge import (
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
     format_verbal_answer_with_database_relations,
+    guard_verbal_answer_consistency,
     is_verbal_analogy_question,
     direct_analogy_unresolved_reason,
     verbal_answer_consistency_diagnostics,
