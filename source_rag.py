@@ -1524,10 +1524,32 @@ def _attach_verbal_page_passages(
                 if value not in highlights:
                     highlights.append(value)
             text_value = str(item.get("text") or "").strip()
-            if text_value or item_highlights:
+            passage_note = str(item.get("review_note") or "").strip()
+            passage_needs_review = (
+                item.get("needs_review") is True
+                or str(item.get("needs_review") or "").strip().casefold()
+                in {"true", "1", "yes"}
+            )
+            if passage_note:
+                if passage_needs_review:
+                    row["source_review_needs_review"] = True
+                    existing_warning = str(row.get("source_review_warning") or "").strip()
+                    row["source_review_warning"] = " | ".join(
+                        dict.fromkeys(
+                            value for value in (existing_warning, passage_note) if value
+                        )
+                    )
+                else:
+                    existing_passage_notes = list(row.get("source_passage_notes") or [])
+                    if passage_note not in existing_passage_notes:
+                        existing_passage_notes.append(passage_note)
+                    row["source_passage_notes"] = existing_passage_notes
+            if text_value or item_highlights or passage_note:
                 evidence_records.append({
                     "title": str(item.get("title") or "").strip() or None,
                     "highlighted_sentences": item_highlights,
+                    "source_note": passage_note or None,
+                    "needs_review": passage_needs_review,
                 })
         if highlights:
             row["passage_highlights"] = highlights
@@ -3092,6 +3114,11 @@ def build_source_context(
             lines.append(
                 "ملاحظات هامشية رُبطت بهذا السؤال بحسب رقم السؤال أو تطابق النص: "
                 + " | ".join(str(note) for note in question["source_page_notes"])
+            )
+        if question.get("source_passage_notes"):
+            lines.append(
+                "ملاحظات محفوظة على القطعة المرتبطة بهذا السؤال: "
+                + " | ".join(str(note) for note in question["source_passage_notes"])
             )
         if question.get("passage_highlights"):
             lines.append(
