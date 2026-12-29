@@ -383,7 +383,7 @@ def generate_gemini_content(contents, thinking_level=None):
 
 
 def search_similar_questions(
-    query_text, expand_query=False, question_kind=None, match_count=3
+    query_text, expand_query=False, question_kind=None, match_count=8
 ):
     """Return up to three eligible examples from the classified question subtype."""
     started = time.perf_counter()
@@ -510,14 +510,16 @@ def ask_gemini(
         + str(question_kind.get("category") or "غير محسوم")
         + " / "
         + str(question_kind.get("subcategory") or "نوع فرعي غير محسوم")
-        + ". عدد الأمثلة المسترجعة من النوع نفسه: "
+        + ". عدد المرشحين المسترجعين من النوع نفسه: "
         + str(len(same_type_examples or []))
         + "."
     )
     prompt += (
-        "\nتعامل مع الأمثلة الثلاثة أو أقل على أنها مراجع لطريقة التفكير والعلاقة والقانون والشرح؛ "
-        "لا تنقل الإجابة المحفوظة من سؤال مختلف. أعد حل السؤال الحالي وخياراته من البداية، "
-        "ولا تملأ خيارًا لم تتمكن من قراءته."
+        "\nلديك مرشحون مسترجعون من النوع الفرعي نفسه. اختر من بينهم أقرب ثلاثة دلاليًا للسؤال الحالي فقط "
+        "بناءً على علاقة السؤال أو المفهوم أو بنية المطلوب أو طريقة الحل؛ تجاهل المرشحين الأقل صلة حتى "
+        "لو تشابهت كلماتهم مع السؤال. إذا كان عدد المرشحين ثلاثة أو أقل فاستخدم المتاح منهم. "
+        "لا تنقل إجابة سؤال سابق؛ استخدم أمثلته وشروحه لفهم المبدأ ثم أعد حل السؤال الحالي من البداية. "
+        "لا تملأ خيارًا لم تتمكن من قراءته ولا تخترع خيارًا غير ظاهر."
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
@@ -799,7 +801,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 search_text,
                 expand_query=section_lookup,
                 question_kind=question_kind,
-                match_count=3,
+                match_count=8,
             )
             if search_text.strip()
             else []
@@ -1160,7 +1162,7 @@ def handle_text(message):
             search_text,
             expand_query=section_lookup,
             question_kind=question_kind,
-            match_count=3,
+            match_count=8,
         )
         analogy_evidence = search_verbal_analogy_evidence(
             supabase,
