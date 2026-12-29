@@ -822,7 +822,15 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             return
 
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
-        if direct_analogy_answer and should_use_direct_analogy_answer(instruction):
+        source_review_blocks_direct_analogy = any(
+            isinstance(row, dict) and bool(row.get("source_review_needs_review"))
+            for row in exact_source_rows
+        )
+        if (
+            direct_analogy_answer
+            and should_use_direct_analogy_answer(instruction)
+            and not source_review_blocks_direct_analogy
+        ):
             sent_message = reply_safely(reply_message, direct_analogy_answer)
             answer_id = persist_answer_message(
                 reply_message,
@@ -1150,7 +1158,15 @@ def handle_text(message):
             return
 
         direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
-        if direct_analogy_answer and should_use_direct_analogy_answer(current_instruction):
+        source_review_blocks_direct_analogy = any(
+            isinstance(row, dict) and bool(row.get("source_review_needs_review"))
+            for row in exact_source_rows
+        )
+        if (
+            direct_analogy_answer
+            and should_use_direct_analogy_answer(current_instruction)
+            and not source_review_blocks_direct_analogy
+        ):
             print("Text analogy resolved directly from matching source records; Gemini answer generation skipped.")
             sent_message = reply_safely(message, direct_analogy_answer)
             answer_id = persist_answer_message(
