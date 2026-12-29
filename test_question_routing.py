@@ -83,6 +83,19 @@ class QuestionRoutingTests(unittest.TestCase):
         )
         self.assertEqual([row["id"] for row in result], [1, 3, 5])
 
+    def test_retrieval_can_supply_eight_same_type_candidates_for_model_reranking(self):
+        rows = [
+            {"id": index, "category": "verbal", "subcategory": "analogy", "source_code": "ihab_verbal"}
+            for index in range(1, 11)
+        ]
+        result = filter_similar_question_examples(
+            rows,
+            {"category": "verbal", "subcategory": "analogy", "confidence": "high"},
+            limit=8,
+        )
+        self.assertEqual(len(result), 8)
+        self.assertEqual([row["id"] for row in result], list(range(1, 9)))
+
     def test_retrieval_uses_unlabelled_same_category_rows_only_as_subtype_fallback(self):
         rows = [
             {"id": 1, "category": "verbal", "subcategory": "contextual_error", "source_code": "ihab_verbal"},
