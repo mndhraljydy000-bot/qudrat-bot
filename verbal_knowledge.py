@@ -20,12 +20,14 @@ _INLINE_OPTION_SPLIT_RE = re.compile(
 )
 
 
-_OCR_FORMATTING_CONTROLS_RE = re.compile(r"[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
-
-
 def _strip_ocr_formatting_controls(value: Any) -> str:
-    """Remove invisible direction/zero-width controls that split OCR option labels."""
-    return _OCR_FORMATTING_CONTROLS_RE.sub("", str(value or "")).replace("\u00a0", " ")
+    """Remove Unicode formatting controls before parsing OCR option labels."""
+    text = str(value or "")
+    return "".join(
+        " " if char == "\u00a0" else char
+        for char in text
+        if unicodedata.category(char) != "Cf" and char != "\u00ad"
+    )
 
 
 _POLL_PERCENT_LINE_RE = re.compile(r"^\s*\d+(?:[.,٫]\d+)?\s*[%٪]\s*$")
@@ -520,23 +522,32 @@ def _is_designated_route_movement_pair(pair: Dict[str, Any]) -> bool:
 
 
 def _ocr_pair_side_signature(value: Any) -> str:
-    """Tolerate common OCR loss of Arabic hamza only in corroborated source-answer matching."""
+    """Normalize a bounded set of common Arabic OCR character confusions."""
     normalized = normalize_phrase(value)
-    return normalized.replace("ؤ", "و").replace("ئ", "ي").replace("ء", "")
+    return (
+        normalized
+        .replace("ؤ", "و")
+        .replace("ئ", "ي")
+        .replace("ء", "")
+        .replace("ة", "ه")
+        .replace("ی", "ي")
+        .replace("ک", "ك")
+    )
+
+
+def _ocr_pair_signature(
+    pair: Dict[str, Any], *, undirected: bool = False
+) -> Any:
+    left = _ocr_pair_side_signature(pair.get("left"))
+    right = _ocr_pair_side_signature(pair.get("right"))
+    return tuple(sorted((left, right))) if undirected else f"{left}\u241f{right}"
 
 
 def _pair_matches_with_ocr_tolerance(
     left: Dict[str, Any], right: Dict[str, Any]
 ) -> bool:
-    """Match a saved answer to a photographed choice despite a narrow hamza OCR variant."""
-    if left.get("signature") == right.get("signature"):
-        return True
-    return (
-        _ocr_pair_side_signature(left.get("left"))
-        == _ocr_pair_side_signature(right.get("left"))
-        and _ocr_pair_side_signature(left.get("right"))
-        == _ocr_pair_side_signature(right.get("right"))
-    )
+    """Match a saved answer to a photographed choice despite bounded OCR variants."""
+    return _ocr_pair_signature(left) == _ocr_pair_signature(right)
 
 
 def _build_designated_route_decision(
@@ -653,12 +664,16 @@ def _summarize_relations(values: List[Any]) -> Dict[str, Any]:
 
 
 def _option_pair_set(
-    options: Any, *, undirected: bool = False
+    options: Any, *, undirected: bool = False, ocr_tolerant: bool = False
 ) -> Optional[Tuple[Any, ...]]:
     parsed = []
     for value in _as_option_texts(options):
         pair = _parse_pair_line(value)
-        if pair:
+        if not pair:
+            continue
+        if ocr_tolerant:
+            parsed.append(_ocr_pair_signature(pair, undirected=undirected))
+        else:
             parsed.append(
                 _undirected_pair_signature(pair) if undirected else pair["signature"]
             )
@@ -696,13 +711,15 @@ def direct_analogy_unresolved_reason(
 
     category_relation = _is_category_relation(summary.get("relation"))
     current_set = tuple(sorted(
-        _undirected_pair_signature(pair) if category_relation else pair["signature"]
+        _ocr_pair_signature(pair, undirected=category_relation)
         for pair in current_options
     ))
     matching_rows = [
         row for row in exact_rows
         if _option_pair_set(
-            row.get("options"), undirected=category_relation
+            row.get("options"),
+            undirected=category_relation,
+            ocr_tolerant=True,
         ) == current_set
     ]
     if not matching_rows:
@@ -782,7 +799,7 @@ def build_direct_analogy_decision(
 
     category_relation = _is_category_relation(relation_hint)
     current_option_set = tuple(sorted(
-        _undirected_pair_signature(pair) if category_relation else pair["signature"]
+        _ocr_pair_signature(pair, undirected=category_relation)
         for pair in current_options
     ))
     matching_set_rows = []
@@ -790,7 +807,9 @@ def build_direct_analogy_decision(
 
     for row in exact_rows:
         row_option_set = _option_pair_set(
-            row.get("options"), undirected=category_relation
+            row.get("options"),
+            undirected=category_relation,
+            ocr_tolerant=True,
         )
         if row_option_set != current_option_set:
             continue
@@ -803,13 +822,13 @@ def build_direct_analogy_decision(
 
         matches = [
             index for index, option in enumerate(current_options)
-            if option["signature"] == answer_pair["signature"]
+            if _pair_matches_with_ocr_tolerance(option, answer_pair)
         ]
         if not matches and category_relation:
-            answer_undirected = _undirected_pair_signature(answer_pair)
+            answer_undirected = _ocr_pair_signature(answer_pair, undirected=True)
             matches = [
                 index for index, option in enumerate(current_options)
-                if _undirected_pair_signature(option) == answer_undirected
+                if _ocr_pair_signature(option, undirected=True) == answer_undirected
             ]
         if len(matches) == 1:
             votes.setdefault(matches[0], []).append(row)
@@ -1013,6 +1032,17 @@ def _clean_model_answer_text(answer_text: Any) -> str:
     return "\n".join(cleaned_lines)
 
 
+def _normalize_model_option_label(value: Any) -> str:
+    """Map Arabic and Latin A-F option labels to canonical Arabic labels."""
+    label = str(value or "").strip()
+    english = {"A": "أ", "B": "ب", "C": "ج", "D": "د", "E": "هـ", "F": "و"}
+    if label.upper() in english:
+        return english[label.upper()]
+    if label in {"إ", "آ", "ا"}:
+        return "أ"
+    return label
+
+
 def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]) -> Optional[int]:
     """Read a model-selected option label only when it maps to the current option list."""
     text = _clean_model_answer_text(answer_text)
@@ -1022,7 +1052,7 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
     answer_pattern = re.compile(
         r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
         r"الاختيار\s+(?:الصحيح|المعتمد)|الجواب)"
-        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
+        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]))\s*[).:：]"
     )
     matches = list(answer_pattern.finditer(text))
     if matches:
@@ -1032,14 +1062,14 @@ def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]
         # If the model listed several choices but omitted a final answer, do
         # not mistake the first or last item in that breakdown for its choice.
         bare_pattern = re.compile(
-            r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]\s*(.+)$",
+            r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]))\s*[).:：]\s*(.+)$",
             re.MULTILINE,
         )
         bare_matches = list(bare_pattern.finditer(text))
         if len(bare_matches) != 1:
             return None
         label = bare_matches[0].group(1)
-    normalized = "أ" if label in {"أ", "إ", "آ", "ا"} else label
+    normalized = _normalize_model_option_label(label)
     matches = [
         index for index, option in enumerate(options)
         if _option_label_for_pair(option, index) == normalized
@@ -1126,13 +1156,13 @@ def _model_option_analysis(
     duplicate_indexes = set()
     for line in lines:
         match = re.match(
-            r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:：\-]\s*(.+?)\s*$",
+            r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])\s*[).:：\-]\s*(.+?)\s*$",
             line,
         )
         if not match:
             continue
         raw_label, description = match.groups()
-        label = "أ" if raw_label in {"أ", "إ", "آ", "ا"} else raw_label
+        label = _normalize_model_option_label(raw_label)
         matching_indexes = [
             index for index, option in enumerate(options)
             if _option_label_for_pair(option, index) == label
@@ -1153,19 +1183,27 @@ def _model_option_analysis(
         else:
             continue
 
-        negative = bool(re.search(
-            r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
-            remainder,
-        ))
-        positive = not negative and bool(re.search(
-            r"(?:يطابق|تطابق|يتطابق|مطابق(?:ة)?)",
-            remainder,
-        ))
+        negative_pattern = (
+            r"(?:لا\s+(?:يطابق|تطابق|يتطابق|ينطبق|يتوافق|يشبه|يماثل)|"
+            r"غير\s+(?:مطابق|متوافق|مماثل)|ليس\s+(?:مطابق|متوافق|مماثل)|"
+            r"مختلف(?:ة)?|لا\s+يناسب)"
+        )
+        positive_pattern = (
+            r"(?:يطابق|تطابق|يتطابق|ينطبق|يناسب|يتوافق|تتوافق|يشبه|يماثل|"
+            r"مطابق(?:ة)?|متوافق(?:ة)?|مماثل(?:ة)?|نفس\s+العلاقة)"
+        )
+        negative = bool(re.search(negative_pattern, remainder))
+        positive = not negative and bool(re.search(positive_pattern, remainder))
         status = "لا يطابق" if negative else "يطابق" if positive else None
         relation = re.sub(
-            r"[\(\[]?\s*(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق|يطابق|تطابق|يتطابق|مطابق(?:ة)?)\s*[\)\]]?",
+            r"[\(\[]?\s*" + negative_pattern + r"\s*[\)\]]?",
             "",
             remainder,
+        )
+        relation = re.sub(
+            r"[\(\[]?\s*" + positive_pattern + r"\s*[\)\]]?",
+            "",
+            relation,
         )
         relation = re.sub(r"\s+", " ", relation).strip(" :-—؛،.()[]")
 
@@ -1337,32 +1375,25 @@ def format_direct_analogy_answer(
     )
 
 
-def guard_verbal_answer_consistency(
+def verbal_answer_consistency_diagnostics(
     answer_text: Any,
     options: Optional[List[Dict[str, str]]] = None,
-) -> str:
-    """Require one uniquely supported model choice, parsing the actual current choices when available."""
-    original_text = str(answer_text or "")
-    text = _clean_model_answer_text(original_text)
-
+) -> Dict[str, Any]:
+    """Return non-content diagnostics explaining why the model-answer guard accepted or withheld."""
+    text = _clean_model_answer_text(answer_text)
     answer_pattern = re.compile(
-        r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?"
-        r"|الخيار\s+الأقرب(?:\s+أو\s+المعتمد)?"
-        r"|الخيار\s+المعتمد|الاختيار\s+(?:الصحيح|المعتمد))"
-        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：]"
+        r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
+        r"الخيار\s+الأقرب(?:\s+أو\s+المعتمد)?|"
+        r"الخيار\s+المعتمد|الاختيار\s+(?:الصحيح|المعتمد))"
+        r"[^\n]{0,100}?((?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]))\s*[).:：]"
     )
     selected = list(answer_pattern.finditer(text))
-    if not selected:
-        return original_text
-
-    label = selected[-1].group(1)
-    normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
-
+    label = _normalize_model_option_label(selected[-1].group(1)) if selected else None
+    analysis: Dict[int, Dict[str, Optional[str]]] = {}
+    unique_index = None
+    selected_index = None
+    accepted = False
     if options:
-        # Use the same exact-option parser as the final formatter. This avoids
-        # rejecting analysis solely because Gemini wrapped it in bullets, bold,
-        # HTML, or direction marks, while still requiring every visible option
-        # to be explicitly classified and exactly one to match.
         analysis = _model_option_analysis(text, options)
         unique_index = _unique_model_matching_option(analysis, len(options))
         selected_index = _selected_option_from_answer(text, options)
@@ -1370,43 +1401,72 @@ def guard_verbal_answer_consistency(
             unique_index is not None
             and selected_index is not None
             and selected_index == unique_index
-            and _option_label_for_pair(options[selected_index], selected_index)
-            == normalized_label
+            and _option_label_for_pair(options[selected_index], selected_index) == label
         )
     else:
         nonmatching_labels = set()
         matching_labels = set()
         option_line_re = re.compile(
-            r"^\s*(?:الخيار\s+)?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：\-]\s*(.+)$"
+            r"^\s*(?:الخيار\s+)?((?:أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f]))\s*[).:：\-]\s*(.+)$"
+        )
+        negative_pattern = (
+            r"(?:لا\s+(?:يطابق|تطابق|يتطابق|ينطبق|يتوافق|يشبه|يماثل)|"
+            r"غير\s+(?:مطابق|متوافق|مماثل)|ليس\s+(?:مطابق|متوافق|مماثل)|"
+            r"مختلف(?:ة)?|لا\s+يناسب)"
+        )
+        positive_pattern = (
+            r"(?:يطابق|تطابق|يتطابق|ينطبق|يناسب|يتوافق|تتوافق|يشبه|يماثل|"
+            r"مطابق(?:ة)?|متوافق(?:ة)?|مماثل(?:ة)?|نفس\s+العلاقة)"
         )
         for line in text.splitlines():
             option_match = option_line_re.match(line)
             if not option_match:
                 continue
             raw_label, description = option_match.groups()
-            option_label = "أ" if raw_label in {"أ", "إ", "آ", "ا"} else raw_label
-            negative = bool(re.search(
-                r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
-                description,
-            ))
-            positive = not negative and bool(re.search(
-                r"(?:يطابق|تطابق|يتطابق|مطابق(?:ة)?)",
-                description,
-            ))
+            option_label = _normalize_model_option_label(raw_label)
+            negative = bool(re.search(negative_pattern, description))
+            positive = not negative and bool(re.search(positive_pattern, description))
             if negative:
                 nonmatching_labels.add(option_label)
                 matching_labels.discard(option_label)
             elif positive:
                 matching_labels.add(option_label)
         accepted = (
-            normalized_label not in nonmatching_labels
+            label not in nonmatching_labels
             and len(matching_labels) == 1
-            and normalized_label in matching_labels
+            and label in matching_labels
         )
+        analysis = {
+            index: {"status": "يطابق" if option_label in matching_labels else "لا يطابق"}
+            for index, option_label in enumerate(sorted(matching_labels | nonmatching_labels))
+        }
+    return {
+        "has_final_answer_label": bool(selected),
+        "answer_label": label,
+        "selected_option_index": selected_index,
+        "unique_analysis_index": unique_index,
+        "analysis_count": len(analysis),
+        "analysis_statuses": {
+            str(index): item.get("status")
+            for index, item in sorted(analysis.items())
+        },
+        "accepted": accepted,
+    }
 
-    if not accepted:
+
+def guard_verbal_answer_consistency(
+    answer_text: Any,
+    options: Optional[List[Dict[str, str]]] = None,
+) -> str:
+    """Require a uniquely supported model choice, using the actual current option labels."""
+    original_text = str(answer_text or "")
+    diagnostics = verbal_answer_consistency_diagnostics(original_text, options)
+    if not diagnostics["has_final_answer_label"]:
+        return original_text
+    if not diagnostics["accepted"]:
+        label = diagnostics["answer_label"] or "غير محدد"
         return (
-            f"لا أستطيع اعتماد الخيار {normalized_label})؛ لأن التحليل لم يثبت أن هذا الخيار "
+            f"لا أستطيع اعتماد الخيار {label})؛ لأن التحليل لم يثبت أن هذا الخيار "
             "هو المطابق الوحيد لعلاقة الزوج الأصلي. لذلك لن أختار الخيار الأقرب بالتخمين، "
             "ويجب إعادة فحص العلاقة ومقارنة الخيارات أو الرجوع إلى نسخة السؤال في المصدر."
             "\n\nتحليل النموذج الذي لم يُعتمد كإجابة نهائية:\n"
@@ -1550,7 +1610,7 @@ def _recover_analogy_query_from_source_rows(
         if len(option_pairs) < 2 or any(pair is None for pair in option_pairs):
             continue
         normalized_pairs = [pair for pair in option_pairs if pair is not None]
-        option_set = tuple(sorted(pair["signature"] for pair in normalized_pairs))
+        option_set = tuple(sorted(_ocr_pair_signature(pair) for pair in normalized_pairs))
         candidates.setdefault(option_set, []).append((row, normalized_pairs))
 
     if not candidates:
@@ -1561,10 +1621,10 @@ def _recover_analogy_query_from_source_rows(
     ) -> bool:
         if len(observed_options) > len(canonical_options):
             return False
-        remaining = [pair["signature"] for pair in canonical_options]
+        remaining = [_ocr_pair_signature(pair) for pair in canonical_options]
         for observed in observed_options:
             try:
-                remaining.remove(observed["signature"])
+                remaining.remove(_ocr_pair_signature(observed))
             except ValueError:
                 return False
         return True
@@ -1581,8 +1641,8 @@ def _recover_analogy_query_from_source_rows(
 
     selected_records = candidates[matching_sets[0]]
     canonical_options = selected_records[0][1]
-    observed_signatures = [pair["signature"] for pair in observed_options]
-    canonical_signatures = [pair["signature"] for pair in canonical_options]
+    observed_signatures = [_ocr_pair_signature(pair) for pair in observed_options]
+    canonical_signatures = [_ocr_pair_signature(pair) for pair in canonical_options]
     if observed_signatures != canonical_signatures:
         return None
     # Keep the student's actual OCR text and original labels. The source rows

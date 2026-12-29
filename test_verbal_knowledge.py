@@ -10,8 +10,10 @@ from verbal_knowledge import (
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
     format_verbal_answer_with_database_relations,
+    guard_verbal_answer_consistency,
     is_verbal_analogy_question,
     direct_analogy_unresolved_reason,
+    verbal_answer_consistency_diagnostics,
 )
 
 
@@ -1030,6 +1032,99 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("الإجابة: أ) قبيلة : رجل", formatted)
         self.assertNotIn("أ) أ قبيلة", formatted)
         self.assertNotIn("ب) ب جماعة", formatted)
+
+    def test_sarb_source_matches_full_option_set_after_bounded_arabic_ocr_variants(self):
+        question = (
+            "\u2060سرب : طير\n"
+            "A) \u2060أ) قبيله : رجل\n"
+            "B) \u2060ب) جماعه : قوم\n"
+            "C) \u2060ج) اصبع : يد\n"
+            "D) \u2060د) شبل : أسد"
+        )
+        source = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        source["source_page_id"] = 442
+
+        evidence = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            question,
+            source_rows=[source],
+        )
+        self.assertIsNotNone(evidence)
+        self.assertTrue(evidence["source_option_fallback"])
+        self.assertEqual(
+            [item["display"] for item in evidence["options"]],
+            [
+                "قبيله : رجل",
+                "جماعه : قوم",
+                "اصبع : يد",
+                "شبل : أسد",
+            ],
+        )
+        decision = build_direct_analogy_decision(evidence)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        formatted = format_direct_analogy_answer(evidence)
+        self.assertIn("الإجابة: أ) قبيله : رجل", formatted)
+        self.assertIn("سبب الاختيار:", formatted)
+
+    def test_war_men_analogy_accepts_latin_sparse_labels_and_explicit_synonym_judgments(self):
+        question = (
+            "حرب : رجال\n"
+            "A) جمال : نساء\n"
+            "B) غابة : غزال\n"
+            "D) سيارة : بنزين"
+        )
+        pairs = parse_analogy_pairs(question)
+        self.assertEqual(len(pairs), 4)
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ب", "د"],
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None,
+                "relations": [],
+                "semantic_keys": [],
+                "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        model_answer = (
+            "العلاقة: مكان مشاركة أو تواجد (استنتاج لغوي)\n"
+            "تحليل الخيارات للتحقق:\n"
+            "A) جمال : نساء: صفة وارتباط (لا يطابق)\n"
+            "B) غابة : غزال: موطن الحيوان (ينطبق)\n"
+            "D) سيارة : بنزين: وقود واحتياج (لا ينطبق)\n"
+            "الإجابة الصحيحة: B) غابة : غزال\n"
+            "سبب الاختيار: الغابة موطن الغزال، كما أن الحرب مكان وجود الرجال."
+        )
+        diagnostics = verbal_answer_consistency_diagnostics(
+            model_answer, options=pairs[1:]
+        )
+        self.assertTrue(diagnostics["accepted"])
+        self.assertEqual(diagnostics["selected_option_index"], 1)
+        self.assertEqual(diagnostics["unique_analysis_index"], 1)
+        self.assertEqual(diagnostics["analysis_count"], 3)
+
+        guarded = guard_verbal_answer_consistency(
+            model_answer, options=pairs[1:]
+        )
+        self.assertEqual(guarded, model_answer)
+        formatted = format_verbal_answer_with_database_relations(
+            guarded, evidence
+        )
+        self.assertIn("الإجابة: ب) غابة : غزال", formatted)
+        self.assertIn("سبب الاختيار: الغابة موطن الغزال", formatted)
+        self.assertNotIn("الإجابة: ج)", formatted)
 
     def test_english_ocr_labels_with_duplicate_arabic_markers_resolve_sarb_answer(self):
         question = (
