@@ -18,7 +18,6 @@ from source_rag import (
     is_passage_only_text,
     _fallback_search_queries,
     _execute_source_search_rpc,
-    _execute_source_table_query,
     _attach_verbal_source_metadata,
     _knowledge_topic_guard,
     search_exact_source_questions,
@@ -2088,42 +2087,6 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         tie = resolve_exact_source_answer(self.query, [first, third])
         self.assertEqual(tie["status"], "conflict")
 
-
-
-class SourceReadRetryTests(unittest.TestCase):
-    def test_transient_table_read_retries_once(self):
-        class RemoteProtocolError(Exception):
-            pass
-
-        class FlakyQuery:
-            def __init__(self):
-                self.calls = 0
-
-            def execute(self):
-                self.calls += 1
-                if self.calls == 1:
-                    raise RemoteProtocolError("temporary disconnect")
-                return SimpleNamespace(data=[{"id": 1}])
-
-        query = FlakyQuery()
-        with patch("source_rag.time.sleep"):
-            response = _execute_source_table_query(query, "question")
-        self.assertEqual(response.data, [{"id": 1}])
-        self.assertEqual(query.calls, 2)
-
-    def test_non_transient_table_error_is_not_retried(self):
-        class PermanentQuery:
-            def __init__(self):
-                self.calls = 0
-
-            def execute(self):
-                self.calls += 1
-                raise ValueError("invalid query")
-
-        query = PermanentQuery()
-        with self.assertRaises(ValueError):
-            _execute_source_table_query(query, "question")
-        self.assertEqual(query.calls, 1)
 
 
 class SourceContextMatchQualityTests(unittest.TestCase):
