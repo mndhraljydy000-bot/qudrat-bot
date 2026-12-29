@@ -394,6 +394,105 @@ def _is_designated_route_movement_pair(pair: Dict[str, Any]) -> bool:
     return subject in moving_subjects and place in designated_routes
 
 
+def _ocr_pair_side_signature(value: Any) -> str:
+    """Tolerate common OCR loss of Arabic hamza only in corroborated source-answer matching."""
+    normalized = normalize_phrase(value)
+    return normalized.replace("ؤ", "و").replace("ئ", "ي").replace("ء", "")
+
+
+def _pair_matches_with_ocr_tolerance(
+    left: Dict[str, Any], right: Dict[str, Any]
+) -> bool:
+    """Match a saved answer to a photographed choice despite a narrow hamza OCR variant."""
+    if left.get("signature") == right.get("signature"):
+        return True
+    return (
+        _ocr_pair_side_signature(left.get("left"))
+        == _ocr_pair_side_signature(right.get("left"))
+        and _ocr_pair_side_signature(left.get("right"))
+        == _ocr_pair_side_signature(right.get("right"))
+    )
+
+
+def _build_designated_route_decision(
+    result: Dict[str, Any],
+    exact_rows: List[Dict[str, Any]],
+    current_options: List[Dict[str, Any]],
+    stem_relation_summary: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Apply an explicit source distinction between designated routes and open spaces."""
+    stem_keys = set(stem_relation_summary.get("semantic_keys") or [])
+    if (
+        stem_keys != {"movement-in"}
+        or not _source_explains_designated_route(exact_rows)
+    ):
+        return None
+
+    independent_ids = {
+        row.get("source_page_id") or row.get("id")
+        for row in exact_rows
+        if row.get("source_page_id") is not None or row.get("id") is not None
+    }
+    if len(independent_ids) < 2:
+        return None
+
+    option_evidence_by_index = {
+        int(item["option_index"]): item
+        for item in (result.get("option_relation_evidence") or [])
+        if isinstance(item, dict) and item.get("option_index") is not None
+    }
+    candidates = []
+    for index, option in enumerate(current_options):
+        if not _is_designated_route_movement_pair(option):
+            continue
+        evidence = option_evidence_by_index.get(index)
+        if evidence:
+            if evidence.get("conflict"):
+                continue
+            option_keys = set(evidence.get("semantic_keys") or [])
+            if option_keys and not (stem_keys & option_keys):
+                continue
+            if evidence.get("records") and not option_keys:
+                continue
+        candidates.append(index)
+
+    if len(candidates) != 1:
+        return None
+
+    option_index = candidates[0]
+    supporting_rows = [
+        row for row in exact_rows
+        if _relation_semantic_key(
+            row.get("analogy_evidence", {}).get("relation_hint")
+            or _relation_hint(row)
+        ) == "movement-in"
+    ]
+    return {
+        "status": "supported",
+        "reason": "source_explanation_designated_route",
+        "relation_hint": stem_relation_summary.get("relation"),
+        "option_index": option_index,
+        "option": current_options[option_index],
+        "support_count": len(independent_ids),
+        "supporting_record_ids": [row.get("id") for row in supporting_rows],
+        "supporting_explanations": [
+            str(row.get("explanation")).strip()
+            for row in exact_rows
+            if row.get("explanation")
+            and _source_explains_designated_route([row])
+        ],
+        "matching_option_set_record_ids": [],
+        "matched_by_source_explanation": True,
+        "all_supporting_records_unverified": all(
+            not bool(row.get("verified")) for row in exact_rows
+        ),
+        "all_supporting_pages_pending": all(
+            str(row.get("page_audit_status") or "pending") == "pending"
+            for row in exact_rows
+        ),
+    }
+
+
 def _summarize_relations(values: List[Any]) -> Dict[str, Any]:
     """Keep all distinct source labels, combining only explicitly synonymous meanings."""
     variants: List[str] = []
@@ -565,13 +664,19 @@ def build_direct_analogy_decision(
                 continue
             matches = [
                 index for index, option in enumerate(current_options)
-                if option["signature"] == answer_pair["signature"]
+                if _pair_matches_with_ocr_tolerance(option, answer_pair)
             ]
             if len(matches) == 1:
                 variant_votes.setdefault(matches[0], []).append(row)
 
         if not variant_votes:
-            return None
+            route_decision = _build_designated_route_decision(
+                result,
+                exact_rows,
+                current_options,
+                stem_relation_summary,
+            )
+            return route_decision
         if len(variant_votes) > 1:
             return {
                 "status": "conflict",
