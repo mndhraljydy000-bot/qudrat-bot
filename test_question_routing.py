@@ -50,6 +50,23 @@ class QuestionRoutingTests(unittest.TestCase):
         self.assertEqual(result["category"], "quantitative")
         self.assertEqual(result["subcategory"], "data_analysis")
 
+    def test_arabic_hamza_variants_do_not_break_subtype_markers(self):
+        contextual = classify_question_kind(
+            "الخطأ السياقي: حدد الكلمة التي لا تناسب معنى العبارة."
+        )
+        self.assertEqual(contextual["subcategory"], "contextual_error")
+
+        reading = classify_question_kind(
+            "استيعاب المقروء: ماذا نستنتج من القطعة؟"
+        )
+        self.assertEqual(reading["subcategory"], "reading_comprehension")
+
+        data = classify_question_kind(
+            "احسب الوسيط الإحصائي للقيم: ٢، ٤، ٦، ٨، ١٠."
+        )
+        self.assertEqual(data["category"], "quantitative")
+        self.assertEqual(data["subcategory"], "data_analysis")
+
     def test_retrieval_keeps_only_three_same_subcategory_examples(self):
         rows = [
             {"id": 1, "category": "verbal", "subcategory": "analogy", "source_code": "ihab_verbal"},
