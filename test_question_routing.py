@@ -79,6 +79,26 @@ class QuestionRoutingTests(unittest.TestCase):
         )
         self.assertEqual([row["id"] for row in result], [2, 3])
 
+    def test_retrieval_does_not_mix_categories_when_classifier_is_uncertain(self):
+        rows = [
+            {"id": 1, "category": "verbal", "subcategory": "analogy"},
+            {"id": 2, "category": "quantitative", "subcategory": "arithmetic"},
+        ]
+        self.assertEqual(
+            filter_similar_question_examples(
+                rows,
+                {"category": None, "subcategory": None, "confidence": "low"},
+            ),
+            [],
+        )
+        self.assertEqual(
+            filter_similar_question_examples(
+                rows,
+                {"category": "verbal", "subcategory": None, "confidence": "low"},
+            ),
+            [],
+        )
+
     def test_retrieval_excludes_incomplete_and_review_flagged_examples(self):
         rows = [
             {"id": 1, "category": "verbal", "subcategory": "analogy"},
