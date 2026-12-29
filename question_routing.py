@@ -18,7 +18,8 @@ _OPTION_LINE_RE = re.compile(
 )
 _READING_MARKERS = (
     "من النص", "في النص", "يفهم من", "نفهم من", "يستدل من", "نستدل من",
-    "يدل النص", "النص يتحدث", "القطعة", "فهم المقروء", "بحسب النص",
+    "يدل النص", "النص يتحدث", "القطعة", "فهم المقروء", "استيعاب المقروء",
+    "استيعاب مقروء", "قراءة القطعة", "بحسب النص",
     "وفقا للنص", "وفق النص", "ماذا نستنتج",
 )
 _COMPLETION_MARKERS = (
@@ -57,6 +58,11 @@ def _normalize(value: Any) -> str:
     for source, target in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ٱ", "ا"), ("ى", "ي")):
         text = text.replace(source, target)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _contains_any(normalized_text: str, markers: Iterable[str]) -> bool:
+    """Compare markers after the same Arabic normalization as the question text."""
+    return any(_normalize(marker) in normalized_text for marker in markers)
 
 
 def _labelled_options(text: str) -> List[str]:
@@ -111,12 +117,12 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
         }
 
     if is_quantitative_question(raw):
-        if any(marker in normalized for marker in _GEOMETRY_MARKERS):
+        if _contains_any(normalized, _GEOMETRY_MARKERS):
             subcategory = "geometry"
-        elif any(marker in normalized for marker in _DATA_MARKERS):
+        elif _contains_any(normalized, _DATA_MARKERS):
             subcategory = "data_analysis"
         elif (
-            any(marker in normalized for marker in _ALGEBRA_MARKERS)
+            _contains_any(normalized, _ALGEBRA_MARKERS)
             or re.search(r"(?<![\w])[سصعكلمنهق]\s*=", raw)
             or re.search(r"[A-Za-z]\s*=", raw)
         ):
@@ -130,7 +136,7 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "reason": "quantitative_structure_or_cue",
         }
 
-    if any(marker in normalized for marker in _READING_MARKERS):
+    if _contains_any(normalized, _READING_MARKERS):
         return {
             "category": "verbal",
             "subcategory": "reading_comprehension",
@@ -138,7 +144,7 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "reason": "reading_comprehension_cue",
         }
 
-    if any(marker in normalized for marker in _ODD_ONE_OUT_MARKERS):
+    if _contains_any(normalized, _ODD_ONE_OUT_MARKERS):
         return {
             "category": "verbal",
             "subcategory": "odd_one_out",
@@ -146,7 +152,7 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "reason": "odd_one_out_cue",
         }
 
-    if any(marker in normalized for marker in _CONTEXT_ERROR_MARKERS) or _is_contextual_error_from_options(raw):
+    if _contains_any(normalized, _CONTEXT_ERROR_MARKERS) or _is_contextual_error_from_options(raw):
         return {
             "category": "verbal",
             "subcategory": "contextual_error",
@@ -157,7 +163,7 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
     has_blank = bool(
         re.search(r"(?:\.{3,}|…{2,}|_{2,}|\(\s*\)|\[\s*\])", raw)
     )
-    if has_blank or any(marker in normalized for marker in _COMPLETION_MARKERS):
+    if has_blank or _contains_any(normalized, _COMPLETION_MARKERS):
         return {
             "category": "verbal",
             "subcategory": "sentence_completion",
