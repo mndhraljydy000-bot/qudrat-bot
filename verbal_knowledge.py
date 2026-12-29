@@ -1573,7 +1573,7 @@ def _recover_analogy_query_from_source_rows(
         if len(option_pairs) < 2 or any(pair is None for pair in option_pairs):
             continue
         normalized_pairs = [pair for pair in option_pairs if pair is not None]
-        option_set = tuple(sorted(pair["signature"] for pair in normalized_pairs))
+        option_set = tuple(sorted(_ocr_pair_signature(pair) for pair in normalized_pairs))
         candidates.setdefault(option_set, []).append((row, normalized_pairs))
 
     if not candidates:
@@ -1584,10 +1584,10 @@ def _recover_analogy_query_from_source_rows(
     ) -> bool:
         if len(observed_options) > len(canonical_options):
             return False
-        remaining = [pair["signature"] for pair in canonical_options]
+        remaining = [_ocr_pair_signature(pair) for pair in canonical_options]
         for observed in observed_options:
             try:
-                remaining.remove(observed["signature"])
+                remaining.remove(_ocr_pair_signature(observed))
             except ValueError:
                 return False
         return True
@@ -1604,8 +1604,8 @@ def _recover_analogy_query_from_source_rows(
 
     selected_records = candidates[matching_sets[0]]
     canonical_options = selected_records[0][1]
-    observed_signatures = [pair["signature"] for pair in observed_options]
-    canonical_signatures = [pair["signature"] for pair in canonical_options]
+    observed_signatures = [_ocr_pair_signature(pair) for pair in observed_options]
+    canonical_signatures = [_ocr_pair_signature(pair) for pair in canonical_options]
     if observed_signatures != canonical_signatures:
         return None
     # Keep the student's actual OCR text and original labels. The source rows
