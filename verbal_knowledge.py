@@ -663,6 +663,38 @@ def _model_inferred_relation(answer_text: Any) -> Optional[str]:
     return None
 
 
+def _model_answer_explanation(answer_text: Any) -> Optional[str]:
+    """Extract the concise reason following the model's final analogy choice."""
+    text = re.sub(r"<[^>]+>", "", str(answer_text or ""))
+    text = re.sub(r"[\u200e\u200f\u2066-\u2069]", "", text)
+    for line in text.splitlines():
+        match = re.match(
+            r"^\s*(?:سبب الاختيار|سبب الإجابة|وجه المطابقة|التفسير المختصر)\s*[:：]\s*(.*?)\s*$",
+            line,
+        )
+        if match:
+            reason = match.group(1).strip()
+            return reason[:320] or None
+    return None
+
+
+def _source_answer_explanation(decision: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Use an explanation tied to the same direct source row, not a different example."""
+    if not decision or decision.get("status") != "supported":
+        return None
+    for explanation in decision.get("supporting_explanations") or []:
+        value = re.sub(r"\s+", " ", str(explanation or "")).strip()
+        if not value:
+            continue
+        parenthetical = re.search(r"\(([^()]{8,320})\)", value)
+        if parenthetical:
+            return parenthetical.group(1).strip()
+        value = re.sub(r"^(?:العلاقة|علاقة)\s*[:：]?\s*[^.؛،]{1,80}[.؛،]?\s*", "", value)
+        if value:
+            return value[:320]
+    return None
+
+
 def _model_option_analysis(
     answer_text: Any,
     options: List[Dict[str, str]],
@@ -796,43 +828,16 @@ def format_verbal_answer_with_database_relations(
         variants = " / ".join(stem_evidence.get("relations") or [])
         lines.append(f"العلاقة: توجد علاقات مختلفة مسجلة: {variants}.")
     elif stem_evidence.get("relation"):
-        lines.append(f"العلاقة: {stem_evidence['relation']} (مسجلة في قاعدة البيانات)")
+        lines.append(f"العلاقة: {stem_evidence['relation']}")
     elif model_relation:
-        lines.append(
-            f"العلاقة: {model_relation} (استنتاج لغوي، غير موثق مباشرة في قاعدة البيانات)"
-        )
+        lines.append(f"العلاقة: {model_relation} (استنتاج لغوي)")
     else:
-        lines.append(
-            "العلاقة: لا يوجد سجل مباشر مكتمل يحددها، ولم يثبت استنتاج لغوي كافٍ بعد."
-        )
+        lines.append("العلاقة: غير محسومة من الأدلة المتاحة.")
 
-    option_evidence = {
-        int(item.get("option_index")): item
-        for item in (result.get("option_relation_evidence") or [])
-        if item.get("option_index") is not None
-    }
     lines.append("")
     for index, option in enumerate(options):
         label = _option_label_for_pair(option, index)
         lines.append(f"{label}) {option['display']}")
-        evidence = option_evidence.get(index)
-        model_option = model_option_analysis.get(index)
-        if not evidence or not evidence.get("records"):
-            if model_option and model_option.get("relation"):
-                lines.append(
-                    f"العلاقة المستنتجة: {model_option['relation']} "
-                    "(استنتاج لغوي غير موثق مباشرة في القاعدة)."
-                )
-            if model_option and model_option.get("status"):
-                lines.append(f"التقييم: {model_option['status']}.")
-            continue
-        if evidence.get("conflict"):
-            variants = " / ".join(evidence.get("relations") or [])
-            lines.append(f"العلاقة: توجد علاقات مختلفة مسجلة: {variants}.")
-        elif evidence.get("relation"):
-            lines.append(f"العلاقة: {evidence['relation']}")
-        if model_option and model_option.get("status"):
-            lines.append(f"تقييم النموذج: {model_option['status']}.")
 
     lines.append("")
     if selection_state == "conflict":
@@ -843,6 +848,9 @@ def format_verbal_answer_with_database_relations(
         option = options[selected_index]
         label = _option_label_for_pair(option, selected_index)
         lines.append(f"الإجابة: {label}) {option['display']}")
+        explanation = _model_answer_explanation(answer_text) or _source_answer_explanation(decision)
+        if explanation:
+            lines.append(explanation)
     else:
         lines.append("الإجابة: لم أتمكن من حسم خيار من المعطيات المتاحة.")
     return "\n".join(lines)
