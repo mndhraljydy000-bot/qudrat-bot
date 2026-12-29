@@ -398,7 +398,11 @@ def build_direct_analogy_decision(
         return None
     exact_rows = [
         row for row in (result.get("exact_rows") or [])
-        if isinstance(row, dict) and not bool(row.get("incomplete"))
+        if (
+            isinstance(row, dict)
+            and not bool(row.get("incomplete"))
+            and not bool(row.get("source_review_needs_review"))
+        )
     ]
     current_options = result.get("options") or []
     if not exact_rows or not current_options:
@@ -967,7 +971,12 @@ def _recover_analogy_query_from_source_rows(
     candidates: List[Tuple[Dict[str, Any], List[Dict[str, str]]]] = []
     option_sets = set()
     for row in source_rows or []:
-        if not isinstance(row, dict) or bool(row.get("incomplete")) or bool(row.get("needs_image")):
+        if (
+            not isinstance(row, dict)
+            or bool(row.get("incomplete"))
+            or bool(row.get("needs_image"))
+            or bool(row.get("source_review_needs_review"))
+        ):
             continue
         source_stem = _parse_pair_line(row.get("question_text") or "")
         if not source_stem or source_stem["signature"] != stem["signature"]:
