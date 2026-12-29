@@ -928,7 +928,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIsNone(build_direct_analogy_decision(evidence))
 
     def test_horse_track_uses_two_real_source_versions_and_marked_route_explanation(self):
-        pairs = parse_analogy_pairs(
+        question = (
             "حصان : مضمار\n"
             "أ) اتحاد : قوة\n"
             "ب) سيارة : شارع\n"
@@ -954,16 +954,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "ب",
         )
         corroborating["source_page_id"] = 977
-        evidence = {
-            "stem": pairs[0],
-            "options": pairs[1:],
-            "exact_rows": [explained, corroborating],
-            "option_relation_evidence": [
-                {"option_index": index, "relation": None, "records": [], "conflict": False}
-                for index in range(4)
-            ],
-        }
 
+        evidence = search_verbal_analogy_evidence(
+            FakeRpc({"حصان مضمار": [explained, corroborating]}),
+            question,
+        )
         decision = build_direct_analogy_decision(evidence)
         self.assertEqual(decision["status"], "supported")
         self.assertTrue(decision["matched_by_source_explanation"])
@@ -973,8 +968,14 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("الإجابة: ب) سيارة : شارع", formatted)
         self.assertNotIn("غير محسومة", formatted)
 
+        single_page_evidence = search_verbal_analogy_evidence(
+            FakeRpc({"حصان مضمار": [explained]}),
+            question,
+        )
+        self.assertIsNone(build_direct_analogy_decision(single_page_evidence))
+
     def test_source_answer_variant_survives_hamza_loss_in_ocr(self):
-        pairs = parse_analogy_pairs(
+        question = (
             "الكف : المنع\n"
             "أ) اليد : القبض (السابق : اللاحق\n"
             "ب) القبض : البسط\n"
@@ -996,13 +997,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "النور : الضياء",
         )
         second["source_page_id"] = 480
-        evidence = {
-            "stem": pairs[0],
-            "options": pairs[1:],
-            "exact_rows": [first, second],
-            "option_relation_evidence": [],
-        }
 
+        evidence = search_verbal_analogy_evidence(
+            FakeRpc({"الكف المنع": [first, second]}),
+            question,
+        )
         decision = build_direct_analogy_decision(evidence)
         self.assertEqual(decision["status"], "supported")
         self.assertTrue(decision["matched_by_source_answer_variant"])
