@@ -1383,10 +1383,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
             explanation="العلاقة: مجموعة من",
         )
         ocr_with_disambiguating_choice = (
-            "سرب : طير\\n"
-            "أ) قبيلة : رجل\\n"
-            "ب) جماعة : قوم\\n"
-            "ج) إصبع : يد\\n"
+            "سرب : طير\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد\n"
             "د) شبل : أسد"
         )
 
@@ -1439,9 +1439,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
             answer="مدينة : شارع",
         )
         ocr_shared_subset = (
-            "سرب : طير\\n"
-            "أ) قبيلة : رجل\\n"
-            "ب) جماعة : قوم\\n"
+            "سرب : طير\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
             "ج) إصبع : يد"
         )
 
@@ -1464,10 +1464,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
                 )
             ],
             "options": parse_analogy_pairs(
-                "سرب : طير\\n"
-                "أ) قبيلة : رجل\\n"
-                "ب) جماعة : قوم\\n"
-                "ج) إصبع : يد\\n"
+                "سرب : طير\n"
+                "أ) قبيلة : رجل\n"
+                "ب) جماعة : قوم\n"
+                "ج) إصبع : يد\n"
                 "د) مدينة : شارع"
             )[1:],
         }
