@@ -129,8 +129,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("علاقات الخيارات حسب سجلات قاعدة البيانات", answer)
 
 
-    def test_recovers_missing_ocr_options_from_one_exact_complete_source_set(self):
-        stem_only_ocr = "البر : صلة الرحم"
+    def test_stem_only_ocr_does_not_invent_options_from_a_saved_source_row(self):
         source = row(
             3774,
             "البر : صلة الرحم",
@@ -145,20 +144,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         result = search_verbal_analogy_evidence(
             FakeRpc({}),
-            stem_only_ocr,
+            "البر : صلة الرحم",
             source_rows=[source],
         )
-        self.assertIsNotNone(result)
-        self.assertTrue(result["source_option_fallback"])
-        self.assertEqual(len(result["options"]), 4)
-        self.assertEqual(result["exact_rows"][0]["id"], 3774)
-        decision = build_direct_analogy_decision(result)
-        self.assertEqual(decision["status"], "supported")
-        self.assertEqual(decision["option_index"], 0)
-        answer = format_direct_analogy_answer(result)
-        self.assertIn("البر : صلة الرحم", answer)
-        self.assertIn("العلاقة: من أنواعه", answer)
-        self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
+        self.assertIsNone(result)
 
     def test_recovers_shifted_partial_ocr_options_from_exact_source_row(self):
         ocr_text = (
@@ -187,24 +176,14 @@ class VerbalKnowledgeTests(unittest.TestCase):
             ocr_text,
         )
         self.assertIsNotNone(result)
-        self.assertTrue(result["source_option_fallback"])
+        self.assertFalse(result["source_option_fallback"])
         self.assertEqual(
             [item["display"] for item in result["options"]],
-            [
-                "قبيلة : رجل",
-                "جماعة : قوم",
-                "إصبع : يد",
-                "شبل : أسد",
-            ],
+            ["قبيلة : رجل"],
         )
+        self.assertEqual(result["options"][0]["option_label"], "أ")
         self.assertEqual(result["exact_rows"][0]["id"], 4096)
-        decision = build_direct_analogy_decision(result)
-        self.assertEqual(decision["status"], "supported")
-        self.assertEqual(decision["option_index"], 0)
-        answer = format_direct_analogy_answer(result)
-        self.assertIn("سرب : طير", answer)
-        self.assertIn("العلاقة: مجموعة من", answer)
-        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+        self.assertIsNone(build_direct_analogy_decision(result))
 
     def test_partial_ocr_source_fallback_rejects_an_unmatched_recognized_choice(self):
         source = row(
@@ -790,11 +769,58 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["signature"], pairs[2]["signature"])
         self.assertEqual(pairs[3]["display"], "بيت : باب")
 
-    def test_parser_refuses_to_shift_labels_when_a_labelled_choice_is_unreadable(self):
+    def test_parser_keeps_visible_options_and_original_labels_when_one_choice_is_unreadable(self):
         pairs = parse_analogy_pairs(
-            "قلم : كتابة\nأ) سيارة : شارع\nب) ؟؟؟\nج) بيت : باب"
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) [غير واضح]\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
         )
-        self.assertEqual(pairs, [])
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            [
+                "حصان : مضمار",
+                "اتحاد : قوة",
+                "قدم : حذاء",
+                "خشب : طاولة",
+            ],
+        )
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ج", "د"],
+        )
+        answer = format_verbal_answer_with_database_relations(
+            "العلاقة: يتحرك في (استنتاج لغوي غير موثق مباشرة في القاعدة)",
+            {
+                "stem": pairs[0],
+                "options": pairs[1:],
+                "exact_rows": [],
+                "stem_relation_evidence": {
+                    "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+                },
+                "option_relation_evidence": [],
+            },
+        )
+        self.assertIn("أ) اتحاد : قوة", answer)
+        self.assertIn("ج) قدم : حذاء", answer)
+        self.assertIn("د) خشب : طاولة", answer)
+        self.assertNotIn("ب) قدم : حذاء", answer)
+
+    def test_model_answer_label_maps_to_visible_option_when_earlier_choice_is_missing(self):
+        from verbal_knowledge import _selected_option_from_answer, _model_option_analysis
+
+        options = parse_analogy_pairs(
+            "حصان : مضمار\nأ) اتحاد : قوة\nب) [غير واضح]\nج) قدم : حذاء"
+        )[1:]
+        response = (
+            "أ) اتحاد : قوة: لا يطابق\n"
+            "ج) قدم : حذاء: يتحرك في (يطابق)\n"
+            "الإجابة الصحيحة: ج) قدم : حذاء"
+        )
+        self.assertEqual(_selected_option_from_answer(response, options), 1)
+        analysis = _model_option_analysis(response, options)
+        self.assertEqual(analysis[1]["status"], "يطابق")
 
     def test_direct_answer_is_blocked_when_relation_evidence_contradicts_the_source_key(self):
         source = row(
