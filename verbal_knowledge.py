@@ -606,9 +606,22 @@ def _source_relation_for_stem(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     return _summarize_relations(relations)
 
 
+def _clean_model_answer_text(answer_text: Any) -> str:
+    """Normalize presentation artifacts before parsing model option-analysis lines."""
+    text = re.sub(r"<[^>]+>", "", str(answer_text or ""))
+    text = re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text)
+    text = text.replace("**", "").replace("__", "").replace("`", "")
+    cleaned_lines = []
+    for line in text.splitlines():
+        line = re.sub(r"^\s*(?:[-*•▪◦‣]+\s*)+", "", line)
+        line = re.sub(r"^\s*\d+\s*[.)\-]\s*", "", line)
+        cleaned_lines.append(line.strip())
+    return "\n".join(cleaned_lines)
+
+
 def _selected_option_from_answer(answer_text: Any, options: List[Dict[str, str]]) -> Optional[int]:
     """Read a model-selected option label only when it maps to the current option list."""
-    text = str(answer_text or "")
+    text = _clean_model_answer_text(answer_text)
     # Never infer a selected answer from the first option-description line.
     # Only an explicit final-answer label is safe when the model has listed all
     # choices, because the first listed choice is not necessarily its selection.
@@ -702,8 +715,7 @@ def _model_option_analysis(
     options: List[Dict[str, str]],
 ) -> Dict[int, Dict[str, Optional[str]]]:
     """Read option explanations only when each line maps to the exact current option text."""
-    text = re.sub(r"<[^>]+>", "", str(answer_text or ""))
-    text = re.sub(r"[\u200e\u200f\u2066-\u2069]", "", text)
+    text = _clean_model_answer_text(answer_text)
     output: Dict[int, Dict[str, Optional[str]]] = {}
     for line in text.splitlines():
         match = re.match(
@@ -878,30 +890,13 @@ def format_direct_analogy_answer(
     )
 
 
-def guard_verbal_answer_consistency(answer_text: Any) -> str:
-    """Allow a model choice only when its own option analysis names it as the sole match."""
-    text = str(answer_text or "")
-    nonmatching_labels = set()
-    matching_labels = set()
-    for line in text.splitlines():
-        option_match = re.match(
-            r"^\s*((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：\-]\s*(.+)$",
-            line,
-        )
-        if not option_match:
-            continue
-        label, description = option_match.groups()
-        normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
-        negative = bool(re.search(
-            r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
-            description,
-        ))
-        if negative:
-            nonmatching_labels.add(normalized_label)
-            matching_labels.discard(normalized_label)
-            continue
-        if re.search(r"(?:يطابق|تطابق|يتطابق|مطابق(?:ة)?)", description):
-            matching_labels.add(normalized_label)
+def guard_verbal_answer_consistency(
+    answer_text: Any,
+    options: Optional[List[Dict[str, str]]] = None,
+) -> str:
+    """Require one uniquely supported model choice, parsing the actual current choices when available."""
+    original_text = str(answer_text or "")
+    text = _clean_model_answer_text(original_text)
 
     answer_pattern = re.compile(
         r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?"
@@ -911,23 +906,66 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
     )
     selected = list(answer_pattern.finditer(text))
     if not selected:
-        return text
+        return original_text
 
     label = selected[-1].group(1)
     normalized_label = "أ" if label in {"أ", "إ", "آ", "ا"} else label
-    if (
-        normalized_label in nonmatching_labels
-        or len(matching_labels) != 1
-        or normalized_label not in matching_labels
-    ):
+
+    if options:
+        # Use the same exact-option parser as the final formatter. This avoids
+        # rejecting analysis solely because Gemini wrapped it in bullets, bold,
+        # HTML, or direction marks, while still requiring every visible option
+        # to be explicitly classified and exactly one to match.
+        analysis = _model_option_analysis(text, options)
+        unique_index = _unique_model_matching_option(analysis, len(options))
+        selected_index = _selected_option_from_answer(text, options)
+        accepted = (
+            unique_index is not None
+            and selected_index is not None
+            and selected_index == unique_index
+            and _option_label_for_pair(options[selected_index], selected_index)
+            == normalized_label
+        )
+    else:
+        nonmatching_labels = set()
+        matching_labels = set()
+        option_line_re = re.compile(
+            r"^\s*(?:الخيار\s+)?((?:أ|إ|آ|ا|ب|ج|د|هـ|و))\s*[).:：\-]\s*(.+)$"
+        )
+        for line in text.splitlines():
+            option_match = option_line_re.match(line)
+            if not option_match:
+                continue
+            raw_label, description = option_match.groups()
+            option_label = "أ" if raw_label in {"أ", "إ", "آ", "ا"} else raw_label
+            negative = bool(re.search(
+                r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
+                description,
+            ))
+            positive = not negative and bool(re.search(
+                r"(?:يطابق|تطابق|يتطابق|مطابق(?:ة)?)",
+                description,
+            ))
+            if negative:
+                nonmatching_labels.add(option_label)
+                matching_labels.discard(option_label)
+            elif positive:
+                matching_labels.add(option_label)
+        accepted = (
+            normalized_label not in nonmatching_labels
+            and len(matching_labels) == 1
+            and normalized_label in matching_labels
+        )
+
+    if not accepted:
         return (
             f"لا أستطيع اعتماد الخيار {normalized_label})؛ لأن التحليل لم يثبت أن هذا الخيار "
             "هو المطابق الوحيد لعلاقة الزوج الأصلي. لذلك لن أختار الخيار الأقرب بالتخمين، "
             "ويجب إعادة فحص العلاقة ومقارنة الخيارات أو الرجوع إلى نسخة السؤال في المصدر."
             "\n\nتحليل النموذج الذي لم يُعتمد كإجابة نهائية:\n"
-            + text
+            + original_text
         )
-    return text
+    return original_text
 
 def _query_exact_stem_rows(
     client: Any, stem_text: str, match_count: int
