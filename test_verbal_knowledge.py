@@ -1451,7 +1451,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
             source_rows=[first, second],
         )
 
-        self.assertIsNone(result)
+        self.assertIsNotNone(result)
+        self.assertFalse(result["source_option_fallback"])
+        self.assertEqual(result["exact_rows"], [])
+        self.assertIsNone(build_direct_analogy_decision(result))
 
     def test_unresolved_diagnostics_identify_option_set_mismatch(self):
         result = {
