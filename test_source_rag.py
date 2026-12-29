@@ -2576,3 +2576,186 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         result = resolve_exact_source_answer(query, [clean, flagged])
 
         self.assertEqual(result["status"], "review_required")
+
+
+    def test_multi_passage_page_uses_only_the_question_linked_passage(self):
+        stem = "يفهم من النص الثاني:"
+        row = question(
+            "ihab_verbal",
+            id=9301,
+            source_page_id=930,
+            question_text=stem,
+            options=[
+                {"label": "أ", "text": "خيار أول"},
+                {"label": "ب", "text": "خيار ثان"},
+                {"label": "ج", "text": "خيار ثالث"},
+                {"label": "د", "text": "خيار رابع"},
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=902,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [
+                    {
+                        "id": 901,
+                        "title": "القطعة الأولى",
+                        "passage_text": "النص الخاص بالقطعة الأولى.",
+                        "source_page_id": 930,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 902,
+                        "title": "القطعة الثانية",
+                        "passage_text": "النص الخاص بالقطعة الثانية.",
+                        "source_page_id": 930,
+                        "display_order": 2,
+                    },
+                ],
+                "source_pages": [{
+                    "id": 930,
+                    "raw_extraction": {
+                        "passages": [
+                            {
+                                "id": "P1",
+                                "source_order": 1,
+                                "text": "نص القطعة الأولى.",
+                                "highlighted_sentences": ["قرينة من القطعة الأولى."],
+                            },
+                            {
+                                "id": "P2",
+                                "source_order": 2,
+                                "text": "نص القطعة الثانية.",
+                                "highlighted_sentences": ["قرينة من القطعة الثانية."],
+                            },
+                        ],
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+                            "passage_id": None,
+                        }],
+                    },
+                    "content_blocks": {"page_notes": []},
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_text"], "النص الخاص بالقطعة الثانية.")
+        self.assertEqual(
+            attached["passage_highlights"],
+            ["قرينة من القطعة الثانية."],
+        )
+        self.assertNotIn("قرينة من القطعة الأولى.", build_source_context([attached]))
+        self.assertIn("قرينة من القطعة الثانية.", build_source_context([attached]))
+
+    def test_ambiguous_multi_passage_page_does_not_attach_all_passages(self):
+        stem = "يفهم من النص:"
+        row = question(
+            "ihab_verbal",
+            id=9302,
+            source_page_id=931,
+            question_text=stem,
+            options=["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=None,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [
+                    {
+                        "id": 903,
+                        "title": "الأولى",
+                        "passage_text": "نص أول غير مرتبط.",
+                        "source_page_id": 931,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 904,
+                        "title": "الثانية",
+                        "passage_text": "نص ثان غير مرتبط.",
+                        "source_page_id": 931,
+                        "display_order": 2,
+                    },
+                ],
+                "source_pages": [{
+                    "id": 931,
+                    "raw_extraction": {
+                        "passages": [
+                            {"id": "P1", "source_order": 1, "text": "نص أول غير مرتبط."},
+                            {"id": "P2", "source_order": 2, "text": "نص ثان غير مرتبط."},
+                        ],
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+                        }],
+                    },
+                    "content_blocks": {"page_notes": []},
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertIsNone(attached["passage_text"])
+        self.assertNotIn("passage_highlights", attached)
+
+    def test_review_required_note_on_linked_passage_blocks_direct_answer(self):
+        stem = "ماذا يفهم من القطعة؟"
+        row = question(
+            "ihab_verbal",
+            id=9303,
+            source_page_id=932,
+            question_text=stem,
+            options=["أول", "ثان", "ثالث", "رابع"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=905,
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 905,
+                    "title": "قطعة غير مكتملة",
+                    "passage_text": "نص يحتوي على جزء مفقود.",
+                    "source_page_id": 932,
+                    "display_order": 1,
+                }],
+                "source_pages": [{
+                    "id": 932,
+                    "raw_extraction": {
+                        "passages": [{
+                            "id": "P1",
+                            "source_order": 1,
+                            "text": "نص يحتوي على جزء مفقود.",
+                            "review_note": "القطعة تحتوي على أجزاء مفقودة كما هو موضح بين القوسين.",
+                            "needs_review": True,
+                            "highlighted_sentences": [],
+                        }],
+                        "questions": [{
+                            "question_text": stem,
+                            "options": ["أول", "ثان", "ثالث", "رابع"],
+                            "passage_id": None,
+                        }],
+                    },
+                    "content_blocks": {"page_notes": []},
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertTrue(attached["source_review_needs_review"])
+        self.assertIn("أجزاء مفقودة", attached["source_review_warning"])
