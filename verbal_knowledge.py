@@ -577,6 +577,38 @@ def direct_analogy_unresolved_reason(
         ) == current_set
     ]
     if not matching_rows:
+        variant_votes: Dict[int, List[Dict[str, Any]]] = {}
+        any_saved_answer = False
+        for row in exact_rows:
+            answer_pair = _parse_pair_line(_resolved_stored_answer(row) or "")
+            if not answer_pair:
+                continue
+            any_saved_answer = True
+            matches = [
+                index for index, option in enumerate(current_options)
+                if _pair_matches_with_ocr_tolerance(option, answer_pair)
+            ]
+            if len(matches) == 1:
+                variant_votes.setdefault(matches[0], []).append(row)
+        if len(variant_votes) > 1:
+            return "conflicting_source_variant_answers"
+        if variant_votes:
+            supporting_rows = next(iter(variant_votes.values()))
+            independent_records = {
+                row.get("source_page_id") or row.get("id")
+                for row in supporting_rows
+                if row.get("source_page_id") is not None or row.get("id") is not None
+            }
+            if len(independent_records) < 2:
+                return "source_variant_needs_two_independent_pages"
+            return "source_variant_blocked_by_additional_evidence"
+        if any_saved_answer:
+            return "stored_answers_do_not_match_visible_options"
+        route_decision = _build_designated_route_decision(
+            result, exact_rows, current_options, summary
+        )
+        if route_decision:
+            return "designated_route_source_decision_available"
         return "option_set_mismatch"
 
     if not any(_parse_pair_line(_resolved_stored_answer(row) or "") for row in matching_rows):
@@ -1085,25 +1117,6 @@ def format_verbal_answer_with_database_relations(
                 )
                 if same_semantic_relation or category_match:
                     candidates.append(int(evidence["option_index"]))
-
-        # Some source explanations make the intended relationship narrower
-        # than the generic relation label (e.g. a marked course/road rather
-        # than any open space). Apply this only when the source itself
-        # explicitly says that distinction, and only to options with no
-        # conflicting or direct option-level source evidence.
-        if (
-            relation
-            and stem_semantic_keys == {"movement-in"}
-            and _source_explains_designated_route(exact_rows)
-        ):
-            for index, option in enumerate(options):
-                evidence = option_evidence_by_index.get(index)
-                if evidence and (
-                    evidence.get("conflict") or evidence.get("records")
-                ):
-                    continue
-                if _is_designated_route_movement_pair(option):
-                    candidates.append(index)
 
         candidates = sorted(set(candidates))
         if len(candidates) == 1:
