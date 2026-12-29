@@ -394,6 +394,105 @@ def _is_designated_route_movement_pair(pair: Dict[str, Any]) -> bool:
     return subject in moving_subjects and place in designated_routes
 
 
+def _ocr_pair_side_signature(value: Any) -> str:
+    """Tolerate common OCR loss of Arabic hamza only in corroborated source-answer matching."""
+    normalized = normalize_phrase(value)
+    return normalized.replace("ؤ", "و").replace("ئ", "ي").replace("ء", "")
+
+
+def _pair_matches_with_ocr_tolerance(
+    left: Dict[str, Any], right: Dict[str, Any]
+) -> bool:
+    """Match a saved answer to a photographed choice despite a narrow hamza OCR variant."""
+    if left.get("signature") == right.get("signature"):
+        return True
+    return (
+        _ocr_pair_side_signature(left.get("left"))
+        == _ocr_pair_side_signature(right.get("left"))
+        and _ocr_pair_side_signature(left.get("right"))
+        == _ocr_pair_side_signature(right.get("right"))
+    )
+
+
+def _build_designated_route_decision(
+    result: Dict[str, Any],
+    exact_rows: List[Dict[str, Any]],
+    current_options: List[Dict[str, Any]],
+    stem_relation_summary: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Apply an explicit source distinction between designated routes and open spaces."""
+    stem_keys = set(stem_relation_summary.get("semantic_keys") or [])
+    if (
+        stem_keys != {"movement-in"}
+        or not _source_explains_designated_route(exact_rows)
+    ):
+        return None
+
+    independent_ids = {
+        row.get("source_page_id") or row.get("id")
+        for row in exact_rows
+        if row.get("source_page_id") is not None or row.get("id") is not None
+    }
+    if len(independent_ids) < 2:
+        return None
+
+    option_evidence_by_index = {
+        int(item["option_index"]): item
+        for item in (result.get("option_relation_evidence") or [])
+        if isinstance(item, dict) and item.get("option_index") is not None
+    }
+    candidates = []
+    for index, option in enumerate(current_options):
+        if not _is_designated_route_movement_pair(option):
+            continue
+        evidence = option_evidence_by_index.get(index)
+        if evidence:
+            if evidence.get("conflict"):
+                continue
+            option_keys = set(evidence.get("semantic_keys") or [])
+            if option_keys and not (stem_keys & option_keys):
+                continue
+            if evidence.get("records") and not option_keys:
+                continue
+        candidates.append(index)
+
+    if len(candidates) != 1:
+        return None
+
+    option_index = candidates[0]
+    supporting_rows = [
+        row for row in exact_rows
+        if _relation_semantic_key(
+            row.get("analogy_evidence", {}).get("relation_hint")
+            or _relation_hint(row)
+        ) == "movement-in"
+    ]
+    return {
+        "status": "supported",
+        "reason": "source_explanation_designated_route",
+        "relation_hint": stem_relation_summary.get("relation"),
+        "option_index": option_index,
+        "option": current_options[option_index],
+        "support_count": len(independent_ids),
+        "supporting_record_ids": [row.get("id") for row in supporting_rows],
+        "supporting_explanations": [
+            str(row.get("explanation")).strip()
+            for row in exact_rows
+            if row.get("explanation")
+            and _source_explains_designated_route([row])
+        ],
+        "matching_option_set_record_ids": [],
+        "matched_by_source_explanation": True,
+        "all_supporting_records_unverified": all(
+            not bool(row.get("verified")) for row in exact_rows
+        ),
+        "all_supporting_pages_pending": all(
+            str(row.get("page_audit_status") or "pending") == "pending"
+            for row in exact_rows
+        ),
+    }
+
+
 def _summarize_relations(values: List[Any]) -> Dict[str, Any]:
     """Keep all distinct source labels, combining only explicitly synonymous meanings."""
     variants: List[str] = []
@@ -478,6 +577,38 @@ def direct_analogy_unresolved_reason(
         ) == current_set
     ]
     if not matching_rows:
+        variant_votes: Dict[int, List[Dict[str, Any]]] = {}
+        any_saved_answer = False
+        for row in exact_rows:
+            answer_pair = _parse_pair_line(_resolved_stored_answer(row) or "")
+            if not answer_pair:
+                continue
+            any_saved_answer = True
+            matches = [
+                index for index, option in enumerate(current_options)
+                if _pair_matches_with_ocr_tolerance(option, answer_pair)
+            ]
+            if len(matches) == 1:
+                variant_votes.setdefault(matches[0], []).append(row)
+        if len(variant_votes) > 1:
+            return "conflicting_source_variant_answers"
+        if variant_votes:
+            supporting_rows = next(iter(variant_votes.values()))
+            independent_records = {
+                row.get("source_page_id") or row.get("id")
+                for row in supporting_rows
+                if row.get("source_page_id") is not None or row.get("id") is not None
+            }
+            if len(independent_records) < 2:
+                return "source_variant_needs_two_independent_pages"
+            return "source_variant_blocked_by_additional_evidence"
+        if any_saved_answer:
+            return "stored_answers_do_not_match_visible_options"
+        route_decision = _build_designated_route_decision(
+            result, exact_rows, current_options, summary
+        )
+        if route_decision:
+            return "designated_route_source_decision_available"
         return "option_set_mismatch"
 
     if not any(_parse_pair_line(_resolved_stored_answer(row) or "") for row in matching_rows):
@@ -565,13 +696,19 @@ def build_direct_analogy_decision(
                 continue
             matches = [
                 index for index, option in enumerate(current_options)
-                if option["signature"] == answer_pair["signature"]
+                if _pair_matches_with_ocr_tolerance(option, answer_pair)
             ]
             if len(matches) == 1:
                 variant_votes.setdefault(matches[0], []).append(row)
 
         if not variant_votes:
-            return None
+            route_decision = _build_designated_route_decision(
+                result,
+                exact_rows,
+                current_options,
+                stem_relation_summary,
+            )
+            return route_decision
         if len(variant_votes) > 1:
             return {
                 "status": "conflict",
@@ -980,25 +1117,6 @@ def format_verbal_answer_with_database_relations(
                 )
                 if same_semantic_relation or category_match:
                     candidates.append(int(evidence["option_index"]))
-
-        # Some source explanations make the intended relationship narrower
-        # than the generic relation label (e.g. a marked course/road rather
-        # than any open space). Apply this only when the source itself
-        # explicitly says that distinction, and only to options with no
-        # conflicting or direct option-level source evidence.
-        if (
-            relation
-            and stem_semantic_keys == {"movement-in"}
-            and _source_explains_designated_route(exact_rows)
-        ):
-            for index, option in enumerate(options):
-                evidence = option_evidence_by_index.get(index)
-                if evidence and (
-                    evidence.get("conflict") or evidence.get("records")
-                ):
-                    continue
-                if _is_designated_route_movement_pair(option):
-                    candidates.append(index)
 
         candidates = sorted(set(candidates))
         if len(candidates) == 1:
