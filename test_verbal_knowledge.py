@@ -771,6 +771,66 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(pairs[1]["signature"], pairs[2]["signature"])
         self.assertEqual(pairs[3]["display"], "بيت : باب")
 
+    def test_example_horse_track_uses_saved_relation_and_answers_new_options_cleanly(self):
+        query = (
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
+        )
+        pairs = parse_analogy_pairs(query)
+        saved = row(
+            9801,
+            "حصان : مضمار",
+            ["طائرة : سماء", "سفينة : بحر", "قطار : سكة", "سيارة : طريق"],
+            "قطار : سكة",
+            "العلاقة: يتحرك في",
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [saved],
+            "rows": [saved],
+            "stem_relation_evidence": {
+                "relation": "يتحرك في",
+                "relations": ["يتحرك في"],
+                "semantic_keys": ["movement-in"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        model_answer = (
+            "حصان : مضمار\n"
+            "العلاقة: يتحرك في\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة\n"
+            "تحليل الخيارات للتحقق:\n"
+            "أ) اتحاد : قوة: قوة وصفة (لا يطابق)\n"
+            "ب) سيارة : شارع: تتحرك السيارة في الشارع (يطابق)\n"
+            "ج) قدم : حذاء: يلبس في (لا يطابق)\n"
+            "د) خشب : طاولة: مادة وصناعة (لا يطابق)\n"
+            "الإجابة الصحيحة: ب) سيارة : شارع\n"
+            "سبب الاختيار: السيارة تسير في شارع، كما يسير الحصان في المضمار."
+        )
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        guarded = guard_verbal_answer_consistency(model_answer)
+        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
+        self.assertEqual(
+            formatted,
+            "حصان : مضمار\n"
+            "العلاقة: يتحرك في\n\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة\n\n"
+            "الإجابة: ب) سيارة : شارع\n"
+            "السيارة تسير في شارع، كما يسير الحصان في المضمار.",
+        )
+
     def test_parser_keeps_visible_options_and_original_labels_when_one_choice_is_unreadable(self):
         pairs = parse_analogy_pairs(
             "حصان : مضمار\n"
