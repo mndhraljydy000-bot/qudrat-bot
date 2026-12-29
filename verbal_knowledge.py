@@ -360,6 +360,39 @@ def _relation_semantic_key(value: Any) -> str:
     return normalized
 
 
+def _source_explains_designated_route(rows: List[Dict[str, Any]]) -> bool:
+    """Recognize the source's explicit distinction between marked routes and open spaces."""
+    markers = (
+        "مسارات محددة",
+        "مسار محدد",
+        "مسارات مخصصة",
+        "مسار مخصص",
+        "خط سير محدد",
+        "طرق مخصصة",
+    )
+    return any(
+        marker in normalize_phrase(row.get("explanation"))
+        for row in (rows or [])
+        if isinstance(row, dict) and row.get("explanation")
+    )
+
+
+def _is_designated_route_movement_pair(pair: Dict[str, Any]) -> bool:
+    """Conservative lexical rule for a vehicle/animal moving along a marked route."""
+    subject = normalize_phrase(pair.get("left"))
+    place = normalize_phrase(pair.get("right"))
+    moving_subjects = {
+        "حصان", "الحصان", "خيول", "سيارة", "السياره", "قطار", "القطار",
+        "دراجة", "الدراجه", "حافلة", "الحافله", "شاحنة", "الشاحنه",
+        "مركبة", "المركبه", "عربة", "العربه",
+    }
+    designated_routes = {
+        "مضمار", "المضمار", "سكة", "السكة", "شارع", "الشارع",
+        "طريق", "الطريق", "مسار", "المسار", "حلبة", "الحلبة",
+    }
+    return subject in moving_subjects and place in designated_routes
+
+
 def _summarize_relations(values: List[Any]) -> Dict[str, Any]:
     """Keep all distinct source labels, combining only explicitly synonymous meanings."""
     variants: List[str] = []
@@ -926,11 +959,16 @@ def format_verbal_answer_with_database_relations(
         relation = stem_evidence.get("relation")
         stem_semantic_keys = set(stem_evidence.get("semantic_keys") or [])
         candidates = []
-        # A model-guard veto blocks the model's own choice, not independent
-        # source evidence. A single non-conflicting option with the same
-        # database relation signature may still resolve the question safely.
+        option_evidence_items = result.get("option_relation_evidence") or []
+        option_evidence_by_index = {
+            int(item["option_index"]): item
+            for item in option_evidence_items
+            if isinstance(item, dict) and item.get("option_index") is not None
+        }
+
+        # Prefer a direct relationship recorded for the option itself.
         if relation and stem_semantic_keys:
-            for evidence in result.get("option_relation_evidence") or []:
+            for evidence in option_evidence_items:
                 if evidence.get("conflict") or not evidence.get("relation"):
                     continue
                 option_semantic_keys = set(evidence.get("semantic_keys") or [])
@@ -941,11 +979,43 @@ def format_verbal_answer_with_database_relations(
                 )
                 if same_semantic_relation or category_match:
                     candidates.append(int(evidence["option_index"]))
+
+        # Some source explanations make the intended relationship narrower
+        # than the generic relation label (e.g. a marked course/road rather
+        # than any open space). Apply this only when the source itself
+        # explicitly says that distinction, and only to options with no
+        # conflicting or direct option-level source evidence.
+        if (
+            relation
+            and stem_semantic_keys == {"movement-in"}
+            and _source_explains_designated_route(exact_rows)
+        ):
+            for index, option in enumerate(options):
+                evidence = option_evidence_by_index.get(index)
+                if evidence and (
+                    evidence.get("conflict") or evidence.get("records")
+                ):
+                    continue
+                if _is_designated_route_movement_pair(option):
+                    candidates.append(index)
+
+        candidates = sorted(set(candidates))
         if len(candidates) == 1:
             selected_index = candidates[0]
             selection_state = "relation"
         elif guard_blocked:
             selection_state = "guard"
+
+    # A rejected final answer does not invalidate a complete, independent
+    # option-by-option analysis. Accept its unique positive option only when
+    # every visible option was explicitly classified and exactly one matches.
+    if selected_index is None and selection_state == "guard":
+        analysed_index = _unique_model_matching_option(
+            model_option_analysis, len(options)
+        )
+        if analysed_index is not None:
+            selected_index = analysed_index
+            selection_state = "model_analysis"
 
     if selected_index is None and not selection_state and not guard_blocked:
         selected_index = _selected_option_from_answer(answer_text, options)
