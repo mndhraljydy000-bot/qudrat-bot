@@ -903,10 +903,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
     def test_source_answer_variant_does_not_resolve_from_a_single_record(self):
         pairs = parse_analogy_pairs(
             "الكف : المنع\n"
-            "أ) السابق : اللاحق\n"
+            "أ) اليد : القبض\n"
             "ب) القبض : البسط\n"
             "ج) النور : الضياء\n"
-            "د) الشتاء : الخريف"
+            "د) الخريف : الشتاء"
         )
         saved = row(
             3965,
