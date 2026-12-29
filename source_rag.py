@@ -2683,17 +2683,18 @@ def resolve_exact_source_answer(
                 "current_label": None,
             })
 
+    if review_required_candidates:
+        return {
+            "status": "review_required",
+            "record_ids": [row.get("id") for row in review_required_candidates],
+            "review_notes": [
+                str(row.get("source_review_warning") or "").strip()
+                for row in review_required_candidates
+                if str(row.get("source_review_warning") or "").strip()
+            ],
+        }
+
     if not candidates:
-        if review_required_candidates:
-            return {
-                "status": "review_required",
-                "record_ids": [row.get("id") for row in review_required_candidates],
-                "review_notes": [
-                    str(row.get("source_review_warning") or "").strip()
-                    for row in review_required_candidates
-                    if str(row.get("source_review_warning") or "").strip()
-                ],
-            }
         if incomplete_candidates:
             return {
                 "status": "incomplete",
