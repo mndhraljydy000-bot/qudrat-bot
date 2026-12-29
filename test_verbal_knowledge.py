@@ -1328,10 +1328,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
         decision = build_direct_analogy_decision({
             "exact_rows": [flagged],
             "options": parse_analogy_pairs(
-                "طريق : سفر\\n"
-                "أ) قلم : كتابة\\n"
-                "ب) سيف : قتال\\n"
-                "ج) ماء : عطش\\n"
+                "طريق : سفر\n"
+                "أ) قلم : كتابة\n"
+                "ب) سيف : قتال\n"
+                "ج) ماء : عطش\n"
                 "د) كتاب : قراءة"
             )[1:],
         })
