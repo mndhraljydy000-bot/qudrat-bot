@@ -1133,7 +1133,17 @@ def _source_page_passage_records(raw_extraction: Any) -> List[Dict[str, Any]]:
 
     passages = raw.get("passages")
     if isinstance(passages, list) and passages:
-        return [dict(item) for item in passages if isinstance(item, dict)]
+        records = []
+        for index, item in enumerate(passages, start=1):
+            if isinstance(item, dict):
+                records.append(dict(item))
+            elif isinstance(item, str) and item.strip():
+                records.append({
+                    "text": item.strip(),
+                    "source_order": index,
+                    "highlighted_sentences": [],
+                })
+        return records
 
     passage = raw.get("passage")
     if isinstance(passage, dict):
@@ -1314,8 +1324,9 @@ def _is_page_note_review_warning(note: Any) -> bool:
 def _passage_records_for_question(
     raw_extraction: Any,
     raw_question: Optional[Dict[str, Any]],
+    passage_order: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Prefer the passage explicitly linked by the raw question; otherwise preserve candidates."""
+    """Return only a uniquely linked passage, never every passage on a multi-passage page."""
     records = _source_page_passage_records(raw_extraction)
     if not records:
         return []
@@ -1326,13 +1337,28 @@ def _passage_records_for_question(
             item for item in records
             if item.get("id") is not None and str(item.get("id")) == str(linked_id)
         ]
-        if matched:
+        if len(matched) == 1:
             return matched
-        # Legacy single-passage pages may not carry a passage ID in the JSON.
-        return records if len(records) == 1 else []
 
-    return records
+    if passage_order is not None:
+        try:
+            order = int(passage_order)
+        except (TypeError, ValueError):
+            order = None
+        if order is not None:
+            ordered_matches = []
+            for item in records:
+                try:
+                    item_order = int(item.get("source_order"))
+                except (TypeError, ValueError):
+                    continue
+                if item_order == order:
+                    ordered_matches.append(item)
+            if len(ordered_matches) == 1:
+                return ordered_matches
 
+    # Legacy rows without a passage link are safe only when the page has one passage.
+    return records if len(records) == 1 else []
 
 def _attach_verbal_page_passages(
     supabase_client: Any,
@@ -1359,10 +1385,9 @@ def _attach_verbal_page_passages(
     page_ids = list(dict.fromkeys(row["source_page_id"] for row in targets))
     passages_by_page: Dict[Any, List[Dict[str, Any]]] = {}
 
-    pages_needing_passage = [
-        row["source_page_id"] for row in reading_targets if not row.get("passage_text")
-    ]
-    pages_needing_passage = list(dict.fromkeys(pages_needing_passage))
+    pages_needing_passage = list(dict.fromkeys(
+        row["source_page_id"] for row in reading_targets
+    ))
     if pages_needing_passage:
         try:
             response = (
@@ -1450,7 +1475,43 @@ def _attach_verbal_page_passages(
         if id(row) not in reading_target_ids:
             continue
 
-        selected_raw_passages = _passage_records_for_question(raw, raw_question)
+        page_passages = passages_by_page.get(page_id, [])
+        linked_passage = next(
+            (
+                item for item in page_passages
+                if row.get("passage_id") is not None
+                and str(item.get("id")) == str(row.get("passage_id"))
+            ),
+            None,
+        )
+        raw_linked_passages = _passage_records_for_question(raw, raw_question)
+        passage_order = (
+            linked_passage.get("display_order")
+            if linked_passage is not None
+            else (
+                raw_linked_passages[0].get("source_order")
+                if len(raw_linked_passages) == 1
+                else None
+            )
+        )
+        if linked_passage is None and passage_order is not None:
+            linked_passage = next(
+                (
+                    item for item in page_passages
+                    if item.get("display_order") is not None
+                    and str(item.get("display_order")) == str(passage_order)
+                ),
+                None,
+            )
+        if linked_passage is None and len(page_passages) == 1:
+            linked_passage = page_passages[0]
+            passage_order = linked_passage.get("display_order")
+
+        selected_raw_passages = _passage_records_for_question(
+            raw,
+            raw_question,
+            passage_order=passage_order,
+        )
         highlights = []
         evidence_records = []
         for item in selected_raw_passages:
@@ -1475,33 +1536,16 @@ def _attach_verbal_page_passages(
 
         # The passage table remains the preferred full-text source. Raw extraction
         # is still read above so its highlights are not lost when a passage row exists.
-        passages = passages_by_page.get(page_id, [])
-        if passages and not row.get("passage_text"):
-            passage_text = "\n\n".join(
-                str(item["passage_text"]).strip()
-                for item in passages
-                if str(item.get("passage_text") or "").strip()
-            )
+        if linked_passage is not None and not row.get("passage_text"):
+            passage_text = str(linked_passage.get("passage_text") or "").strip()
             if passage_text:
                 row["passage_text"] = passage_text
-                passage_ids = [
-                    item.get("id") for item in passages if item.get("id") is not None
-                ]
-                row["passage_ids"] = passage_ids
-                if len(passages) == 1:
-                    row["passage_id"] = passage_ids[0] if passage_ids else None
-                else:
-                    row["passage_id"] = None
-                row["passage_title"] = (
-                    str(passages[0].get("title")).strip()
-                    if len(passages) == 1 and passages[0].get("title")
-                    else "نصوص القطع الموجودة في صفحة السؤال نفسها"
-                    if len(passages) > 1
-                    else row.get("passage_title")
-                )
+                row["passage_id"] = linked_passage.get("id")
+                row["passage_ids"] = [linked_passage.get("id")] if linked_passage.get("id") is not None else []
+                row["passage_title"] = linked_passage.get("title") or row.get("passage_title")
                 row["match_origin"] = "same_source_page_passage"
-        elif not row.get("passage_text"):
-            fallback_text = _extract_page_passage_text(raw)
+        elif not row.get("passage_text") and len(selected_raw_passages) == 1:
+            fallback_text = str(selected_raw_passages[0].get("text") or "").strip()
             if fallback_text:
                 row["passage_text"] = fallback_text
                 row["match_origin"] = "source_page_raw_passage"
