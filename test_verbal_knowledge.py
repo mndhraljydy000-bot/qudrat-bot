@@ -588,7 +588,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["option_index"], 0)
         answer = format_direct_analogy_answer(result)
         self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
-        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+        self.assertTrue(answer.endswith(
+            "سبب الاختيار: القبيلة تضم رجالًا، كما أن السرب يضم طيورًا."
+        ))
 
 
     def test_real_ocr_number_spacing_and_next_question_boundary_retrieves_4096(self):
@@ -631,7 +633,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["option_index"], 0)
         answer = format_direct_analogy_answer(result)
         self.assertTrue(answer.startswith("سرب : طير\nالعلاقة: مجموعة من"))
-        self.assertTrue(answer.endswith("الإجابة: أ) قبيلة : رجل"))
+        self.assertTrue(answer.endswith(
+            "سبب الاختيار: القبيلة تضم رجالًا، كما أن السرب يضم طيورًا."
+        ))
 
     def test_real_ocr_unpunctuated_question_number_retrieves_3774(self):
         query = (
@@ -661,7 +665,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["option_index"], 0)
         answer = format_direct_analogy_answer(result)
         self.assertTrue(answer.startswith("البر : صلة الرحم\nالعلاقة: من أنواعه"))
-        self.assertTrue(answer.endswith("الإجابة: أ) قتال : مبارزة"))
+        self.assertTrue(answer.endswith(
+            "سبب الاختيار: المبارزة نوع من القتال، مثلما أن صلة الرحم نوع من البر."
+        ))
 
     def test_formatter_preserves_linguistic_relation_when_source_has_no_complete_relation(self):
         from verbal_knowledge import guard_verbal_answer_consistency
@@ -828,8 +834,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "ب) سيارة : شارع\n"
             "ج) قدم : حذاء\n"
             "د) خشب : طاولة\n\n"
-            "الإجابة: ب) سيارة : شارع\n"
-            "السيارة تسير في شارع، كما يسير الحصان في المضمار.",
+            "الإجابة: ب) سيارة : شارع\n\n"
+            "سبب الاختيار: السيارة تسير في شارع، كما يسير الحصان في المضمار.",
         )
 
     def test_analysis_section_can_classify_current_options_without_repeating_their_text(self):
