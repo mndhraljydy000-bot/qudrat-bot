@@ -1034,13 +1034,12 @@ def _recover_analogy_query_from_source_rows(
     query_text: str,
     source_rows: Optional[List[Dict[str, Any]]],
 ) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
-    """Seed evidence from a unique complete exact-stem row and recover missing OCR choices.
+    """Seed direct source evidence only when every visible choice matches one saved version.
 
-    Any choices OCR did recognize must be an exact subset of the saved choices.
-    This permits a stray next-question marker to truncate the OCR list, but never
-    permits an unrelated or conflicting pair to be silently replaced.
-    A complete OCR choice list is also accepted when it matches the saved set,
-    because the source row itself must remain available as direct evidence.
+    OCR omissions are preserved as omissions: this function never fills, reorders,
+    or renumbers choices from a stored version. The source row can support a direct
+    answer only when the photographed options are complete and match in order.
+    Partial visible choices continue through evidence-based model reasoning.
     """
     parsed = parse_analogy_pairs(query_text)
     if not parsed:
