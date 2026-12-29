@@ -1,0 +1,239 @@
+"""Question-type routing and same-type example selection for Qudrat retrieval.
+
+This module deliberately uses conservative, explainable rules. It does not try to
+claim semantic similarity when the source index only provides lexical matches.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any, Dict, Iterable, List, Optional
+
+from quantitative_verifier import is_quantitative_question
+from verbal_knowledge import is_verbal_analogy_question
+
+
+_OPTION_LINE_RE = re.compile(
+    r"^\s*(?:أ|إ|آ|ا|ب|ج|د|هـ|ه|و)\s*[).:：\-]\s*(.*?)\s*$"
+)
+_READING_MARKERS = (
+    "من النص", "في النص", "يفهم من", "نفهم من", "يستدل من", "نستدل من",
+    "يدل النص", "النص يتحدث", "القطعة", "فهم المقروء", "بحسب النص",
+    "وفقا للنص", "وفق النص", "ماذا نستنتج",
+)
+_COMPLETION_MARKERS = (
+    "اكمل", "أكمل", "اكمال الجملة", "إكمال الجملة", "املأ الفراغ",
+    "أكمل العبارة", "اكمل العبارة", "استكمل الجملة",
+)
+_CONTEXT_ERROR_MARKERS = (
+    "الخطأ السياقي", "الخطأ في السياق", "الكلمة الخاطئة",
+    "الكلمة غير المناسبة", "الكلمة التي لا تناسب", "تخل بالمعنى",
+)
+_ODD_ONE_OUT_MARKERS = (
+    "المفردة الشاذة", "الكلمة الشاذة", "المختلفة عن", "اختر المختلف",
+    "الكلمة المختلفة", "لا تنتمي", "ليس من المجموعة", "العنصر الشاذ",
+)
+_GEOMETRY_MARKERS = (
+    "مثلث", "مثلثان", "تشابه", "متشابه", "زاوية", "زوايا", "ضلع",
+    "دائرة", "محيط", "مساحة", "مستطيل", "مربع", "متوازي", "وتر",
+    "فيثاغورس", "هندسي",
+)
+_DATA_MARKERS = (
+    "جدول", "رسم بياني", "مخطط", "بيانات", "احتمال", "متوسط",
+    "وسيط", "منوال", "تكرار", "إحصاء",
+)
+_ALGEBRA_MARKERS = (
+    "معادلة", "معادلتين", "متغير", "مجهول", "س =", "ص =", "س+",
+    "س -", "س×", "س/", "جبر", "حلل", "تحليل",
+)
+
+
+def _normalize(value: Any) -> str:
+    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    text = "".join(
+        char for char in text
+        if unicodedata.category(char) not in {"Mn", "Me"} and char != "\u0640"
+    )
+    for source, target in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ٱ", "ا"), ("ى", "ي")):
+        text = text.replace(source, target)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _labelled_options(text: str) -> List[str]:
+    options = []
+    for line in str(text or "").replace("\r", "\n").splitlines():
+        match = _OPTION_LINE_RE.match(line.strip())
+        if match:
+            options.append(match.group(1).strip())
+    return options
+
+
+def _is_contextual_error_from_options(text: str) -> bool:
+    options = _labelled_options(text)
+    if len(options) < 3:
+        return False
+    question_lines = []
+    for line in str(text or "").replace("\r", "\n").splitlines():
+        if _OPTION_LINE_RE.match(line.strip()):
+            break
+        if line.strip():
+            question_lines.append(line.strip())
+    question = _normalize(" ".join(question_lines))
+    question_tokens = set(re.findall(r"[\u0621-\u064Aa-z0-9]+", question))
+    normalized_options = [_normalize(option) for option in options]
+    if not all(option and len(option.split()) <= 2 for option in normalized_options):
+        return False
+    return all(
+        all(token in question_tokens for token in option.split())
+        for option in normalized_options
+    )
+
+
+def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
+    """Classify a question into the database's category/subcategory vocabulary."""
+    raw = str(text or "").strip()
+    normalized = _normalize(raw)
+    result: Dict[str, Optional[str]] = {
+        "category": None,
+        "subcategory": None,
+        "confidence": "low",
+        "reason": "insufficient_question_structure",
+    }
+    if not normalized:
+        return result
+
+    if is_verbal_analogy_question(raw):
+        return {
+            "category": "verbal",
+            "subcategory": "analogy",
+            "confidence": "high",
+            "reason": "paired_stem_and_options",
+        }
+
+    if is_quantitative_question(raw):
+        if any(marker in normalized for marker in _GEOMETRY_MARKERS):
+            subcategory = "geometry"
+        elif any(marker in normalized for marker in _DATA_MARKERS):
+            subcategory = "data_analysis"
+        elif (
+            any(marker in normalized for marker in _ALGEBRA_MARKERS)
+            or re.search(r"(?<![\w])[سصعكلمنهق]\s*=", raw)
+            or re.search(r"[A-Za-z]\s*=", raw)
+        ):
+            subcategory = "algebra"
+        else:
+            subcategory = "arithmetic"
+        return {
+            "category": "quantitative",
+            "subcategory": subcategory,
+            "confidence": "high",
+            "reason": "quantitative_structure_or_cue",
+        }
+
+    if any(marker in normalized for marker in _READING_MARKERS):
+        return {
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "confidence": "high",
+            "reason": "reading_comprehension_cue",
+        }
+
+    if any(marker in normalized for marker in _ODD_ONE_OUT_MARKERS):
+        return {
+            "category": "verbal",
+            "subcategory": "odd_one_out",
+            "confidence": "high",
+            "reason": "odd_one_out_cue",
+        }
+
+    if any(marker in normalized for marker in _CONTEXT_ERROR_MARKERS) or _is_contextual_error_from_options(raw):
+        return {
+            "category": "verbal",
+            "subcategory": "contextual_error",
+            "confidence": "medium",
+            "reason": "contextual_error_cue_or_word_options",
+        }
+
+    has_blank = bool(
+        re.search(r"(?:\.{3,}|…{2,}|_{2,}|\(\s*\)|\[\s*\])", raw)
+    )
+    if has_blank or any(marker in normalized for marker in _COMPLETION_MARKERS):
+        return {
+            "category": "verbal",
+            "subcategory": "sentence_completion",
+            "confidence": "high",
+            "reason": "sentence_blank_or_completion_cue",
+        }
+
+    if _labelled_options(raw):
+        return {
+            "category": "verbal",
+            "subcategory": None,
+            "confidence": "low",
+            "reason": "verbal_options_without_specific_subtype",
+        }
+    return result
+
+
+def filter_similar_question_examples(
+    rows: Optional[Iterable[Dict[str, Any]]],
+    question_kind: Optional[Dict[str, Any]],
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """Keep the highest-ranked eligible examples of the same question type."""
+    safe_limit = max(1, min(int(limit or 3), 3))
+    category = str((question_kind or {}).get("category") or "").strip().lower()
+    subcategory = str((question_kind or {}).get("subcategory") or "").strip().lower()
+
+    eligible: List[Dict[str, Any]] = []
+    seen = set()
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        if (
+            bool(row.get("incomplete"))
+            or bool(row.get("needs_image"))
+            or bool(row.get("source_review_needs_review"))
+            or bool(str(row.get("source_review_warning") or "").strip())
+            or row.get("record_type") == "passage"
+            or row.get("item_kind") == "passage"
+        ):
+            continue
+        source_code = str(row.get("source_code") or "").strip().lower()
+        row_category = str(row.get("category") or "").strip().lower()
+        if not row_category:
+            row_category = "verbal" if source_code == "ihab_verbal" else (
+                "quantitative" if source_code in {"einstein", "muaser"} else ""
+            )
+        if category and row_category != category:
+            continue
+        row_subcategory = str(row.get("subcategory") or "").strip().lower()
+        if subcategory and row_subcategory and row_subcategory != subcategory:
+            continue
+        # If a subtype is known, unlabelled legacy rows are fallback candidates,
+        # but they never displace an available explicitly-labelled same-subtype hit.
+        key = row.get("id")
+        if key is None:
+            key = (
+                row.get("source_page_id"),
+                row.get("question_text"),
+                str(row.get("options")),
+            )
+        if key in seen:
+            continue
+        seen.add(key)
+        eligible.append(row)
+
+    if subcategory:
+        exact_subtype = [
+            row for row in eligible
+            if str(row.get("subcategory") or "").strip().lower() == subcategory
+        ]
+        if exact_subtype:
+            eligible = exact_subtype
+        else:
+            eligible = [
+                row for row in eligible
+                if not str(row.get("subcategory") or "").strip()
+            ]
+    return eligible[:safe_limit]
