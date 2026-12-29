@@ -985,6 +985,52 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         self.assertIsNone(build_direct_analogy_decision(single_page_evidence))
 
+    def test_bidi_and_nested_duplicate_option_markers_preserve_source_answer(self):
+        question = (
+            "\u200fسرب : طير\n"
+            "\u061cA) \u200fأ) قبيلة : رجل\n"
+            "\u200fB) \u200fب) جماعة : قوم\n"
+            "\u200fC) \u200fج) إصبع : يد\n"
+            "\u200fD) \u200fد) شبل : أسد"
+        )
+        pairs = parse_analogy_pairs(question)
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            [
+                "سرب : طير",
+                "قبيلة : رجل",
+                "جماعة : قوم",
+                "إصبع : يد",
+                "شبل : أسد",
+            ],
+        )
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ب", "ج", "د"],
+        )
+
+        source = row(
+            4096,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+        )
+        source["source_page_id"] = 442
+        result = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [source],
+            "option_relation_evidence": [],
+        }
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        formatted = format_direct_analogy_answer(result)
+        self.assertIn("الإجابة: أ) قبيلة : رجل", formatted)
+        self.assertNotIn("أ) أ قبيلة", formatted)
+        self.assertNotIn("ب) ب جماعة", formatted)
+
     def test_english_ocr_labels_with_duplicate_arabic_markers_resolve_sarb_answer(self):
         question = (
             "سرب : طير\n"

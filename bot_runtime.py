@@ -339,10 +339,42 @@ def normalize_math_output_for_telegram(value: Any) -> str:
     return result.strip()
 
 
+_ANSWER_PARAGRAPH_HEADING_RE = re.compile(
+    r"^(?:</?(?:b|strong|i|em|u|ins)>\s*)*"
+    r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
+    r"سبب الاختيار|سبب الإجابة|وجه المطابقة|التفسير المختصر)\s*[:：]",
+    re.IGNORECASE,
+)
+_INLINE_REASON_HEADING_RE = re.compile(
+    r"[ \t]+(?=(?:</?(?:b|strong|i|em|u|ins)>\s*)*"
+    r"(?:سبب الاختيار|سبب الإجابة|وجه المطابقة|التفسير المختصر)\s*[:：])",
+    re.IGNORECASE,
+)
+
+
+def ensure_telegram_answer_paragraph_spacing(value: Any) -> str:
+    """Keep answer and reason headings in distinct paragraphs on every send path."""
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    # A model may put the reason heading on the answer line instead of a new line.
+    text = _INLINE_REASON_HEADING_RE.sub("\n\n", text)
+    output: list[str] = []
+    for line in text.split("\n"):
+        visible = line.strip()
+        if (
+            visible
+            and _ANSWER_PARAGRAPH_HEADING_RE.match(visible)
+            and output
+            and output[-1].strip()
+        ):
+            output.append("")
+        output.append(line)
+    return "\n".join(output).strip()
+
+
 def sanitize_telegram_html(value: Any, max_utf16_units: int = 3900) -> str:
     """Sanitize model output for Telegram HTML and keep it below message limits."""
     parser = _SafeTelegramHTML(max_utf16_units=max_utf16_units)
-    parser.feed(str(value or ""))
+    parser.feed(ensure_telegram_answer_paragraph_spacing(value))
     parser.close()
     return parser.finish() or "تعذر إنشاء إجابة نصية واضحة."
 

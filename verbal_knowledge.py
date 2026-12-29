@@ -20,6 +20,14 @@ _INLINE_OPTION_SPLIT_RE = re.compile(
 )
 
 
+_OCR_FORMATTING_CONTROLS_RE = re.compile(r"[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+
+
+def _strip_ocr_formatting_controls(value: Any) -> str:
+    """Remove invisible direction/zero-width controls that split OCR option labels."""
+    return _OCR_FORMATTING_CONTROLS_RE.sub("", str(value or "")).replace("\u00a0", " ")
+
+
 _POLL_PERCENT_LINE_RE = re.compile(r"^\s*\d+(?:[.,٫]\d+)?\s*[%٪]\s*$")
 _DIGIT_CHARS = "0-9٠-٩۰-۹"
 _POLL_TIME_RE = re.compile(
@@ -59,7 +67,7 @@ def _clean_poll_noise_lines(text: Any) -> List[str]:
     cleaned_lines: List[str] = []
     raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
     for raw_line in raw.split("\n"):
-        line = raw_line.strip()
+        line = _strip_ocr_formatting_controls(raw_line).strip()
         if not line:
             continue
         lowered = line.casefold()
@@ -99,7 +107,7 @@ def normalize_phrase(value: Any) -> str:
 
 
 def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
-    original = str(line or "").strip()
+    original = _strip_ocr_formatting_controls(line).strip()
     leading_label = re.match(
         r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])\s*[).:\-]\s*",
         original,
@@ -128,19 +136,27 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
         # Some OCR output repeats the option marker inside the option text:
         # "أ) أ قبيلة : رجل". Remove only the same standalone leading label.
         english_labels = {"a": "أ", "b": "ب", "c": "ج", "d": "د", "e": "هـ", "f": "و"}
-        duplicate_prefix = re.match(
-            r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])(?=\s+)",
-            left,
-        )
-        if duplicate_prefix:
+        # OCR occasionally repeats the choice marker inside the option text,
+        # sometimes with its own punctuation: "A) أ) قبيلة : رجل".
+        # Strip only a repeated marker that maps to the outer label; never drop
+        # a genuine first word merely because it starts with an option letter.
+        for _ in range(2):
+            duplicate_prefix = re.match(
+                r"^\s*[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])"
+                r"(?:\s*[)\]：:\-–—])?(?:\s+|$)",
+                left,
+            )
+            if not duplicate_prefix:
+                break
             raw_duplicate = duplicate_prefix.group(1)
             duplicate_label = (
                 english_labels.get(raw_duplicate.casefold())
                 if raw_duplicate.isascii() and raw_duplicate.isalpha()
                 else ("أ" if raw_duplicate in {"إ", "آ", "ا"} else raw_duplicate)
             )
-            if duplicate_label == option_label:
-                left = left[duplicate_prefix.end():].strip()
+            if duplicate_label != option_label:
+                break
+            left = left[duplicate_prefix.end():].strip()
         trailing_label = re.search(
             r"\s+[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])\s*[\)\]]?\s*$",
             right,
