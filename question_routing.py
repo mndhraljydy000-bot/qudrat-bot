@@ -184,6 +184,11 @@ def filter_similar_question_examples(
     safe_limit = max(1, min(int(limit or 3), 3))
     category = str((question_kind or {}).get("category") or "").strip().lower()
     subcategory = str((question_kind or {}).get("subcategory") or "").strip().lower()
+    confidence = str((question_kind or {}).get("confidence") or "low").strip().lower()
+    if category not in {"verbal", "quantitative"}:
+        return []
+    if confidence == "low" and not subcategory:
+        return []
 
     eligible: List[Dict[str, Any]] = []
     seen = set()
