@@ -2258,8 +2258,8 @@ class SourceContextMatchQualityTests(unittest.TestCase):
             source_review_warning="الإجابة غير محسومة في المصدر.",
         )
         query = (
-            "السؤال المطابق نصيًا\\n"
-            "أ) الخيار الأول\\n"
+            "السؤال المطابق نصيًا\n"
+            "أ) الخيار الأول\n"
             "ب) الخيار الثاني"
         )
 
@@ -2281,8 +2281,8 @@ class SourceContextMatchQualityTests(unittest.TestCase):
             source_review_warning="توجد إجابتان متعارضتان.",
         )
         query = (
-            "السؤال المطابق نصيًا\\n"
-            "أ) الخيار الأول\\n"
+            "السؤال المطابق نصيًا\n"
+            "أ) الخيار الأول\n"
             "ب) الخيار الثاني"
         )
 
@@ -2302,8 +2302,8 @@ class SourceContextMatchQualityTests(unittest.TestCase):
             page_audit_status="needs_review",
         )
         query = (
-            "السؤال المطابق نصيًا\\n"
-            "أ) الخيار الأول\\n"
+            "السؤال المطابق نصيًا\n"
+            "أ) الخيار الأول\n"
             "ب) الخيار الثاني"
         )
 
