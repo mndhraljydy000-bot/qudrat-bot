@@ -520,7 +520,101 @@ def build_direct_analogy_decision(
         if len(matches) == 1:
             votes.setdefault(matches[0], []).append(row)
 
-    if not matching_set_rows or not votes:
+    if not matching_set_rows:
+        # An exact stem can appear in multiple source versions with different
+        # answer choices. Resolve only when the stored answer itself appears as
+        # one visible choice in at least two independent source records.
+        variant_votes: Dict[int, List[Dict[str, Any]]] = {}
+        for row in exact_rows:
+            answer_pair = _parse_pair_line(_resolved_stored_answer(row) or "")
+            if not answer_pair:
+                continue
+            matches = [
+                index for index, option in enumerate(current_options)
+                if option["signature"] == answer_pair["signature"]
+            ]
+            if len(matches) == 1:
+                variant_votes.setdefault(matches[0], []).append(row)
+
+        if not variant_votes:
+            return None
+        if len(variant_votes) > 1:
+            return {
+                "status": "conflict",
+                "reason": "source_variant_answers_match_different_visible_options",
+                "relation_hint": relation_hint,
+                "matching_option_set_record_ids": [],
+                "candidate_option_indexes": sorted(variant_votes),
+                "vote_counts": {index: len(rows) for index, rows in variant_votes.items()},
+            }
+
+        option_index, supporting_rows = next(iter(variant_votes.items()))
+        independent_records = {
+            row.get("source_page_id") or row.get("id")
+            for row in supporting_rows
+            if row.get("source_page_id") is not None or row.get("id") is not None
+        }
+        if len(independent_records) < 2:
+            return None
+
+        option_evidence = next(
+            (
+                item for item in (result.get("option_relation_evidence") or [])
+                if item.get("option_index") == option_index
+            ),
+            None,
+        )
+        if option_evidence:
+            option_relation = option_evidence.get("relation")
+            option_keys = set(option_evidence.get("semantic_keys") or [])
+            stem_keys = set(stem_relation_summary.get("semantic_keys") or [])
+            relation_conflict = bool(option_evidence.get("conflict"))
+            relation_mismatch = bool(
+                relation_hint
+                and stem_keys
+                and option_relation
+                and option_keys
+                and not (stem_keys & option_keys)
+                and not (
+                    _is_category_relation(relation_hint)
+                    and _is_category_relation(option_relation)
+                )
+            )
+            if relation_conflict or relation_mismatch:
+                return {
+                    "status": "conflict",
+                    "reason": "stored_answer_conflicts_with_relation_evidence",
+                    "relation_hint": relation_hint,
+                    "option_relation": option_relation,
+                    "option_index": option_index,
+                    "matching_option_set_record_ids": [],
+                    "supporting_record_ids": [row.get("id") for row in supporting_rows],
+                }
+
+        return {
+            "status": "supported",
+            "relation_hint": relation_hint,
+            "option_index": option_index,
+            "option": current_options[option_index],
+            "support_count": len(supporting_rows),
+            "supporting_record_ids": [row.get("id") for row in supporting_rows],
+            "supporting_explanations": [
+                str(row.get("explanation")).strip()
+                for row in supporting_rows
+                if row.get("explanation")
+            ],
+            "matching_option_set_record_ids": [],
+            "matched_by_source_answer_variant": True,
+            "all_supporting_records_unverified": all(
+                not bool(row.get("verified")) for row in supporting_rows
+            ),
+            "all_supporting_pages_pending": all(
+                str(row.get("page_audit_status") or "pending") == "pending"
+                for row in supporting_rows
+            ),
+        }
+
+    if not votes:
         return None
     vote_counts = {index: len(rows) for index, rows in votes.items()}
     highest_count = max(vote_counts.values())
@@ -714,10 +808,23 @@ def _model_option_analysis(
     answer_text: Any,
     options: List[Dict[str, str]],
 ) -> Dict[int, Dict[str, Optional[str]]]:
-    """Read option explanations only when each line maps to the exact current option text."""
+    """Read explicit option judgments, including concise judgments under the analysis heading."""
     text = _clean_model_answer_text(answer_text)
+    lines = text.splitlines()
+    analysis_start = next(
+        (
+            index for index, line in enumerate(lines)
+            if "تحليل الخيارات" in normalize_phrase(line)
+        ),
+        None,
+    )
+    analysis_section = analysis_start is not None
+    if analysis_section:
+        lines = lines[analysis_start + 1:]
+
     output: Dict[int, Dict[str, Optional[str]]] = {}
-    for line in text.splitlines():
+    duplicate_indexes = set()
+    for line in lines:
         match = re.match(
             r"^\s*(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[).:：\-]\s*(.+?)\s*$",
             line,
@@ -734,16 +841,18 @@ def _model_option_analysis(
             continue
         option_index = matching_indexes[0]
         expected = options[option_index]["display"]
-        if not normalize_phrase(description).startswith(normalize_phrase(expected)):
+
+        # Outside the dedicated analysis section, retain the strict exact-text
+        # check. Inside it, the option letter identifies the already-listed
+        # visible choice; models may omit repeating its full text or normalize
+        # malformed OCR punctuation in the analysis line.
+        if normalize_phrase(description).startswith(normalize_phrase(expected)):
+            remainder = description[len(expected):].strip()
+        elif analysis_section:
+            remainder = description.strip()
+        else:
             continue
-        remainder = description[len(expected):].strip()
-        # Some OCR/model replies repeat the option letter at the end of the pair.
-        repeated_label = re.match(r"^(أ|إ|آ|ا|ب|ج|د|هـ|و)\s*[:：]\s*", remainder)
-        if repeated_label:
-            repeated = "أ" if repeated_label.group(1) in {"أ", "إ", "آ", "ا"} else repeated_label.group(1)
-            if repeated == label:
-                remainder = remainder[repeated_label.end():]
-        remainder = re.sub(r"^[\s:：،؛,\-–—]+", "", remainder)
+
         negative = bool(re.search(
             r"(?:لا\s+يطابق|لا\s+تطابق|لا\s+يتطابق|غير\s+مطابق|ليس\s+مطابق)",
             remainder,
@@ -759,10 +868,17 @@ def _model_option_analysis(
             remainder,
         )
         relation = re.sub(r"\s+", " ", relation).strip(" :-—؛،.()[]")
+
+        if option_index in output:
+            duplicate_indexes.add(option_index)
+            continue
         output[option_index] = {
             "relation": relation or None,
             "status": status,
         }
+
+    for option_index in duplicate_indexes:
+        output[option_index] = {"relation": None, "status": None}
     return output
 
 

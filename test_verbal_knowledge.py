@@ -696,7 +696,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "الإجابة الصحيحة: ج) تفاح : عصير\n"
             "سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."
         )
-        guarded = guard_verbal_answer_consistency(model_answer)
+        guarded = guard_verbal_answer_consistency(model_answer, options=pairs[1:])
+        self.assertEqual(guarded, model_answer)
         formatted = format_verbal_answer_with_database_relations(guarded, evidence)
         self.assertIn("العلاقة: يتحول من سائل إلى صلب", formatted)
         self.assertIn("استنتاج لغوي", formatted)
@@ -830,6 +831,101 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "الإجابة: ب) سيارة : شارع\n"
             "السيارة تسير في شارع، كما يسير الحصان في المضمار.",
         )
+
+    def test_analysis_section_can_classify_current_options_without_repeating_their_text(self):
+        from verbal_knowledge import guard_verbal_answer_consistency
+
+        pairs = parse_analogy_pairs(
+            "حصان : مضمار\n"
+            "أ) اتحاد : قوة\n"
+            "ب) سيارة : شارع\n"
+            "ج) قدم : حذاء\n"
+            "د) خشب : طاولة"
+        )
+        response = (
+            "العلاقة: يتحرك في\n"
+            "تحليل الخيارات للتحقق:\n"
+            "أ) لا يطابق؛ علاقة صفة ووصف.\n"
+            "ب) يطابق؛ السيارة تسير في الشارع.\n"
+            "ج) لا يطابق؛ علاقة استعمال ولبس.\n"
+            "د) لا يطابق؛ علاقة مادة وصناعة.\n"
+            "الإجابة الصحيحة: ب) سيارة : شارع"
+        )
+        guarded = guard_verbal_answer_consistency(response, options=pairs[1:])
+        self.assertEqual(guarded, response)
+
+    def test_source_answer_variant_resolves_only_with_two_independent_exact_stem_records(self):
+        pairs = parse_analogy_pairs(
+            "الكف : المنع\n"
+            "أ) اليد : القبض (السابق : اللاحق\n"
+            "ب) القبض : البسط\n"
+            "ج) النور : الضياء\n"
+            "د) الشتاء : الخريف"
+        )
+        first = row(
+            3965,
+            "الكف : المنع",
+            ["السابق : اللاحق", "النور : الضياء", "القبض : البسط", "الشتاء : الخريف"],
+            "النور : الضياء",
+            "العلاقة: ترادف",
+        )
+        second = row(
+            4252,
+            "الكف : المنع",
+            ["السابق : اللاحق", "النور : الضياء", "القبض : البسط", "شتاء : خريف"],
+            "النور : الضياء",
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [first, second],
+            "stem_relation_evidence": {
+                "relation": "ترادف",
+                "relations": ["ترادف"],
+                "semantic_keys": ["synonymy"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+
+        decision = build_direct_analogy_decision(evidence)
+        self.assertEqual(decision["status"], "supported")
+        self.assertTrue(decision["matched_by_source_answer_variant"])
+        self.assertEqual(decision["option_index"], 2)
+
+        formatted = format_verbal_answer_with_database_relations(
+            "لا أستطيع اعتماد الخيار أ)؛ لم يثبت التطابق الوحيد.",
+            evidence,
+        )
+        self.assertIn("الإجابة: ج) النور : الضياء", formatted)
+        self.assertNotIn("غير محسومة", formatted)
+
+    def test_source_answer_variant_does_not_resolve_from_a_single_record(self):
+        pairs = parse_analogy_pairs(
+            "الكف : المنع\n"
+            "أ) اليد : القبض\n"
+            "ب) القبض : البسط\n"
+            "ج) النور : الضياء\n"
+            "د) الخريف : الشتاء"
+        )
+        saved = row(
+            3965,
+            "الكف : المنع",
+            ["السابق : اللاحق", "النور : الضياء", "القبض : البسط", "الشتاء : الخريف"],
+            "النور : الضياء",
+            "العلاقة: ترادف",
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [saved],
+            "stem_relation_evidence": {
+                "relation": "ترادف", "relations": ["ترادف"],
+                "semantic_keys": ["synonymy"], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        self.assertIsNone(build_direct_analogy_decision(evidence))
 
     def test_parser_keeps_visible_options_and_original_labels_when_one_choice_is_unreadable(self):
         pairs = parse_analogy_pairs(
