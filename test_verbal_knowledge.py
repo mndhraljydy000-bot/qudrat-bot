@@ -1814,7 +1814,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
         self.assertEqual(
             direct_analogy_unresolved_reason(result),
-            "option_set_mismatch",
+            "source_variant_needs_two_independent_pages",
         )
 
 
