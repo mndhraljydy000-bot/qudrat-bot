@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-import time
 import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -848,35 +847,6 @@ def guard_verbal_answer_consistency(answer_text: Any) -> str:
         )
     return text
 
-_TRANSIENT_LOOKUP_ERRORS = frozenset({
-    "ConnectError", "ConnectTimeout", "NetworkError", "PoolTimeout",
-    "ReadError", "ReadTimeout", "RemoteProtocolError", "TimeoutException",
-    "TransportError", "WriteError", "WriteTimeout",
-})
-_TRANSIENT_LOOKUP_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504, 529})
-
-
-def _execute_lookup_with_retry(operation: Any) -> Any:
-    """Retry one read-only Supabase lookup once for known transient failures."""
-    for attempt in range(2):
-        try:
-            return operation()
-        except Exception as exc:
-            response = getattr(exc, "response", None)
-            status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
-            try:
-                transient_status = int(status) in _TRANSIENT_LOOKUP_STATUS_CODES
-            except (TypeError, ValueError):
-                transient_status = False
-            transient = (
-                type(exc).__name__ in _TRANSIENT_LOOKUP_ERRORS
-                or transient_status
-            )
-            if attempt or not transient:
-                raise
-            time.sleep(0.35)
-
-
 def _query_exact_stem_rows(
     client: Any, stem_text: str, match_count: int
 ) -> List[Dict[str, Any]]:
@@ -890,20 +860,18 @@ def _query_exact_stem_rows(
         "source_file,source_page_id,question_order,incomplete"
     )
     data = []
-    lookup_errors = []
     try:
-        exact_query = (
+        exact_response = (
             table_method("questions")
             .select(select_fields)
             .eq("question_text", stem_text)
             .limit(safe_limit)
+            .execute()
         )
-        exact_response = _execute_lookup_with_retry(exact_query.execute)
         data = list(getattr(exact_response, "data", None) or [])
-    except Exception as exc:
-        # OCR may alter punctuation/spacing, so still try tolerant matching;
-        # a persistent failure is surfaced below rather than mistaken for no rows.
-        lookup_errors.append(exc)
+    except Exception:
+        # Continue to the tolerant lookup below; OCR may alter punctuation/spacing.
+        data = []
 
     if not data:
         parsed_stem = _parse_pair_line(stem_text)
@@ -922,23 +890,20 @@ def _query_exact_stem_rows(
                     continue
                 seen_patterns.add(pattern)
                 try:
-                    query = (
+                    response = (
                         table_method("questions")
                         .select(select_fields)
                         .ilike("question_text", pattern)
                         .limit(safe_limit)
+                        .execute()
                     )
-                    response = _execute_lookup_with_retry(query.execute)
                     for item in getattr(response, "data", None) or []:
                         if isinstance(item, dict) and item.get("id") not in {
                             row.get("id") for row in data if isinstance(row, dict)
                         }:
                             data.append(item)
-                except Exception as exc:
-                    lookup_errors.append(exc)
-
-    if lookup_errors:
-        raise lookup_errors[-1]
+                except Exception:
+                    continue
 
     rows = []
     for raw_row in data or []:
@@ -954,10 +919,10 @@ def _query_exact_stem_rows(
 
 
 def _query_rpc(client: Any, query: str, match_count: int) -> List[Dict[str, Any]]:
-    response = _execute_lookup_with_retry(lambda: client.rpc(
+    response = client.rpc(
         _RPC_NAME,
         {"query_text": query, "match_count": match_count, "source_code_filters": [_SOURCE_CODE]},
-    ).execute())
+    ).execute()
     data = getattr(response, "data", None)
     return [
         row for row in (data or [])
@@ -1080,12 +1045,12 @@ def search_verbal_analogy_evidence(
             "role": "exact_source_option_fallback",
             "option_index": None,
         }]
-    candidate_query_errors = 0
+    query_errors = 0
     for query, role, option_index, future in futures:
         try:
             rows = future.result()
         except Exception:
-            candidate_query_errors += 1
+            query_errors += 1
             continue
         for row in rows:
             row_id = row.get("id")
@@ -1115,12 +1080,11 @@ def search_verbal_analogy_evidence(
         ))
         for pair in unique_direct_pairs
     ]
-    direct_query_errors = 0
     for pair, future in direct_futures:
         try:
             direct_rows = future.result()
         except Exception:
-            direct_query_errors += 1
+            query_errors += 1
             continue
         for row in direct_rows:
             row_id = row.get("id")
@@ -1243,12 +1207,7 @@ def search_verbal_analogy_evidence(
             row for row in exact_rows if not bool(row.get("incomplete"))
         ]),
         "option_relation_evidence": option_relation_evidence,
-        "query_count": len(candidates) + len(unique_direct_pairs),
-        "candidate_query_count": len(candidates),
-        "direct_query_count": len(unique_direct_pairs),
-        "candidate_query_errors": candidate_query_errors,
-        "direct_query_errors": direct_query_errors,
-        "query_errors": candidate_query_errors + direct_query_errors,
+        "query_count": len(candidates), "query_errors": query_errors,
         "source_option_fallback": source_option_fallback,
     }
 
