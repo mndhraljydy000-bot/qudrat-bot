@@ -1289,8 +1289,8 @@ def _is_page_note_review_warning(note: Any) -> bool:
     """Identify source-page notes that signal uncertainty rather than explain an answer."""
     normalized = _normalize_arabic_search_text(note)
     warning_markers = (
-        "يحتاج مراجعه",
-        "تحتاج مراجعه",
+        "يحتاج مراجعة",
+        "تحتاج مراجعة",
         "جاري التاكد",
         "غير واضح",
         "غير مفهوم",
