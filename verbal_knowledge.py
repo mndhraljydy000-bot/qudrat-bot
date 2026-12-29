@@ -688,9 +688,11 @@ def _source_answer_explanation(decision: Optional[Dict[str, Any]]) -> Optional[s
             continue
         parenthetical = re.search(r"\(([^()]{8,320})\)", value)
         if parenthetical:
-            return parenthetical.group(1).strip()
+            reason = parenthetical.group(1).strip()
+            if len(reason.split()) >= 4:
+                return reason[:320]
         value = re.sub(r"^(?:العلاقة|علاقة)\s*[:：]?\s*[^.؛،]{1,80}[.؛،]?\s*", "", value)
-        if value:
+        if len(value.split()) >= 4:
             return value[:320]
     return None
 
