@@ -68,6 +68,10 @@ from quantitative_verifier import (
     is_triangle_similarity_question,
     is_algebraic_chain_ratio_question,
 )
+from question_routing import (
+    classify_question_kind,
+    filter_similar_question_examples,
+)
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
@@ -378,22 +382,36 @@ def generate_gemini_content(contents, thinking_level=None):
     raise GeminiTemporarilyUnavailable("No Gemini API key is currently ready")
 
 
-def search_similar_questions(query_text, expand_query=False):
-    """Search enabled sources and record retrieval latency without logging user text."""
+def search_similar_questions(
+    query_text, expand_query=False, question_kind=None, match_count=3
+):
+    """Return up to three eligible examples from the classified question subtype."""
     started = time.perf_counter()
-    rows = search_source_questions(
+    candidates = search_source_questions(
         supabase,
         query_text,
-        match_count=5,
+        match_count=8,
         expand_query=expand_query,
     )
+    rows = filter_similar_question_examples(
+        candidates,
+        question_kind,
+        limit=match_count,
+    )
+    category = (question_kind or {}).get("category") or "unknown"
+    subcategory = (question_kind or {}).get("subcategory") or "unknown"
     source_summary = [
         f"{row.get('source_code')}:{row.get('id')}"
-        for row in rows[:5] if isinstance(row, dict)
+        for row in rows
+        if isinstance(row, dict)
     ]
     print(
+        f"Question routing: category={category}, subcategory={subcategory}, "
+        f"candidates={len(candidates)}, same_type_examples={len(rows)}."
+    )
+    print(
         f"Source retrieval completed in {time.perf_counter() - started:.3f}s "
-        f"({len(rows)} matches; sources={source_summary})."
+        f"({len(rows)} same-type examples; sources={source_summary})."
     )
     return rows
 
@@ -403,10 +421,12 @@ def ask_gemini(
     image_bytes=None, image_mime_type="image/jpeg",
     verbal_evidence_context=None, verbal_evidence=None,
     allow_deterministic=True, question_text_for_classification=None,
+    question_kind=None,
 ):
     # Use the original question/OCR text for classification and deterministic
     # solving. A follow-up instruction wrapper must not hide the actual exercise.
     classification_text = str(question_text_for_classification or user_text or "")
+    question_kind = question_kind or classify_question_kind(classification_text)
 
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
     # without an LLM. Skip this path for student photos so image-dependent
@@ -428,6 +448,9 @@ def ask_gemini(
     # Classify the actual question/OCR text, not the instruction wrapper
     # ("النص المستخرج من الصورة...") that is added for Gemini vision prompts.
     quantitative_response = (
+        not verbal_evidence
+        and question_kind.get("category") == "quantitative"
+    ) or (
         not verbal_evidence
         and not is_verbal_analogy_question(classification_text)
         and (
@@ -479,6 +502,20 @@ def ask_gemini(
         "34. ميّز دائمًا بين السؤال المطابق والسؤال المشابه: عند التطابق النصي وتطابق مجموعة الخيارات، اعتمد إجابة المصدر وشرحه. إذا تطابق نص السؤال ولم تتطابق الخيارات أو لم تظهر كاملة، فلا تنقل حرف الإجابة؛ استفد من الشرح فقط. وإذا كان السجل لسؤال مشابه لا مطابق، فاستخرج منه العلاقة أو القانون أو خطوات الحل، ثم أعد تطبيقها على معطيات وخيارات سؤال الطالب من الصفر؛ لا تنقل إجابته المحفوظة أو ناتجه العددي إلى السؤال الحالي. صرّح عند الاستفادة من مثال مشابه بأنه مثال للاستدلال لا مفتاح الإجابة.\n"
         "35. وحّد تنسيق جميع أسئلة الكمي مهما اختلف نوعها: الإجابة أولًا، ثم عنوان (خطوات الحل:)، ثم خطوات مرقمة. في كل خطوة اذكر الفكرة الحسابية ثم اكتب المعادلة أو التناسب بوضوح. عند وجود كسور أو نسب، فضّل عرض البسط فوق خط الكسر والمقام تحته داخل <pre>، مع محاذاة الحدود المتساوية في أعمدة واضحة. لا تترك أسطر البسط وخط الكسر والمقام كنص عادي منفصل، ولا تختصر سلسلة الكسور إلى صيغة أفقية إذا كان العرض العمودي أوضح. اختم بالتعويض والحساب النهائي، مع الحفاظ على الرموز والقيم الصحيحة دون تغيير لمجرد التنسيق.\n\n"
     )
+    prompt += (
+        "\nتصنيف السؤال قبل الاسترجاع: "
+        + str(question_kind.get("category") or "غير محسوم")
+        + " / "
+        + str(question_kind.get("subcategory") or "نوع فرعي غير محسوم")
+        + ". عدد الأمثلة المسترجعة من النوع نفسه: "
+        + str(len(similar_questions or []))
+        + "."
+    )
+    prompt += (
+        "\nتعامل مع الأمثلة الثلاثة أو أقل على أنها مراجع لطريقة التفكير والعلاقة والقانون والشرح؛ "
+        "لا تنقل الإجابة المحفوظة من سؤال مختلف. أعد حل السؤال الحالي وخياراته من البداية، "
+        "ولا تملأ خيارًا لم تتمكن من قراءته."
+    )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
     prompt += (
         "\n\nقواعد التعامل مع المصدر والصور:\n"
@@ -506,6 +543,7 @@ def ask_gemini(
 
             "7. لا تتوقف عند ذكر علاقة الزوج الأصلي؛ المطلوب حسم الخيار أيضًا. افحص كل خيار بالعلاقة نفسها، واكتب بوضوح هل يطابقها أم لا.\n"
             "8. عند غياب سجل مباشر لعلاقة خيار، استنتج علاقته من معنى الزوج نفسه ووسمها (استنتاج لغوي غير موثق مباشرة في القاعدة). وإذا كانت علاقة الأصل (فئة/تصنيف)، فتحقق هل طرفا الخيار من النوع المحدد نفسه؛ لا تعتبر مجرد الارتباط أو الاشتراك في مجال واسع تطابقًا.\n"
+            "9. استخدم الأمثلة المشابهة المسترجعة من فئة التناظر لاستخراج أنماط العلاقات والشروحات، ثم طبّق العلاقة على خيارات الطالب الحالية حتى لو لم تكن موجودة حرفيًا في أمثلة المصدر.\n"
             "9. إذا كان خيار واحد فقط يطابق العلاقة بوضوح، فاختره صراحة بعبارة (الإجابة الصحيحة: الحرف) بعد المقارنة، واجعل وصفه يتضمن (يطابق) حتى يكون سبب الاختيار ظاهرًا. لا تمتنع لمجرد غياب سجل الخيار من القاعدة. أما إذا لم يوجد تطابق أو تعددت الخيارات المطابقة أو بقيت العلاقة ملتبسة، فاذكر أن الإجابة غير محسومة ولا تخمّن.\n"
             "\nأدلة التناظر المستخرجة من قاعدة البيانات:\n"
             + verbal_evidence_context
@@ -744,6 +782,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         section_lookup = auto_section_lookup or is_section_lookup_request(instruction)
 
         search_text = retrieval_text or caption
+        # Classify the actual question before retrieving same-type examples.
+        question_kind = classify_question_kind(search_text)
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         print(
@@ -751,34 +791,27 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             f"rows={len(exact_source_rows)}, "
             f"ids={[row.get('id') for row in exact_source_rows[:12]]}."
         )
+        similar = (
+            search_similar_questions(
+                search_text,
+                expand_query=section_lookup,
+                question_kind=question_kind,
+                match_count=3,
+            )
+            if search_text.strip()
+            else []
+        )
+        # Keep the three same-type examples even for analogy questions. Exact
+        # stem evidence and similar examples serve different purposes.
         analogy_evidence = (
             search_verbal_analogy_evidence(
-                supabase, search_text, source_rows=exact_source_rows
+                supabase,
+                search_text,
+                source_rows=list(exact_source_rows or []) + list(similar or []),
             )
             if search_text.strip()
             else None
         )
-        if analogy_evidence:
-            similar = []
-        else:
-            similar = (
-                search_similar_questions(search_text, expand_query=True)
-                if section_lookup and search_text.strip()
-                else search_similar_questions(search_text)
-                if search_text.strip()
-                else []
-            )
-            # OCR can capture the exact word-pair stem but miss or corrupt its
-            # option labels. Recover choices only from a complete source row
-            # whose question stem matches exactly and whose option set is unique.
-            if search_text.strip():
-                analogy_evidence = search_verbal_analogy_evidence(
-                    supabase,
-                    search_text,
-                    source_rows=list(exact_source_rows or []) + list(similar or []),
-                )
-                if analogy_evidence:
-                    similar = []
 
         print(
             f"Photo request [{photo_trace_id}] similar-source lookup: "
@@ -970,6 +1003,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
                 verbal_evidence=analogy_evidence,
                 question_text_for_classification=retrieval_text,
+                question_kind=question_kind,
             )
             answer_engine = GEMINI_MODEL
         sent_message = reply_safely(reply_message, response_text)
@@ -1113,26 +1147,22 @@ def handle_text(message):
     try:
         send_typing_action(message)
         search_text = target_question_text or user_prompt
+        # Classify before retrieval so the examples come from the right subtype.
+        question_kind = classify_question_kind(search_text)
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
         section_lookup = is_section_lookup_request(current_instruction)
-        analogy_evidence = search_verbal_analogy_evidence(
-            supabase, search_text, source_rows=exact_source_rows
+        similar = search_similar_questions(
+            search_text,
+            expand_query=section_lookup,
+            question_kind=question_kind,
+            match_count=3,
         )
-        if analogy_evidence:
-            similar = []
-        else:
-            similar = search_similar_questions(
-                search_text,
-                expand_query=section_lookup,
-            )
-            analogy_evidence = search_verbal_analogy_evidence(
-                supabase,
-                search_text,
-                source_rows=list(exact_source_rows or []) + list(similar or []),
-            )
-            if analogy_evidence:
-                similar = []
+        analogy_evidence = search_verbal_analogy_evidence(
+            supabase,
+            search_text,
+            source_rows=list(exact_source_rows or []) + list(similar or []),
+        )
 
         if analogy_evidence:
             decision = build_direct_analogy_decision(analogy_evidence)
@@ -1266,6 +1296,7 @@ def handle_text(message):
             verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
             verbal_evidence=analogy_evidence,
             question_text_for_classification=search_text,
+            question_kind=question_kind,
         )
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(
