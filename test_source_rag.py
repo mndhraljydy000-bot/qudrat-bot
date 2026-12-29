@@ -2446,3 +2446,133 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         )
 
         self.assertIsNone(resolve_exact_source_answer(query, [row]))
+
+
+    def test_raw_question_needs_review_blocks_direct_answer_without_note_text(self):
+        stem = "العدل : الميزان العلاقة: يمثله"
+        row = question(
+            "ihab_verbal",
+            id=9206,
+            source_page_id=926,
+            question_text=stem,
+            options=[
+                "المطرقة : القاضي",
+                "السلام : الحمامة",
+                "القوة : الشجاعة",
+                "الليل : السواد",
+            ],
+            stored_answer="ب",
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+            incomplete=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 926,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": [
+                                "المطرقة : القاضي",
+                                "السلام : الحمامة",
+                                "القوة : الشجاعة",
+                                "الليل : السواد",
+                            ],
+                            "stored_answer": "ب",
+                            "review_note": None,
+                            "needs_review": True,
+                        }]
+                    },
+                    "content_blocks": {"page_notes": []},
+                }]
+            },
+        )
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+        query = (
+            stem + "\n"
+            "أ) المطرقة : القاضي\n"
+            "ب) السلام : الحمامة\n"
+            "ج) القوة : الشجاعة\n"
+            "د) الليل : السواد"
+        )
+
+        self.assertTrue(attached["source_review_needs_review"])
+        result = resolve_exact_source_answer(query, [attached])
+        self.assertEqual(result["status"], "review_required")
+        self.assertIn(
+            "معلّم في الاستخراج بأنه يحتاج مراجعة",
+            format_exact_source_answer(result),
+        )
+
+    def test_review_required_page_note_blocks_the_numbered_question(self):
+        stem = "سؤال واضح لكن توجد عبارة غير واضحة بجانبه"
+        row = question(
+            "ihab_verbal",
+            id=9207,
+            source_page_id=927,
+            question_text=stem,
+            options=["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+            category="verbal",
+            subcategory="contextual_error",
+            question_order=9,
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 927,
+                    "raw_extraction": {"questions": []},
+                    "content_blocks": {
+                        "page_notes": [
+                            "السؤال 9 يحتاج مراجعة بسبب العبارة غير الواضحة التي تظهر بعد نص السؤال."
+                        ]
+                    },
+                }]
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertTrue(attached["source_review_needs_review"])
+        self.assertIn("يحتاج مراجعة", attached["source_review_warning"])
+        self.assertNotIn("source_page_notes", attached)
+
+    def test_review_required_exact_duplicate_blocks_other_clean_direct_candidates(self):
+        stem = "سرب : طير"
+        options = [
+            "قبيلة : رجل",
+            "جماعة : قوم",
+            "إصبع : يد",
+            "شبل : أسد",
+        ]
+        clean = {
+            "id": 9208,
+            "source_code": "ihab_verbal",
+            "question_text": stem,
+            "options": options,
+            "stored_answer": "قبيلة : رجل",
+            "explanation": "العلاقة: مجموعة من",
+            "incomplete": False,
+            "needs_image": False,
+        }
+        flagged = dict(
+            clean,
+            id=9209,
+            source_review_needs_review=True,
+            source_review_warning="يوجد تعارض غير محسوم في المصدر.",
+        )
+        query = (
+            stem + "\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد\n"
+            "د) شبل : أسد"
+        )
+
+        result = resolve_exact_source_answer(query, [clean, flagged])
+
+        self.assertEqual(result["status"], "review_required")
