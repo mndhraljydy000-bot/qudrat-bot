@@ -1258,17 +1258,16 @@ def _page_note_matches_question(note: str, row: Dict[str, Any]) -> bool:
                 str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
             )
             try:
-                if int(digits) == order:
-                    return True
+                return int(digits) == order
             except ValueError:
-                pass
+                return False
 
         ordinal_match = re.search(
             r"(?:السؤال|سؤال)\s+(الاولى?|الثانية?|الثالثة?|الرابعة?|الخامسة?|السادسة?|السابعة?|الثامنة?|التاسعة?|العاشرة?)",
             normalized_note,
         )
-        if ordinal_match and _PAGE_NOTE_ORDINALS.get(ordinal_match.group(1)) == order:
-            return True
+        if ordinal_match:
+            return _PAGE_NOTE_ORDINALS.get(ordinal_match.group(1)) == order
 
     option_values = _source_option_texts(row.get("options"), min_count=1)
     row_text = " ".join([str(row.get("question_text") or ""), *option_values])
