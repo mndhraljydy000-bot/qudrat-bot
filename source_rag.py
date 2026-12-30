@@ -2984,9 +2984,10 @@ def guard_exact_source_answer_consistency(
 
     # Remove only the contradictory final-answer line and preserve the model's
     # explanation. The source key supplies the corrected letter and visible text.
+    bare_label_pattern = re.compile(r"^\\s*" + labels + r"\\s*$")
     remaining = [
         line for index, line in enumerate(raw_lines)
-        if index != answer_line_index
+        if index != answer_line_index and not bare_label_pattern.match(line)
     ]
     while remaining and not remaining[0].strip():
         remaining.pop(0)
