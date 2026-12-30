@@ -2567,6 +2567,92 @@ def _source_query_stem(query_text: str) -> str:
     return "\n".join(kept).strip()
 
 
+def resolve_exact_verbal_section(
+    query_text: str,
+    retrieved_rows: Optional[Iterable[Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Return a source section only when the current verbal stem and full options match."""
+    query_stem = _normalize_source_option(_source_query_stem(query_text))
+    query_options = _parse_query_option_lines(query_text)
+    if not query_stem or len(query_options) < 2:
+        return None
+
+    query_option_keys = sorted(
+        _normalize_source_option(text) for _, text in query_options
+    )
+    if any(not key for key in query_option_keys):
+        return None
+
+    matched = []
+    seen_ids = set()
+    for row in retrieved_rows or []:
+        if not isinstance(row, dict) or row.get("source_code") != "ihab_verbal":
+            continue
+        record_id = row.get("id")
+        if record_id is not None and record_id in seen_ids:
+            continue
+        if record_id is not None:
+            seen_ids.add(record_id)
+
+        if (
+            bool(row.get("incomplete"))
+            or bool(row.get("needs_image"))
+            or bool(row.get("source_review_needs_review"))
+            or bool(str(row.get("source_review_warning") or "").strip())
+        ):
+            continue
+
+        row_stem = _normalize_source_option(row.get("question_text"))
+        if not row_stem or row_stem != query_stem:
+            continue
+
+        source_options = _source_option_texts(row.get("options"))
+        if not source_options:
+            continue
+        source_option_keys = sorted(
+            _normalize_source_option(text) for text in source_options
+        )
+        if source_option_keys != query_option_keys:
+            continue
+
+        section_name = str(row.get("section_name") or "").strip()
+        section_number = row.get("section_number")
+        if not section_name or section_number is None:
+            continue
+        matched.append({
+            "id": record_id,
+            "section_name": section_name,
+            "section_number": section_number,
+            "scan_page": row.get("scan_page"),
+        })
+
+    if not matched:
+        return None
+
+    sections = {
+        (item["section_name"], item["section_number"])
+        for item in matched
+    }
+    if len(sections) != 1:
+        return None
+
+    section_name, section_number = next(iter(sections))
+    return {
+        "section_name": section_name,
+        "section_number": section_number,
+        "record_ids": [item["id"] for item in matched if item.get("id") is not None],
+        "scan_page": (
+            matched[0].get("scan_page")
+            if len({
+                item.get("scan_page")
+                for item in matched
+                if item.get("scan_page") is not None
+            }) <= 1
+            else None
+        ),
+    }
+
+
 def search_exact_source_questions(
     supabase_client: Any,
     query_text: str,
