@@ -2152,6 +2152,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
             self.saved,
             id=71002,
             source_page_id=82,
+            section_id=702,
             question_text="الكلمة المختلفة بين الكلمات",
             options=["أ", "ب", "ج", "د"],
             stored_answer="ج",
@@ -2164,13 +2165,21 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         )
         client = FakeTableSupabase(
             rpc_rows=[],
-            tables={"questions": [verbal], "source_pages": [page]},
+            tables={
+                "questions": [verbal],
+                "source_pages": [page],
+                "sections": [{"id": 702, "name": "المفردات", "number": 17}],
+            },
         )
         exact = search_exact_source_questions(client, query)
         self.assertEqual([row["source_code"] for row in exact], ["ihab_verbal"])
+        self.assertEqual(exact[0]["section_name"], "المفردات")
+        self.assertEqual(exact[0]["section_number"], 17)
         resolved = resolve_exact_source_answer(query, exact)
         self.assertEqual(resolved["status"], "supported")
         self.assertEqual(resolved["label"], "ج")
+        self.assertEqual(resolved["section_name"], "المفردات")
+        self.assertEqual(resolved["section_number"], 17)
 
     def test_exact_lookup_retries_punctuation_spacing_variants(self):
         verbal = dict(
@@ -2206,10 +2215,17 @@ class FullCorpusExactLookupTests(unittest.TestCase):
             "أ) ٦\\nب) ٣\\nج) ٤\\nد) ٥"
         )
         result = resolve_exact_source_answer(query, [self.row])
-        model_answer = "ب\\nخطوات الحل:\\nالإجابة النهائية: ب"
+        model_answer = (
+            "الإجابة النهائية: ب) ٣\\n"
+            "خطوات الحل:\\n"
+            "التعليل: ٢ + ٢ = ٤، لذلك النص المطابق هو ٤."
+        )
         guarded = guard_exact_source_answer_consistency(model_answer, result)
-        self.assertIn("الإجابة الصحيحة: ج) ٤", guarded)
-        self.assertNotIn("خطوات الحل", guarded)
+        self.assertTrue(guarded.startswith("الإجابة الصحيحة: ج) ٤"))
+        self.assertIn("خطوات الحل", guarded)
+        self.assertIn("٢ + ٢ = ٤", guarded)
+        self.assertNotIn("الإجابة النهائية: ب", guarded)
+        self.assertNotIn("ب) ٣", guarded)
 
     def test_exact_answer_guard_keeps_a_matching_model_choice_and_reason(self):
         query = (
