@@ -218,6 +218,16 @@ class _SafeTelegramHTML(HTMLParser):
         return "".join(self.output).strip()
 
 
+def strip_target_bot_command(value: Any, bot_username: Optional[str]) -> str:
+    """Remove the explicit QA command prefix while preserving the question text."""
+    text = str(value or "").strip()
+    username = str(bot_username or "").strip().lstrip("@")
+    if not username:
+        return text
+    pattern = rf"^/ask@{re.escape(username)}(?=\\s|$)"
+    return re.sub(pattern, "", text, count=1, flags=re.IGNORECASE).strip()
+
+
 def strip_bot_mention(value: Any, bot_username: Optional[str]) -> str:
     """Remove this bot's exact @username mention while preserving the student's request."""
     text = str(value or "")
@@ -451,8 +461,10 @@ def should_respond_to_message(
     bot_username: Optional[str],
     bot_id: Optional[int],
     allowed_group_usernames: tuple[str, ...] = (),
+    qa_bot_username: Optional[str] = None,
+    qa_group_username: Optional[str] = None,
 ) -> bool:
-    """Only answer targeted messages in explicitly approved public groups."""
+    """Answer humans as before; allow only one explicitly configured QA bot in its test group."""
     chat = getattr(message, "chat", None)
     if getattr(chat, "type", None) not in {"group", "supergroup"}:
         return False
@@ -465,6 +477,20 @@ def should_respond_to_message(
     }
     if not chat_username or chat_username not in allowed:
         return False
+
+    sender = getattr(message, "from_user", None)
+    if sender is not None and bool(getattr(sender, "is_bot", False)):
+        expected_qa_bot = str(qa_bot_username or "").strip().lstrip("@").casefold()
+        expected_qa_group = str(qa_group_username or "").strip().lstrip("@").casefold()
+        actual_sender = str(getattr(sender, "username", "") or "").strip().lstrip("@").casefold()
+        if (
+            not expected_qa_bot
+            or not expected_qa_group
+            or actual_sender != expected_qa_bot
+            or chat_username != expected_qa_group
+        ):
+            return False
+
     return _is_bot_targeted_message(message, bot_username, bot_id)
 
 
@@ -475,7 +501,11 @@ def should_redirect_group_message(
     primary_group_username: str,
     allowed_group_usernames: tuple[str, ...] = (),
 ) -> bool:
-    """Redirect targeted messages from groups that are not approved answer groups."""
+    """Redirect targeted human messages only; never start bot-to-bot reply chains."""
+    sender = getattr(message, "from_user", None)
+    if sender is not None and bool(getattr(sender, "is_bot", False)):
+        return False
+
     chat = getattr(message, "chat", None)
     if getattr(chat, "type", None) not in {"group", "supergroup"}:
         return False
