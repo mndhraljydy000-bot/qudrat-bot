@@ -122,16 +122,6 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "reason": "paired_stem_and_options",
         }
 
-    # An explicit reading-passage cue takes priority over incidental words
-    # such as "المحيطات" that can contain a substring used in geometry cues.
-    if _contains_any(normalized, _READING_MARKERS):
-        return {
-            "category": "verbal",
-            "subcategory": "reading_comprehension",
-            "confidence": "high",
-            "reason": "reading_comprehension_cue",
-        }
-
     if is_quantitative_question(raw):
         if _contains_any(normalized, _GEOMETRY_MARKERS):
             subcategory = "geometry"
@@ -150,6 +140,14 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "subcategory": subcategory,
             "confidence": "high",
             "reason": "quantitative_structure_or_cue",
+        }
+
+    if _contains_any(normalized, _READING_MARKERS):
+        return {
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "confidence": "high",
+            "reason": "reading_comprehension_cue",
         }
 
     if _contains_any(normalized, _ODD_ONE_OUT_MARKERS):
