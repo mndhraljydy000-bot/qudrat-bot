@@ -1404,7 +1404,6 @@ def handle_text(message):
             exact_source_answer
             and exact_source_answer.get("status") == "supported"
             and is_verbal_question
-            and not analogy_evidence
         ):
             guarded_response = guard_exact_source_answer_consistency(
                 response_text,
