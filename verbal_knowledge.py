@@ -972,15 +972,7 @@ def build_direct_analogy_decision(
             )
         ]
         if conflicting_saved_answers:
-            return {
-                "status": "conflict",
-                "reason": "source_variant_answers_disagree",
-                "relation_hint": relation_hint,
-                "matching_option_set_record_ids": [],
-                "supporting_record_ids": [row.get("id") for row in supporting_rows],
-                "conflicting_record_ids": [row.get("id") for row in conflicting_saved_answers],
-                "option_index": option_index,
-            }
+            return None
 
         option_evidence = next(
             (
