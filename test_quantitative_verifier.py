@@ -272,16 +272,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
     def test_verbal_options_do_not_trigger_quantitative_keywords(self):
         text = (
             "تهاجر الحيتان في ......... كبيرة وخاصة في موسم تكاثرها "
-            "وتقطع ........ طويلة في المحيطات والبحار.\\n"
-            "أ) جماعات – عملاً\\n"
-            "ب) أفواج – رحلة\\n"
-            "ج) أسراب – أسفاراً\\n"
+            "وتقطع ........ طويلة في المحيطات والبحار.\n"
+            "أ) جماعات – عملاً\n"
+            "ب) أفواج – رحلة\n"
+            "ج) أسراب – أسفاراً\n"
             "د) مجموعة – أزمنة"
         )
         self.assertFalse(is_quantitative_question(text))
 
     def test_quantitative_detector_still_reads_math_in_the_stem(self):
-        text = "احسب مساحة المثلث إذا كانت القاعدة ١٢ سم والارتفاع ٥ سم.\\nأ) ٣٠\\nب) ٦٠"
+        text = "احسب مساحة المثلث إذا كانت القاعدة ١٢ سم والارتفاع ٥ سم.\nأ) ٣٠\nب) ٦٠"
         self.assertTrue(is_quantitative_question(text))
 
     def test_photo_instruction_wrapper_does_not_replace_raw_ocr_classification(self):
