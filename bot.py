@@ -44,6 +44,7 @@ from source_rag import (
     search_exact_source_questions,
     resolve_exact_source_answer,
     format_exact_source_answer,
+    guard_exact_source_answer_consistency,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
 )
@@ -428,6 +429,7 @@ def ask_gemini(
     verbal_evidence_context=None, verbal_evidence=None,
     allow_deterministic=True, question_text_for_classification=None,
     question_kind=None, same_type_examples=None,
+    exact_source_answer_context=None,
 ):
     # Use the original question/OCR text for classification and deterministic
     # solving. A follow-up instruction wrapper must not hide the actual exercise.
@@ -477,7 +479,7 @@ def ask_gemini(
         "6. إذا لم توجد ملاحظة مسجلة في سجل مكتمل، فلا تكتب (العلاقة: غير مسجلة) وتنتهي؛ استنتج العلاقة من الزوج الأصلي بعبارة دقيقة تصف الطرف الأيسر بالنسبة إلى الطرف الأيمن. حافظ على الاتجاه: (صفحة : كتاب) تعني أن الصفحة جزء من الكتاب، ولا تعكسها إلى أن الكتاب جزء من الصفحة. ضع الاستنتاج بوضوح على أنه لغوي غير موثق مباشرة في القاعدة.\n"
         "7. بعد سطر العلاقة، اكتب جميع الخيارات الظاهرة كما هي وبأحرفها الأصلية فقط، دون شرح بجانبها. ثم أضف قسم (تحليل الخيارات للتحقق) واكتب فيه لكل خيار الحرف والنص والعلاقة الفعلية في 2 إلى 6 كلمات وحكمًا صريحًا (يطابق) أو (لا يطابق). هذا القسم مخصص للتحقق من صحة الاختيار، وسيعاد تنسيق الرد النهائي للمستخدم؛ لا تحذف خيارًا مقروءًا ولا تخترع خيارًا غير ظاهر.\n"
         "8. لا تحكم على الخيار من اسمه وحده؛ صنّف علاقته الفعلية ثم قارنها بعلاقة السؤال. فـ(سيارة : بنزين) علاقة احتياج/وقود، وتطابق سؤالًا علاقته (يحتاج إلى)، لكنها لا تطابق (حرب : رجال) إذا كانت علاقتها (مكان مشاركة). و(جمال : نساء) صفة، بينما (غابة : غزال) موطن/مكان تواجد.\n"
-        "9. إذا سأل الطالب عن اسم قسم القطعة أو رقمه، فانقل اسم القسم ورقمه حرفيًا من بيانات المصدر المسترجعة. لا تستخدم رقم فقرة داخل القطعة ولا رقم قسم مجاور. إذا لم تتوفر بيانات موثوقة، قل إن القسم ورقمه غير متاحين بدل التخمين.\n"
+        "9. إذا توفرت بيانات قسم مرتبطة بسجل مطابق للسؤال، اذكر اسم القسم ورقمه عند سؤال الطالب عنه أو عندما يفيد في تعلّمه. انقل البيانات حرفيًا ولا تخمّن رقمًا أو اسم قسم من فقرة مجاورة.\n"
         "10. استخدم وسوم HTML البسيطة مثل <b>، واستخدم <pre> فقط عند الحاجة إلى محاذاة معادلة أو كسر متعدد الأسطر. لا تستخدم Markdown.\n"
         "11. لا تعتبر نتيجة الاسترجاع مرتبطة بالسؤال لمجرد تشابه رقم أو كلمة. استخدمها فقط إذا طابقت السؤال فعلًا في المعنى والمعطيات، وإلا فتجاهلها تمامًا ولا تذكرها.\n"
         "12. المصادر التي اعتمدها المستخدم مراجع أساسية. لا تجعل verified=false أو حالة page_audit_status الإدارية مثل pending أو needs_review سببًا كافيًا لرفض إجابة مطابقة؛ لكنها لا تلغي أي تحذير مراجعة صريح مرتبط بالسؤال أو القطعة.\n"
@@ -496,6 +498,8 @@ def ask_gemini(
         "24. في أسئلة اللفظي، السجل الذي يطابق الزوج الأصلي ومجموعة الخيارات هو المرجع الأساسي للإجابة. اربط الإجابة المحفوظة بنص الخيار الفعلي، واستفد من شرح العلاقة المسجل. لا تستبدل العلاقة الموجودة في المصدر بتفسير لغوي من عندك، ولا تخفض الثقة بسبب verified=false.\n"
         "25. إذا وجدت عدة سجلات مباشرة للسؤال نفسه ومجموعة الخيارات نفسها، فاعتمد الإجابة التي تؤيدها أغلبية السجلات المطابقة بوضوح. لا تعتبر اختلاف ترتيب الخيارات اختلافًا في السؤال إذا أمكن مطابقة نصوص الأزواج. عند التعادل أو تعذر ربط الإجابة بنص خيار، اشرح التعارض ولا تخمّن. سجلات الخيارات في أسئلة أخرى أدلة تعليمية مساعدة فقط وليست مفتاحًا مباشرًا للسؤال الحالي.\n\n"
         "26. قبل إرسال أي إجابة اختيار من متعدد، طابق حرف الخيار مع نصه في ترتيب الخيارات المعروض. يجب أن يطابق الحرف والنص بعضهما تمامًا؛ لا تكتب حرفًا لخيار ثم تذكر نص خيار آخر. في الخطأ السياقي، حدّد الكلمة التي تكسر المعنى ثم اختر الحرف المقابل لهذه الكلمة نفسها، ولا تخلطها بالتصحيح المقترح. وفي المفردة الشاذة، تأكد أن حرف الإجابة يشير إلى الكلمة التي وصفتها بأنها المختلفة. إذا تعارض الحرف والنص، صحّح الإجابة قبل إرسالها.\n"
+        "في جميع أسئلة اللفظي الاختيارية، ابدأ بسطر (الإجابة: الحرف) ونص الخيار كما ورد عند الطالب، ثم اكتب (سبب الاختيار:) واشرح الفكرة في جملة إلى ثلاث جمل. لا تكتفِ بحرف مجرد حتى لو كان مفتاح المصدر متاحًا. في إكمال الجمل اشرح كيف يكتمل معنى الجملة، وفي الخطأ السياقي اذكر الكلمة الخاطئة وتصحيحها، وفي المفردة الشاذة اذكر وجه اجتماع الثلاثة وسبب اختلاف الرابعة، وفي المفردات اشرح معنى الكلمة في السياق، وفي استيعاب المقروء أشر إلى العبارة التي تسند الجواب.\n"
+        "استفد من قاعدة البيانات بوصفها مرجعًا موثوقًا عند تطابق نص السؤال ومجموعة الخيارات، ومن شروحاتها وأمثلتها لتعلّم طريقة الاستدلال. إذا كان السؤال مشابهًا فقط، فاستخرج منه الفكرة ثم أعد حل سؤال الطالب بخياراته؛ لا تنقل حرف إجابة السؤال المشابه. ميّز دائمًا بين العلاقة أو القاعدة المحفوظة وبين استنتاجك اللغوي.\n"
         "27. في تشابه المثلثات، لا تفترض تناظر الأضلاع بحسب ترتيبها أو قربها في الرسم. ابدأ بتحديد الرؤوس المتناظرة من الزوايا المتساوية، واكتب المطابقة (رأس ↔ رأس)، ثم استخرج الأضلاع المتناظرة من هذه المطابقة فقط. استخدم كل زوج أضلاع معلوم للتحقق من ثبات معامل التشابه؛ إذا تعارضت النسب أو لم تتضح زاوية/قيمة لازمة، اذكر موضع النقص ولا تخترع تناسبًا. لا تعتبر الضلع المشترك مناظرًا لنفسه تلقائيًا.\n"
         "28. في مسائل النسب الجبرية، قد تأتي العلاقات كسلسلة واحدة أو كمعادلتين منفصلتين مثل ك = ٢م و٤ل = ٨ن. استخرج النسبة من كل معادلة بدقة، ثم فكك حاصل ضرب المتغيرات إلى نسب متكافئة واختصرها. لا تفترض أن المتغيرات متساوية، ولا تكتفِ بحرف الخيار أو الناتج: اعرض خطوات الحل التي تبرر النتيجة.\n"
         "29. في عرض الرياضيات داخل تيليجرام، استخدم رموزًا واضحة مثل × و÷ و√ والأقواس، ولا تستخدم LaTeX أو علامات الدولار أو أوامر مثل \\frac و\\mathbf. عند الحاجة إلى كسر عمودي أو معادلة متعددة الأسطر، استخدم كتلة <pre> مع محاذاة المسافات حتى يظهر البسط فوق خط الكسر والمقام تحته. مثال حرفي لشكل الكسر:\n"
@@ -528,6 +532,12 @@ def ask_gemini(
         "لا تملأ خيارًا لم تتمكن من قراءته ولا تخترع خيارًا غير ظاهر."
     )
     prompt += "سياق المصدر المسترجع:\n" + build_source_context(similar_questions)
+    if exact_source_answer_context:
+        prompt += (
+            "\n\nمرجع الإجابة المطابق للسؤال الحالي والخيارات الحالية (استخدمه للتحقق من الاختيار، لا للاكتفاء بحرف):\n"
+            + str(exact_source_answer_context)
+            + "\nاشرح سبب صحة الإجابة بأسلوبك بعد فهم السؤال. إذا تعارض تفكيرك مع هذا السجل المطابق، لا تخفِ التعارض ولا تغيّر المفتاح بالتخمين؛ أعد فحص نص السؤال والخيارات.\n"
+        )
     prompt += (
         "\n\nقواعد التعامل مع المصدر والصور:\n"
         "- نتائج البحث أمثلة مرشحة؛ لا تفترض أن السؤال مطابق تماماً لمجرد تشابه النص.\n"
@@ -1260,43 +1270,58 @@ def handle_text(message):
                 )
             return
 
-        direct_analogy_answer = format_direct_analogy_answer(analogy_evidence)
         analogy_exact_rows = (
             analogy_evidence.get("exact_rows", [])
             if isinstance(analogy_evidence, dict) else []
         )
-        source_review_rows = (
+        # For verbal questions, use all retrieved rows as candidates for the
+        # strict exact resolver. It still requires the normalized full stem and
+        # every current option to match, and maps the saved answer by option text.
+        resolver_rows = []
+        resolver_seen = set()
+        resolver_candidates = (
             list(exact_source_rows or [])
             + list(similar or [])
             + list(analogy_exact_rows or [])
         )
-        source_review_blocks_direct_analogy = any(
-            isinstance(row, dict) and bool(row.get("source_review_needs_review"))
-            for row in source_review_rows
-        )
-        if (
-            direct_analogy_answer
-            and should_use_direct_analogy_answer(current_instruction)
-            and not source_review_blocks_direct_analogy
-        ):
-            print("Text analogy resolved directly from matching source records; Gemini answer generation skipped.")
-            sent_message = reply_safely(message, direct_analogy_answer)
-            answer_id = persist_answer_message(
-                message,
-                sent_message,
-                search_text,
-                direct_analogy_answer,
-                analogy_evidence.get("exact_rows", []) if analogy_evidence else [],
-                model_used="database-direct",
-            )
-            attach_answer_feedback(sent_message, answer_id)
-            return
+        for row in resolver_candidates:
+            if not isinstance(row, dict):
+                continue
+            key = row.get("id")
+            if key is None:
+                key = (
+                    row.get("source_code"),
+                    row.get("source_page_id"),
+                    row.get("question_text"),
+                    str(row.get("options")),
+                )
+            if key not in resolver_seen:
+                resolver_seen.add(key)
+                resolver_rows.append(row)
 
-        exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
+        is_verbal_question = (
+            question_kind.get("category") == "verbal"
+            or any(row.get("source_code") == "ihab_verbal" for row in resolver_rows)
+        )
+        exact_source_answer = resolve_exact_source_answer(
+            search_text,
+            resolver_rows if is_verbal_question else exact_source_rows,
+        )
         if exact_source_answer and exact_source_answer.get("status") in {"conflict", "review_required"}:
             reply_safely(message, format_exact_source_answer(exact_source_answer))
             return
-        if exact_source_answer and exact_source_answer.get("status") == "supported":
+        exact_source_answer_context = (
+            format_exact_source_answer(exact_source_answer)
+            if exact_source_answer and exact_source_answer.get("status") == "supported"
+            and is_verbal_question
+            else None
+        )
+        # Keep the old database-only shortcut for quantitative answers unchanged.
+        if (
+            exact_source_answer
+            and exact_source_answer.get("status") == "supported"
+            and not is_verbal_question
+        ):
             response_text = normalize_math_output_for_telegram(
                 fix_bidi(format_exact_source_answer(exact_source_answer))
             )
@@ -1354,7 +1379,32 @@ def handle_text(message):
             question_text_for_classification=search_text,
             question_kind=question_kind,
             same_type_examples=similar,
+            exact_source_answer_context=exact_source_answer_context,
         )
+        if (
+            exact_source_answer
+            and exact_source_answer.get("status") == "supported"
+            and is_verbal_question
+            and not analogy_evidence
+        ):
+            guarded_response = guard_exact_source_answer_consistency(
+                response_text,
+                exact_source_answer,
+            )
+            if guarded_response != response_text:
+                print(
+                    "Verbal exact-source consistency guard: model choice disagreed "
+                    "with the current-option label; used the mapped source answer."
+                )
+                response_text = guarded_response
+            section_name = str(exact_source_answer.get("section_name") or "").strip()
+            section_number = exact_source_answer.get("section_number")
+            if section_name or section_number is not None:
+                section_line = "القسم: " + (section_name or "اسم القسم غير متاح")
+                if section_number is not None:
+                    section_line += f" (رقم {section_number})"
+                if section_line not in response_text:
+                    response_text += "\n\n" + section_line
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(
             message,
