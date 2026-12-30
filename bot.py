@@ -132,6 +132,8 @@ def is_allowed_group_message(message):
         BOT_USERNAME,
         BOT_ID,
         tuple(ALLOWED_GROUP_USERNAMES),
+        QA_TEST_BOT_USERNAME,
+        TEST_GROUP_USERNAME,
     )
 
 required_environment = {
