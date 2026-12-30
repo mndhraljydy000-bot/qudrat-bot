@@ -2425,10 +2425,10 @@ class QuantitativeRetrievalStemGuardTests(unittest.TestCase):
     def test_verbal_option_word_does_not_trigger_quantitative_knowledge_retrieval(self):
         text = (
             "تهاجر الحيتان في ......... كبيرة وخاصة في موسم تكاثرها "
-            "وتقطع ........ طويلة في المحيطات والبحار.\\n"
-            "أ) جماعات – عملاً\\n"
-            "ب) أفواج – رحلة\\n"
-            "ج) أسراب – أسفاراً\\n"
+            "وتقطع ........ طويلة في المحيطات والبحار.\n"
+            "أ) جماعات – عملاً\n"
+            "ب) أفواج – رحلة\n"
+            "ج) أسراب – أسفاراً\n"
             "د) مجموعة – أزمنة"
         )
         self.assertFalse(should_retrieve_quantitative_knowledge(text, []))
