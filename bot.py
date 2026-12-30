@@ -1415,10 +1415,25 @@ def handle_text(message):
                     "with the current-option label; used the mapped source answer."
                 )
                 response_text = guarded_response
+            verbal_subcategory_labels = {
+                "analogy": "التناظر اللفظي",
+                "sentence_completion": "إكمال الجمل",
+                "contextual_error": "الخطأ السياقي",
+                "odd_one_out": "المفردة الشاذة",
+                "reading_comprehension": "استيعاب المقروء",
+                "vocabulary_candidate": "معاني الكلمات والمفردات",
+            }
+            subcategory = question_kind.get("subcategory")
+            subcategory_label = verbal_subcategory_labels.get(subcategory)
+            if subcategory_label and question_kind.get("confidence") in {"high", "medium"}:
+                type_line = "نوع السؤال: " + subcategory_label
+                if type_line not in response_text:
+                    response_text += "\n\n" + type_line
+
             section_name = str(exact_source_answer.get("section_name") or "").strip()
             section_number = exact_source_answer.get("section_number")
             if section_name or section_number is not None:
-                section_line = "القسم: " + (section_name or "اسم القسم غير متاح")
+                section_line = "القسم في المصدر: " + (section_name or "اسم القسم غير متاح")
                 if section_number is not None:
                     section_line += f" (رقم {section_number})"
                 if section_line not in response_text:
