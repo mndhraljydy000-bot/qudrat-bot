@@ -2239,6 +2239,25 @@ class FullCorpusExactLookupTests(unittest.TestCase):
             model_answer,
         )
 
+    def test_exact_answer_guard_supplies_the_source_key_when_model_abstains(self):
+        result = resolve_exact_source_answer(self.query, [self.row])
+        model_answer = (
+            "الإجابة: غير محسومة؛ لا أستطيع تحديد الخيار.\\n"
+            "سبب الاختيار: ناتج الجمع يساوي ٤."
+        )
+        guarded = guard_exact_source_answer_consistency(model_answer, result)
+        self.assertTrue(guarded.startswith("الإجابة الصحيحة: ب) ٤"))
+        self.assertNotIn("غير محسومة", guarded)
+        self.assertIn("سبب الاختيار", guarded)
+
+    def test_exact_answer_guard_adds_source_explanation_when_model_gives_only_answer(self):
+        result = resolve_exact_source_answer(self.query, [self.row])
+        model_answer = "الإجابة الصحيحة: ب) ٤"
+        guarded = guard_exact_source_answer_consistency(model_answer, result)
+        self.assertIn("الإجابة الصحيحة: ب) ٤", guarded)
+        self.assertIn("شرح المصدر:", guarded)
+        self.assertIn("نجمع ٢ + ٢", guarded)
+
     def test_exact_lookup_handles_open_answer_questions(self):
         open_row = dict(
             self.saved,
