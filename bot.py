@@ -1400,21 +1400,31 @@ def handle_text(message):
             same_type_examples=similar,
             exact_source_answer_context=exact_source_answer_context,
         )
-        if (
-            exact_source_answer
-            and exact_source_answer.get("status") == "supported"
-            and is_verbal_question
-        ):
-            guarded_response = guard_exact_source_answer_consistency(
-                response_text,
-                exact_source_answer,
-            )
-            if guarded_response != response_text:
-                print(
-                    "Verbal exact-source consistency guard: model choice disagreed "
-                    "with the current-option label; used the mapped source answer."
+        if is_verbal_question:
+            if (
+                exact_source_answer
+                and exact_source_answer.get("status") == "supported"
+            ):
+                guarded_response = guard_exact_source_answer_consistency(
+                    response_text,
+                    exact_source_answer,
                 )
-                response_text = guarded_response
+                if guarded_response != response_text:
+                    print(
+                        "Verbal exact-source consistency guard: model choice disagreed "
+                        "with the current-option label; used the mapped source answer."
+                    )
+                    response_text = guarded_response
+
+                section_name = str(exact_source_answer.get("section_name") or "").strip()
+                section_number = exact_source_answer.get("section_number")
+                if section_name or section_number is not None:
+                    section_line = "القسم في المصدر: " + (section_name or "اسم القسم غير متاح")
+                    if section_number is not None:
+                        section_line += f" (رقم {section_number})"
+                    if section_line not in response_text:
+                        response_text += "\n\n" + section_line
+
             verbal_subcategory_labels = {
                 "analogy": "التناظر اللفظي",
                 "sentence_completion": "إكمال الجمل",
@@ -1429,15 +1439,6 @@ def handle_text(message):
                 type_line = "نوع السؤال: " + subcategory_label
                 if type_line not in response_text:
                     response_text += "\n\n" + type_line
-
-            section_name = str(exact_source_answer.get("section_name") or "").strip()
-            section_number = exact_source_answer.get("section_number")
-            if section_name or section_number is not None:
-                section_line = "القسم في المصدر: " + (section_name or "اسم القسم غير متاح")
-                if section_number is not None:
-                    section_line += f" (رقم {section_number})"
-                if section_line not in response_text:
-                    response_text += "\n\n" + section_line
         sent_message = reply_safely(message, response_text)
         answer_id = persist_answer_message(
             message,
