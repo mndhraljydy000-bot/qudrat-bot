@@ -739,9 +739,26 @@ def direct_analogy_unresolved_reason(
         if len(variant_votes) > 1:
             return "conflicting_source_variant_answers"
         if variant_votes:
-            # An exact-stem source answer that maps to one visible option remains
-            # usable when OCR altered an unrelated distractor. Ambiguous mappings
-            # and conflicting source answers are rejected above.
+            supporting_rows = next(iter(variant_votes.values()))
+            supporting_answers = [
+                _parse_pair_line(_resolved_stored_answer(row) or "")
+                for row in supporting_rows
+            ]
+            supporting_answers = [pair for pair in supporting_answers if pair]
+            has_other_saved_answer = any(
+                answer_pair
+                and not any(
+                    _pair_matches_with_ocr_tolerance(answer_pair, supported_pair)
+                    for supported_pair in supporting_answers
+                )
+                for row in exact_rows
+                for answer_pair in [_parse_pair_line(_resolved_stored_answer(row) or "")]
+            )
+            if has_other_saved_answer:
+                return "conflicting_source_variant_answers"
+            # One exact, complete source record is enough when its saved answer
+            # maps to one visible option; a different saved answer in another
+            # source version remains a hard conflict.
             return "source_answer_matches_one_visible_option"
         if any_saved_answer:
             return "stored_answers_do_not_match_visible_options"
@@ -939,6 +956,31 @@ def build_direct_analogy_decision(
             }
 
         option_index, supporting_rows = next(iter(variant_votes.items()))
+        supporting_answers = [
+            _parse_pair_line(_resolved_stored_answer(row) or "")
+            for row in supporting_rows
+        ]
+        supporting_answers = [pair for pair in supporting_answers if pair]
+        conflicting_saved_answers = [
+            row for row in exact_rows
+            if (
+                (answer_pair := _parse_pair_line(_resolved_stored_answer(row) or ""))
+                and not any(
+                    _pair_matches_with_ocr_tolerance(answer_pair, supported_pair)
+                    for supported_pair in supporting_answers
+                )
+            )
+        ]
+        if conflicting_saved_answers:
+            return {
+                "status": "conflict",
+                "reason": "source_variant_answers_disagree",
+                "relation_hint": relation_hint,
+                "matching_option_set_record_ids": [],
+                "supporting_record_ids": [row.get("id") for row in supporting_rows],
+                "conflicting_record_ids": [row.get("id") for row in conflicting_saved_answers],
+                "option_index": option_index,
+            }
 
         option_evidence = next(
             (
