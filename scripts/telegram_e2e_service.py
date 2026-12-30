@@ -30,6 +30,11 @@ app = Flask(__name__)
 _run_lock = threading.Lock()
 _batch_started = False
 _update_offset = 0
+_TELEGRAM_STATUS: dict[str, Any] = {
+    "identity": "not_checked",
+    "bot_to_bot_mode": "not_checked",
+    "error_type": None,
+}
 
 
 class TelegramAPIError(RuntimeError):
@@ -163,23 +168,39 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
 
 
 def ensure_bot_to_bot_mode() -> None:
-    """Enable bot-to-bot communication for this QA sender using its own token."""
+    """Verify the QA token and enable bot-to-bot communication for this sender."""
+    global _TELEGRAM_STATUS
     try:
+        identity = telegram_api("getMe", {})
+        _TELEGRAM_STATUS["identity"] = str(identity.get("username") or "verified")
         result = telegram_api(
             "setMySettings",
             {"can_communicate_with_bots": "true"},
         )
-        if result is True:
-            print("QA_BOT_TO_BOT_MODE enabled=true")
-        else:
-            print("QA_BOT_TO_BOT_MODE enabled_result_unexpected")
+        _TELEGRAM_STATUS["bot_to_bot_mode"] = (
+            "enabled" if result is True else "unexpected_result"
+        )
+        print(
+            "QA_BOT_TO_BOT_MODE "
+            + json.dumps(
+                {
+                    "identity": _TELEGRAM_STATUS["identity"],
+                    "status": _TELEGRAM_STATUS["bot_to_bot_mode"],
+                },
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
     except Exception as exc:
+        _TELEGRAM_STATUS["bot_to_bot_mode"] = "error"
+        _TELEGRAM_STATUS["error_type"] = type(exc).__name__
         print(
             "QA_BOT_TO_BOT_MODE_ERROR "
             + json.dumps(
-                {"error_type": type(exc).__name__, "error": str(exc)[:200]},
+                {"error_type": type(exc).__name__},
                 ensure_ascii=False,
-            )
+            ),
+            flush=True,
         )
 
 
@@ -257,7 +278,12 @@ def run_configured_batch() -> None:
 
 @app.get("/health")
 def health():
-    return "OK", 200
+    return {
+        "service": "ok",
+        "telegram_bot": _TELEGRAM_STATUS["identity"],
+        "bot_to_bot_mode": _TELEGRAM_STATUS["bot_to_bot_mode"],
+        "error_type": _TELEGRAM_STATUS["error_type"],
+    }, 200
 
 
 if __name__ == "__main__":
