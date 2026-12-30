@@ -292,24 +292,45 @@ def _strip_math_wrappers(value: str) -> str:
 
 
 
+def _quantitative_question_stem(text: Any) -> str:
+    """Remove answer-choice lines before lexical domain detection."""
+    lines = []
+    option_line = re.compile(
+        r"^\s*(?:أ|إ|آ|ا|ب|ج|د|هـ|ه|و)\s*[).:：\-]\s*"
+    )
+    for raw_line in str(text or "").replace("\\r", "\\n").splitlines():
+        line = raw_line.strip()
+        if option_line.match(line):
+            break
+        if re.fullmatch(
+            r"(?:الخيارات|خيارات السؤال|الاختيارات|البدائل|options)\s*[:：]?",
+            line,
+            flags=re.IGNORECASE,
+        ):
+            break
+        lines.append(raw_line)
+    return "\\n".join(lines).strip()
+
+
 def is_quantitative_question(text: Any) -> bool:
-    """Recognize quantitative prompts for answer formatting without changing retrieval policy."""
+    """Recognize quantitative prompts without letting distractor words define the domain."""
     raw = str(text or "").translate(_DIGIT_TRANSLATION)
-    value = _fold_arabic(raw)
+    stem = _quantitative_question_stem(raw)
+    value = _fold_arabic(stem)
     if not value:
         return False
 
-    if is_triangle_similarity_question(raw) or is_algebraic_chain_ratio_question(raw):
+    if is_triangle_similarity_question(stem) or is_algebraic_chain_ratio_question(stem):
         return True
 
-    # Clear arithmetic and algebraic structures take priority over surrounding prose.
+    # Clear arithmetic and algebraic structures take priority, but only in the stem.
     has_numeric_operation = bool(re.search(
-        r"[0-9٠-٩]\s*(?:[+−\-×÷*/=])\s*[0-9٠-٩ء-ي]",
-        raw,
+        r"[0-9٠-٩]\\s*(?:[+−\\-×÷*/=])\\s*[0-9٠-٩ء-ي]",
+        stem,
     ))
     has_variable_equality = bool(re.search(
-        r"[ء-يA-Za-z]\s*=\s*[0-9٠-٩]+\s*[ء-يA-Za-z]",
-        raw,
+        r"[ء-يA-Za-z]\\s*=\\s*[0-9٠-٩]+\\s*[ء-يA-Za-z]",
+        stem,
     ))
     if has_numeric_operation or has_variable_equality:
         return True
