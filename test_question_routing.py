@@ -105,6 +105,28 @@ class QuestionRoutingTests(unittest.TestCase):
         )
         self.assertEqual(result["subcategory"], "vocabulary_candidate")
 
+    def test_explicit_vocabulary_marker_precedes_ocr_colon_pairs(self):
+        text = (
+            "معنى كلمة تأزم\\n"
+            "أ) تعقد\\nب) تفكك\\n"
+            "أ - القسم : اللفظي\\n"
+            "ب - الإجابة : تم الالتزام بتعليمة عدم الحل"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "vocabulary_candidate")
+
+    def test_explicit_reading_marker_precedes_ocr_colon_pairs(self):
+        text = (
+            "ما معنى لا تأبى عليك حسب النص\\n"
+            "أ) النفور منها\\nب) التقرب منك\\n"
+            "أ - القسم : اللفظي\\n"
+            "ب - الإجابة : تم الالتزام بتعليمة عدم الحل"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "reading_comprehension")
+
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
         self.assertEqual(result["category"], "quantitative")
