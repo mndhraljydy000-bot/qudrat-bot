@@ -562,6 +562,30 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(len(pairs), 5)
         self.assertEqual(pairs[0]["display"], "سرب : طير")
 
+    def test_analogy_answer_includes_section_from_exact_source_row(self):
+        query = (
+            "سرب : طير\n"
+            "أ) قبيلة : رجل\n"
+            "ب) جماعة : قوم\n"
+            "ج) إصبع : يد\n"
+            "د) شبل : أسد"
+        )
+        exact = row(
+            9191,
+            "سرب : طير",
+            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
+            "قبيلة : رجل",
+            "العلاقة: مجموعة من",
+            17,
+            "المجموعات",
+        )
+        result = search_verbal_analogy_evidence(FakeRpc({}), query, source_rows=[exact])
+        answer = format_verbal_answer_with_database_relations(
+            "الإجابة الصحيحة: أ) قبيلة : رجل",
+            result,
+        )
+        self.assertIn("القسم: المجموعات (رقم 17)", answer)
+
     def test_numbered_arabic_analogy_retrieves_the_matching_saved_source_row(self):
         query = (
             "٢. سرب : طير\n"
