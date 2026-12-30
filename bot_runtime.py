@@ -441,7 +441,17 @@ def _is_bot_targeted_message(
     )
     if bot_username:
         username = re.escape(bot_username.lstrip("@"))
-        if re.search(rf"(?<!\w)@{username}(?!\w)", content, flags=re.IGNORECASE):
+        direct_mention = re.search(
+            rf"(?<!\w)@{username}(?!\w)",
+            content,
+            flags=re.IGNORECASE,
+        )
+        command_mention = re.search(
+            rf"(?<!\w)/[A-Za-z0-9_]+@{username}(?!\w)",
+            content,
+            flags=re.IGNORECASE,
+        )
+        if direct_mention or command_mention:
             return True
 
     reply = getattr(message, "reply_to_message", None)
