@@ -2959,7 +2959,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertTrue(attached["source_review_needs_review"])
         self.assertIn("أجزاء مفقودة", attached["source_review_warning"])
-\n\nclass ExactVerbalSectionResolutionTests(unittest.TestCase):
+class ExactVerbalSectionResolutionTests(unittest.TestCase):
     def setUp(self):
         self.stem = (
             "في المدرسة نتعلم ثم نواجه الامتحانات، أما في الحياة فإننا "
