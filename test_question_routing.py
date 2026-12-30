@@ -40,6 +40,31 @@ class QuestionRoutingTests(unittest.TestCase):
         self.assertEqual(result["category"], "verbal")
         self.assertEqual(result["subcategory"], "contextual_error")
 
+    def test_classifies_ocean_sentence_completion_as_verbal_not_geometry(self):
+        text = (
+            "تهاجر الحيتان في ......... كبيرة وخاصة في موسم تكاثرها "
+            "وتقطع ........ طويلة في المحيطات والبحار.\n"
+            "أ) جماعات – عملاً\nب) أفواج – رحلة\n"
+            "ج) أسراب – أسفاراً\nد) مجموعة – أزمنة"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "sentence_completion")
+
+    def test_classifies_word_meaning_and_substitution_as_vocabulary(self):
+        text = (
+            "أي الكلمات الآتية يمكن أن نستبدل بها كلمة (الهمة)؟\n"
+            "أ) الأمل\nب) النجاح\nج) العزيمة"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "vocabulary")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_classifies_synonym_question_as_vocabulary(self):
+        result = classify_question_kind("ما مرادف كلمة الشجاعة؟\nأ) الجرأة\nب) الخوف")
+        self.assertEqual(result["subcategory"], "vocabulary")
+
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
         self.assertEqual(result["category"], "quantitative")
