@@ -1322,6 +1322,13 @@ def handle_text(message):
             question_kind.get("category") == "verbal"
             or any(row.get("source_code") == "ihab_verbal" for row in resolver_rows)
         )
+        if is_verbal_question:
+            # This workstream is deliberately limited to Ihab's approved verbal
+            # corpus; do not let an unrelated quantitative book become a verbal key.
+            resolver_rows = [
+                row for row in resolver_rows
+                if row.get("source_code") == "ihab_verbal"
+            ]
         exact_source_answer = resolve_exact_source_answer(
             search_text,
             resolver_rows if is_verbal_question else exact_source_rows,
