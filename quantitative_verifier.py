@@ -309,7 +309,7 @@ def _quantitative_question_stem(text: Any) -> str:
         ):
             break
         lines.append(raw_line)
-    return "\\n".join(lines).strip()
+    return "\n".join(lines).strip()
 
 
 def is_quantitative_question(text: Any) -> bool:
