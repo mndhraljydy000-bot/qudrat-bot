@@ -2873,6 +2873,18 @@ def resolve_exact_source_answer(
         key=len,
         default="",
     )
+    matching_sections = {
+        (
+            str(item["row"].get("section_name") or "").strip(),
+            item["row"].get("section_number"),
+        )
+        for item in winning_candidates
+        if (
+            str(item["row"].get("section_name") or "").strip()
+            or item["row"].get("section_number") is not None
+        )
+    }
+    unique_section = next(iter(matching_sections)) if len(matching_sections) == 1 else (None, None)
     return {
         "status": "supported",
         "answer_kind": "multiple_choice" if query_options else "open",
@@ -2895,9 +2907,17 @@ def resolve_exact_source_answer(
             for item in winning_candidates
             if item.get("partial_options")
         ],
-        "section_name": chosen["row"].get("section_name"),
-        "section_number": chosen["row"].get("section_number"),
-        "scan_page": chosen["row"].get("scan_page"),
+        "section_name": unique_section[0],
+        "section_number": unique_section[1],
+        "scan_page": (
+            chosen["row"].get("scan_page")
+            if len({
+                item["row"].get("scan_page")
+                for item in winning_candidates
+                if item["row"].get("scan_page") is not None
+            }) <= 1
+            else None
+        ),
         "printed_page_label": chosen["row"].get("printed_page_label"),
         "source_review_notes": list(dict.fromkeys(
             str(item["row"].get("source_review_note") or "").strip()
