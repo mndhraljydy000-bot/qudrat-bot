@@ -27,9 +27,9 @@ class QuestionRoutingTests(unittest.TestCase):
     def test_classifies_relationship_phrase_as_reading_comprehension(self):
         text = (
             "في المدرسة نتعلم ثم نواجه الامتحانات، أما في الحياة فإننا "
-            "نواجه الامتحانات وبعدها نتعلم الدروس.\\n"
-            "علاقة (أما في الحياة) بما قبلها:\\n"
-            "أ) نتيجة\\nب) سبب\\nج) تقسيم\\nد) جزئية"
+            "نواجه الامتحانات وبعدها نتعلم الدروس.\n"
+            "علاقة (أما في الحياة) بما قبلها:\n"
+            "أ) نتيجة\nب) سبب\nج) تقسيم\nد) جزئية"
         )
         result = classify_question_kind(text)
         self.assertEqual(result["category"], "verbal")
