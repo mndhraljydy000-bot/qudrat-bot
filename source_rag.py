@@ -2025,9 +2025,9 @@ def should_retrieve_quantitative_knowledge(
     )
     if any(cue in normalized for cue in cues):
         return True
-    if re.search(r"[ء-ي]\\s*=\\s*[0-9٠-٩]+\\s*[ء-ي]", stem):
+    if re.search(r"[ء-ي]\s*=\s*[0-9٠-٩]+\s*[ء-ي]", stem):
         return True
-    return bool(re.search(r"[0-9٠-٩]+\\s*(?:[+\\-×÷*/=]|الى|من)", stem))
+    return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", stem))
 
 def _knowledge_topic_guard(query_text: str, item: Dict[str, Any]) -> bool:
     """Reject rules from a neighbouring topic even when generic words overlap."""
