@@ -2194,8 +2194,8 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         )
         page = dict(self.page, id=85, source_code="ihab_verbal", scan_page=24)
         query = (
-            "ما الكلمة المختلفة؟\\n"
-            "أ) علاج\\nب) شفاء\\nج) عقار\\nد) دواء"
+            "ما الكلمة المختلفة؟\n"
+            "أ) علاج\nب) شفاء\nج) عقار\nد) دواء"
         )
         client = FakeTableSupabase(
             rpc_rows=[],
@@ -2211,13 +2211,13 @@ class FullCorpusExactLookupTests(unittest.TestCase):
 
     def test_exact_answer_guard_maps_model_label_to_current_option_order(self):
         query = (
-            "احسب قيمة ٢ + ٢\\n"
-            "أ) ٦\\nب) ٣\\nج) ٤\\nد) ٥"
+            "احسب قيمة ٢ + ٢\n"
+            "أ) ٦\nب) ٣\nج) ٤\nد) ٥"
         )
         result = resolve_exact_source_answer(query, [self.row])
         model_answer = (
-            "الإجابة النهائية: ب) ٣\\n"
-            "خطوات الحل:\\n"
+            "الإجابة النهائية: ب) ٣\n"
+            "خطوات الحل:\n"
             "التعليل: ٢ + ٢ = ٤، لذلك النص المطابق هو ٤."
         )
         guarded = guard_exact_source_answer_consistency(model_answer, result)
@@ -2229,11 +2229,11 @@ class FullCorpusExactLookupTests(unittest.TestCase):
 
     def test_exact_answer_guard_keeps_a_matching_model_choice_and_reason(self):
         query = (
-            "احسب قيمة ٢ + ٢\\n"
-            "أ) ٦\\nب) ٣\\nج) ٤\\nد) ٥"
+            "احسب قيمة ٢ + ٢\n"
+            "أ) ٦\nب) ٣\nج) ٤\nد) ٥"
         )
         result = resolve_exact_source_answer(query, [self.row])
-        model_answer = "ج) ٤\\nسبب الاختيار: لأن ٢ + ٢ = ٤."
+        model_answer = "ج) ٤\nسبب الاختيار: لأن ٢ + ٢ = ٤."
         self.assertEqual(
             guard_exact_source_answer_consistency(model_answer, result),
             model_answer,
