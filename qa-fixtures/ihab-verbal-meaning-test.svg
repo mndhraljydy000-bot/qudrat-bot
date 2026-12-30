@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <rect width="1200" height="675" fill="#ffffff"/>
+  <rect x="40" y="35" width="1120" height="605" rx="22" fill="none" stroke="#999999" stroke-width="3"/>
+  <line x1="105" y1="185" x2="1095" y2="185" stroke="#aaaaaa" stroke-width="3"/>
+  <g fill="#111111" font-family="Noto Naskh Arabic, Noto Sans Arabic, DejaVu Sans, sans-serif" direction="rtl" unicode-bidi="plaintext" text-anchor="end">
+    <text x="1080" y="135" font-size="58">السؤال اللفظي</text>
+    <text x="1080" y="340" font-size="88">معنى كلمة تأزم</text>
+    <text x="1080" y="475" font-size="76">أ - تعقد</text>
+    <text x="1080" y="585" font-size="76">ب - تفكك</text>
+  </g>
+</svg>
