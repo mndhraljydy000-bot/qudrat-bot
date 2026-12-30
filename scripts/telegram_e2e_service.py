@@ -1,0 +1,256 @@
+"""Private Render-side Telegram end-to-end test runner.
+
+This service uses a dedicated QA bot token and communicates with the production
+bot only through the existing approved Telegram test group. Test payloads are
+provided as private Render environment variables, never committed to GitHub.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from typing import Any
+
+import requests
+from flask import Flask
+from waitress import serve
+
+
+TOKEN = str(os.environ.get("TELEGRAM_QA_BOT_TOKEN", "")).strip()
+TARGET_BOT = str(os.environ.get("TELEGRAM_QA_TARGET_BOT", "QudratHelpr_bot")).strip().lstrip("@")
+GROUP = str(os.environ.get("TELEGRAM_QA_GROUP", "m0m0mpoq")).strip().lstrip("@")
+BATCH_ID = str(os.environ.get("TELEGRAM_QA_BATCH_ID", "")).strip()
+CASES_RAW = str(os.environ.get("TELEGRAM_QA_CASES_JSON", "")).strip()
+API_BASE = f"https://api.telegram.org/bot{TOKEN}" if TOKEN else ""
+MAX_CASES = 5
+REPLY_TIMEOUT_SECONDS = 75
+
+app = Flask(__name__)
+_run_lock = threading.Lock()
+_batch_started = False
+_update_offset = 0
+
+
+class TelegramAPIError(RuntimeError):
+    pass
+
+
+def telegram_api(method: str, data: dict[str, Any], timeout: int = 20) -> Any:
+    if not TOKEN:
+        raise TelegramAPIError("TELEGRAM_QA_BOT_TOKEN is not configured")
+    try:
+        response = requests.post(
+            f"{API_BASE}/{method}",
+            data=data,
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as exc:
+        raise TelegramAPIError(type(exc).__name__) from exc
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        description = payload.get("description", "Telegram API returned an error") if isinstance(payload, dict) else "Invalid Telegram API response"
+        raise TelegramAPIError(str(description)[:240])
+    return payload.get("result")
+
+
+def drain_old_updates() -> int:
+    """Discard old QA-bot updates so an earlier reply cannot satisfy a new case."""
+    offset = 0
+    for _ in range(5):
+        updates = telegram_api(
+            "getUpdates",
+            {"offset": offset, "limit": 100, "timeout": 0},
+            timeout=12,
+        ) or []
+        if not updates:
+            break
+        offset = max(int(item.get("update_id", 0)) for item in updates) + 1
+    return offset
+
+
+def find_reply(expected_message_id: int, timeout_seconds: int = REPLY_TIMEOUT_SECONDS) -> dict[str, Any] | None:
+    global _update_offset
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        remaining = max(1, int(deadline - time.monotonic()))
+        updates = telegram_api(
+            "getUpdates",
+            {
+                "offset": _update_offset,
+                "limit": 100,
+                "timeout": min(10, remaining),
+            },
+            timeout=min(20, remaining + 5),
+        ) or []
+        for update in updates:
+            _update_offset = max(_update_offset, int(update.get("update_id", 0)) + 1)
+            message = update.get("message") or update.get("channel_post")
+            if not isinstance(message, dict):
+                continue
+            chat = message.get("chat") or {}
+            sender = message.get("from") or {}
+            replied_to = message.get("reply_to_message") or {}
+            chat_username = str(chat.get("username") or "").lstrip("@").casefold()
+            sender_username = str(sender.get("username") or "").lstrip("@").casefold()
+            if (
+                chat_username == GROUP.casefold()
+                and sender_username == TARGET_BOT.casefold()
+                and int(replied_to.get("message_id", -1)) == expected_message_id
+            ):
+                return message
+    return None
+
+
+def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
+    case_id = str(case.get("id") or "unnamed")[:80]
+    question = str(case.get("text") or "").strip()
+    photo_url = str(case.get("photo_url") or "").strip()
+    caption = str(case.get("caption") or question).strip()
+    if bool(question) == bool(photo_url):
+        raise ValueError(f"case {case_id}: provide exactly one of text or photo_url")
+
+    command = f"/ask@{TARGET_BOT}"
+    started = time.monotonic()
+    if photo_url:
+        if not photo_url.startswith("https://"):
+            raise ValueError(f"case {case_id}: photo_url must use HTTPS")
+        send_result = telegram_api(
+            "sendPhoto",
+            {
+                "chat_id": f"@{GROUP}",
+                "photo": photo_url,
+                "caption": f"{command} {caption}".strip(),
+            },
+            timeout=30,
+        )
+    else:
+        if len(question) > 3500:
+            raise ValueError(f"case {case_id}: question is too long for a single Telegram message")
+        send_result = telegram_api(
+            "sendMessage",
+            {
+                "chat_id": f"@{GROUP}",
+                "text": f"{command} {question}",
+                "disable_notification": True,
+            },
+            timeout=30,
+        )
+
+    sent_message_id = int(send_result["message_id"])
+    answer = find_reply(sent_message_id)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    if answer is None:
+        return {
+            "case_id": case_id,
+            "status": "timeout",
+            "sent_message_id": sent_message_id,
+            "elapsed_ms": elapsed_ms,
+        }
+
+    sender = answer.get("from") or {}
+    reply_text = str(answer.get("text") or answer.get("caption") or "")
+    return {
+        "case_id": case_id,
+        "status": "replied",
+        "sent_message_id": sent_message_id,
+        "answer_message_id": answer.get("message_id"),
+        "answer_sender": sender.get("username"),
+        "elapsed_ms": elapsed_ms,
+        "answer": reply_text[:3500],
+    }
+
+
+def run_configured_batch() -> None:
+    global _batch_started, _update_offset
+    with _run_lock:
+        if _batch_started:
+            return
+        _batch_started = True
+
+    if not BATCH_ID:
+        print("QA_E2E_IDLE no batch configured")
+        return
+    if not TOKEN:
+        print("QA_E2E_CONFIG_ERROR missing TELEGRAM_QA_BOT_TOKEN")
+        return
+    try:
+        cases = json.loads(CASES_RAW)
+        if not isinstance(cases, list) or not cases:
+            raise ValueError("TELEGRAM_QA_CASES_JSON must be a non-empty JSON array")
+        if len(cases) > MAX_CASES:
+            raise ValueError(f"maximum {MAX_CASES} cases per batch")
+        me = telegram_api("getMe", {})
+        actual_username = str(me.get("username") or "").lstrip("@")
+        print(
+            "QA_E2E_START "
+            + json.dumps(
+                {
+                    "batch_id": BATCH_ID,
+                    "qa_bot": actual_username,
+                    "target_bot": TARGET_BOT,
+                    "group": GROUP,
+                    "case_count": len(cases),
+                },
+                ensure_ascii=False,
+            )
+        )
+        _update_offset = drain_old_updates()
+        outcomes = []
+        for index, case in enumerate(cases, start=1):
+            if not isinstance(case, dict):
+                outcome = {"case_id": f"case-{index}", "status": "invalid", "error": "case must be an object"}
+            else:
+                try:
+                    outcome = run_one_case(case)
+                except Exception as exc:
+                    outcome = {
+                        "case_id": str(case.get("id") or f"case-{index}")[:80],
+                        "status": "error",
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:240],
+                    }
+            outcomes.append(outcome)
+            print("QA_E2E_RESULT " + json.dumps(outcome, ensure_ascii=False))
+            if index < len(cases):
+                time.sleep(2)
+
+        summary = {
+            "batch_id": BATCH_ID,
+            "total": len(outcomes),
+            "replied": sum(item.get("status") == "replied" for item in outcomes),
+            "timeouts": sum(item.get("status") == "timeout" for item in outcomes),
+            "errors": sum(item.get("status") in {"error", "invalid"} for item in outcomes),
+        }
+        print("QA_E2E_DONE " + json.dumps(summary, ensure_ascii=False))
+    except Exception as exc:
+        print(
+            "QA_E2E_FATAL "
+            + json.dumps(
+                {"batch_id": BATCH_ID, "error_type": type(exc).__name__, "error": str(exc)[:240]},
+                ensure_ascii=False,
+            )
+        )
+
+
+@app.get("/health")
+def health():
+    return "OK", 200
+
+
+if __name__ == "__main__":
+    if BATCH_ID:
+        threading.Thread(
+            target=run_configured_batch,
+            name="telegram-e2e-batch",
+            daemon=True,
+        ).start()
+    else:
+        print("QA_E2E_IDLE no batch configured")
+    serve(
+        app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "10000")),
+        threads=2,
+    )
