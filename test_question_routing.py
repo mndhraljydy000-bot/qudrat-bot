@@ -58,12 +58,12 @@ class QuestionRoutingTests(unittest.TestCase):
         )
         result = classify_question_kind(text)
         self.assertEqual(result["category"], "verbal")
-        self.assertEqual(result["subcategory"], "vocabulary")
+        self.assertEqual(result["subcategory"], "vocabulary_candidate")
         self.assertEqual(result["confidence"], "high")
 
     def test_classifies_synonym_question_as_vocabulary(self):
         result = classify_question_kind("ما مرادف كلمة الشجاعة؟\nأ) الجرأة\nب) الخوف")
-        self.assertEqual(result["subcategory"], "vocabulary")
+        self.assertEqual(result["subcategory"], "vocabulary_candidate")
 
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
