@@ -739,6 +739,8 @@ def direct_analogy_unresolved_reason(
         if len(variant_votes) > 1:
             return "conflicting_source_variant_answers"
         if variant_votes:
+            if len(current_options) < 2:
+                return "too_few_visible_options_for_source_variant"
             supporting_rows = next(iter(variant_votes.values()))
             supporting_answers = [
                 _parse_pair_line(_resolved_stored_answer(row) or "")
@@ -955,6 +957,8 @@ def build_direct_analogy_decision(
                 "vote_counts": {index: len(rows) for index, rows in variant_votes.items()},
             }
 
+        if len(current_options) < 2:
+            return None
         option_index, supporting_rows = next(iter(variant_votes.items()))
         supporting_answers = [
             _parse_pair_line(_resolved_stored_answer(row) or "")
