@@ -224,7 +224,7 @@ def strip_target_bot_command(value: Any, bot_username: Optional[str]) -> str:
     username = str(bot_username or "").strip().lstrip("@")
     if not username:
         return text
-    pattern = rf"^/ask@{re.escape(username)}(?=\\s|$)"
+    pattern = rf"^/ask@{re.escape(username)}(?=\s|$)"
     return re.sub(pattern, "", text, count=1, flags=re.IGNORECASE).strip()
 
 
