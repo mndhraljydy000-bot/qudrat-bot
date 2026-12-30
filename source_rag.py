@@ -2917,12 +2917,13 @@ def guard_exact_source_answer_consistency(
     answer_text: Any,
     exact_source_answer: Optional[Dict[str, Any]],
 ) -> str:
-    """Withhold a model choice that contradicts an exact stem-and-option source key."""
+    """Correct a model's option label without discarding its useful explanation."""
     result = exact_source_answer or {}
     if result.get("status") != "supported":
         return str(answer_text or "")
     expected_label = str(result.get("label") or "").strip()
-    if not expected_label:
+    expected_text = str(result.get("option_text") or "").strip()
+    if not expected_label or not expected_text:
         return str(answer_text or "")
 
     def canonical_label(value: Any) -> str:
@@ -2933,43 +2934,69 @@ def guard_exact_source_answer_consistency(
         }
         return aliases.get(label, label)
 
-    text = re.sub(r"<[^>]+>", "", str(answer_text or ""))
+    original = str(answer_text or "")
+    text = re.sub(r"<[^>]+>", "", original)
     text = re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text)
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
-        return str(answer_text or "")
-
+    raw_lines = text.splitlines()
     labels = r"(أ|إ|آ|ا|ب|ج|د|هـ|ه|و|[A-Fa-f])"
-    first_line_pattern = re.compile(
-        r"^(?:(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
-        r"الجواب(?:\s+الصحيح)?|الاختيار\s+الصحيح)\s*[:：]?\s*)?"
+    answer_line_pattern = re.compile(
+        r"^\s*(?:(?:الإجابة(?:\s*(?:الصحيحة|النهائية|المعتمدة))?|"
+        r"الجواب(?:\s*(?:الصحيح|النهائي))?|الاختيار\s*الصحيح)"
+        r"\s*[:：]?\s*)?"
         + labels
-        + r"(?:\s*[).:：\-]\s*(.*))?$"
+        + r"\s*[).:：\-]\s*(.*?)\s*$"
     )
-    match = first_line_pattern.match(lines[0])
-    if not match:
-        explicit_pattern = re.compile(
-            r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
-            r"الجواب(?:\s+الصحيح)?|الاختيار\s+الصحيح)"
-            r"\s*[:：]?\s*" + labels + r"(?:\s*[).:：\-]\s*([^\n]*))?"
-        )
-        match = explicit_pattern.search(text)
-    if not match:
-        return str(answer_text or "")
+    answer_prefix_pattern = re.compile(
+        r"^\s*(?:الإجابة(?:\s*(?:الصحيحة|النهائية|المعتمدة))?|"
+        r"الجواب(?:\s*(?:الصحيح|النهائي))?|الاختيار\s*الصحيح)"
+        r"\s*[:：]?\s*"
+        + labels
+        + r"(?:\s*[).:：\-]\s*(.*))?\s*$"
+    )
 
-    model_label = canonical_label(match.group(1))
-    expected = canonical_label(expected_label)
-    model_option_text = (match.group(2) or "").strip()
-    expected_text = str(result.get("option_text") or "").strip()
-    label_conflict = model_label != expected
+    answer_line_index = None
+    model_label = None
+    model_option_text = ""
+    for index, line in enumerate(raw_lines):
+        match = answer_prefix_pattern.match(line)
+        if match:
+            answer_line_index = index
+            model_label = match.group(1)
+            model_option_text = (match.group(2) or "").strip()
+            break
+    if answer_line_index is None and raw_lines:
+        match = answer_line_pattern.match(raw_lines[0])
+        if match:
+            answer_line_index = 0
+            model_label = match.group(1)
+            model_option_text = (match.group(2) or "").strip()
+    if answer_line_index is None or model_label is None:
+        return original
+
+    label_conflict = canonical_label(model_label) != canonical_label(expected_label)
     text_conflict = bool(
         model_option_text
-        and expected_text
-        and _normalize_source_option(model_option_text) != _normalize_source_option(expected_text)
+        and _normalize_source_option(model_option_text)
+            != _normalize_source_option(expected_text)
     )
-    if label_conflict or text_conflict:
-        return format_exact_source_answer(result)
-    return str(answer_text or "")
+    if not label_conflict and not text_conflict:
+        return original
+
+    # Remove only the contradictory final-answer line and preserve the model's
+    # explanation. The source key supplies the corrected letter and visible text.
+    remaining = [
+        line for index, line in enumerate(raw_lines)
+        if index != answer_line_index
+    ]
+    while remaining and not remaining[0].strip():
+        remaining.pop(0)
+    corrected_line = f"الإجابة الصحيحة: {expected_label}) {expected_text}"
+    explanation = "\n".join(remaining).strip()
+    if not explanation:
+        explanation = str(result.get("explanation") or "").strip()
+        if explanation:
+            explanation = "شرح المصدر: " + explanation
+    return corrected_line + ("\n\n" + explanation if explanation else "")
 
 
 def format_exact_source_answer(result: Dict[str, Any]) -> str:
