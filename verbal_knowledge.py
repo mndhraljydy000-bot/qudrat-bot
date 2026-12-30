@@ -1248,8 +1248,8 @@ def _model_option_analysis(
         # visible choice; models may omit repeating its full text or normalize
         # malformed OCR punctuation in the analysis line.
         explicit_judgment = bool(re.search(
-            r"[\\[\\(]?\\s*الحكم\\s*[:：]\\s*"
-            r"(?:لا\\s+)?(?:يطابق|يتطابق|تطابق|ينطبق|يتوافق|مطابق|متوافق|مماثل)",
+            r"[\[\(]?\s*الحكم\s*[:：]\s*"
+            r"(?:لا\s+)?(?:يطابق|يتطابق|تطابق|ينطبق|يتوافق|مطابق|متوافق|مماثل)",
             description,
         ))
         if normalize_phrase(description).startswith(normalize_phrase(expected)):
