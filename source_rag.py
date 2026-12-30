@@ -2550,7 +2550,7 @@ def search_exact_source_questions(
 
     safe_count = max(1, min(int(match_count or 100), 500))
     try:
-        response = (
+        query = (
             supabase_client.table("questions")
             .select(
                 "id,question_text,options,stored_answer,category,subcategory,"
@@ -2558,26 +2558,59 @@ def search_exact_source_questions(
                 "passage_id,section_id,question_order,item_kind,incomplete,"
                 "incomplete_reason,answer_selection_method"
             )
-            .eq("question_text", stem)
-            .limit(safe_count)
-            .execute()
         )
+        response = query.eq("question_text", stem).limit(safe_count).execute()
         raw_rows = getattr(response, "data", None)
         query_options = _parse_query_option_lines(query_text)
         query_option_keys = sorted(
             _normalize_source_option(text) for _, text in query_options
         )
-        exact_rows = [
-            dict(row)
-            for row in (raw_rows or [])
-            if (
-                isinstance(row, dict)
-                and row.get("id") is not None
-                and row.get("source_page_id") is not None
-                and _normalize_source_option(row.get("question_text"))
-                    == _normalize_source_option(stem)
-            )
-        ] if isinstance(raw_rows, list) else []
+
+        def matching_exact_stems(rows: Any) -> List[Dict[str, Any]]:
+            return [
+                dict(row)
+                for row in (rows or [])
+                if (
+                    isinstance(row, dict)
+                    and row.get("id") is not None
+                    and row.get("source_page_id") is not None
+                    and _normalize_source_option(row.get("question_text"))
+                        == _normalize_source_option(stem)
+                )
+            ] if isinstance(rows, list) else []
+
+        exact_rows = matching_exact_stems(raw_rows)
+
+        # Equality lookup can miss visually identical Arabic stems when a source
+        # has a space before punctuation (for example "المختلفة ؟" vs "المختلفة؟").
+        # Retry with a narrow ordered-token ILIKE pattern, then keep only rows whose
+        # fully normalized stem is identical. Similar questions remain ineligible.
+        if not exact_rows:
+            stem_tokens = _informative_tokens(stem)
+            if len(stem_tokens) < 2:
+                stem_tokens = _normalize_arabic_search_text(stem).split()
+            stem_tokens = [
+                re.sub(r"[%_]", "", token)
+                for token in stem_tokens
+                if re.sub(r"[%_]", "", token)
+            ]
+            if len(stem_tokens) >= 2:
+                pattern = "%" + "%".join(stem_tokens[:4]) + "%"
+                tolerant_response = (
+                    supabase_client.table("questions")
+                    .select(
+                        "id,question_text,options,stored_answer,category,subcategory,"
+                        "explanation,verified,needs_image,source_file,source_page_id,"
+                        "passage_id,section_id,question_order,item_kind,incomplete,"
+                        "incomplete_reason,answer_selection_method"
+                    )
+                    .ilike("question_text", pattern)
+                    .limit(safe_count)
+                    .execute()
+                )
+                exact_rows = matching_exact_stems(
+                    getattr(tolerant_response, "data", None)
+                )
         for row in exact_rows:
             source_options = _source_option_texts(row.get("options"))
             row["exact_stem_match"] = True
@@ -2833,6 +2866,10 @@ def resolve_exact_source_answer(
             for item in winning_candidates
             if item.get("partial_options")
         ],
+        "section_name": chosen["row"].get("section_name"),
+        "section_number": chosen["row"].get("section_number"),
+        "scan_page": chosen["row"].get("scan_page"),
+        "printed_page_label": chosen["row"].get("printed_page_label"),
         "source_review_notes": list(dict.fromkeys(
             str(item["row"].get("source_review_note") or "").strip()
             for item in winning_candidates
@@ -2845,6 +2882,65 @@ def resolve_exact_source_answer(
             if isinstance(note, str) and note.strip()
         )),
     }
+
+
+def guard_exact_source_answer_consistency(
+    answer_text: Any,
+    exact_source_answer: Optional[Dict[str, Any]],
+) -> str:
+    """Withhold a model choice that contradicts an exact stem-and-option source key."""
+    result = exact_source_answer or {}
+    if result.get("status") != "supported":
+        return str(answer_text or "")
+    expected_label = str(result.get("label") or "").strip()
+    if not expected_label:
+        return str(answer_text or "")
+
+    def canonical_label(value: Any) -> str:
+        label = str(value or "").strip()
+        aliases = {
+            "إ": "أ", "آ": "أ", "ا": "أ", "ه": "هـ",
+            "A": "أ", "B": "ب", "C": "ج", "D": "د", "E": "هـ", "F": "و",
+        }
+        return aliases.get(label, label)
+
+    text = re.sub(r"<[^>]+>", "", str(answer_text or ""))
+    text = re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return str(answer_text or "")
+
+    labels = r"(أ|إ|آ|ا|ب|ج|د|هـ|ه|و|[A-Fa-f])"
+    first_line_pattern = re.compile(
+        r"^(?:(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
+        r"الجواب(?:\s+الصحيح)?|الاختيار\s+الصحيح)\s*[:：]?\s*)?"
+        + labels
+        + r"(?:\s*[).:：\-]\s*(.*))?$"
+    )
+    match = first_line_pattern.match(lines[0])
+    if not match:
+        explicit_pattern = re.compile(
+            r"(?:الإجابة(?:\s+(?:الصحيحة|النهائية|المعتمدة))?|"
+            r"الجواب(?:\s+الصحيح)?|الاختيار\s+الصحيح)"
+            r"\s*[:：]?\s*" + labels + r"(?:\s*[).:：\-]\s*([^\n]*))?"
+        )
+        match = explicit_pattern.search(text)
+    if not match:
+        return str(answer_text or "")
+
+    model_label = canonical_label(match.group(1))
+    expected = canonical_label(expected_label)
+    model_option_text = (match.group(2) or "").strip()
+    expected_text = str(result.get("option_text") or "").strip()
+    label_conflict = model_label != expected
+    text_conflict = bool(
+        model_option_text
+        and expected_text
+        and _normalize_source_option(model_option_text) != _normalize_source_option(expected_text)
+    )
+    if label_conflict or text_conflict:
+        return format_exact_source_answer(result)
+    return str(answer_text or "")
 
 
 def format_exact_source_answer(result: Dict[str, Any]) -> str:
@@ -2896,19 +2992,34 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
     note_text = "\n".join(dict.fromkeys(
         str(note).strip() for note in source_notes + page_notes if str(note).strip()
     ))
+    section_name = str(result.get("section_name") or "").strip()
+    section_number = result.get("section_number")
+    section_text = ""
+    if section_name or section_number is not None:
+        section_text = "القسم المسجل في المصدر: " + (section_name or "اسم القسم غير متاح")
+        if section_number is not None:
+            section_text += f" (رقم {section_number})"
     if explanation:
         response = answer_line + partial_note + "\n\nالشرح المحفوظ في المصدر:\n" + explanation
         if note_text:
             response += "\n\nملاحظة إضافية مرتبطة بالسؤال في المصدر:\n" + note_text
+        if section_text:
+            response += "\n\n" + section_text
         return response
     if note_text:
-        return (
+        response = (
             answer_line + partial_note
             + "\n\nملاحظة محفوظة مرتبطة بالسؤال في المصدر (ليست حقل الشرح):\n"
             + note_text
             + "\n\nلا يوجد شرح نصي منفصل محفوظ لهذا السؤال."
         )
-    return answer_line + partial_note + "\n\nلا يتوفر شرح نصي منفصل محفوظ للسؤال المطابق في قاعدة البيانات."
+        if section_text:
+            response += "\n\n" + section_text
+        return response
+    response = answer_line + partial_note + "\n\nلا يتوفر شرح نصي منفصل محفوظ للسؤال المطابق في قاعدة البيانات."
+    if section_text:
+        response += "\n\n" + section_text
+    return response
 
 
 def build_source_context(
@@ -3009,11 +3120,18 @@ def build_source_context(
         resolved_option = (
             _option_text_for_letter_answer(answer, options)
             if quantitative_source
-            else None
+            else (
+                _resolve_saved_option_answer(question)
+                if source_code == "ihab_verbal" and not bool(question.get("incomplete"))
+                else None
+            )
         )
         answer_label = str(answer) if answer is not None else None
         if resolved_option:
-            answer_label = f"{answer_label} (الخيار الموافق للحرف: {resolved_option})"
+            if source_code == "ihab_verbal":
+                answer_label = f"{answer_label} (نص الإجابة في ترتيب المصدر: {resolved_option})"
+            else:
+                answer_label = f"{answer_label} (الخيار الموافق للحرف: {resolved_option})"
         incomplete = bool(question.get("incomplete"))
         exact_stem_match = bool(
             question.get("exact_stem_match")
