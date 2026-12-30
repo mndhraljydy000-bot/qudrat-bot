@@ -2615,24 +2615,36 @@ def search_exact_source_questions(
         # Retry with a narrow ordered-token ILIKE pattern, then keep only rows whose
         # fully normalized stem is identical. Similar questions remain ineligible.
         if not exact_rows:
-            stem_tokens = _informative_tokens(stem)
-            if len(stem_tokens) < 2:
-                stem_tokens = _normalize_arabic_search_text(stem).split()
-            stem_tokens = [
+            normalized_tokens = [
                 re.sub(r"[%_]", "", token)
-                for token in stem_tokens
+                for token in _normalize_arabic_search_text(stem).split()
                 if re.sub(r"[%_]", "", token)
             ]
-            if len(stem_tokens) >= 2:
-                pattern = "%" + "%".join(stem_tokens[:4]) + "%"
+            informative_tokens = [
+                re.sub(r"[%_]", "", token)
+                for token in _informative_tokens(stem)
+                if re.sub(r"[%_]", "", token)
+            ]
+            pattern_tokens = list(dict.fromkeys(
+                informative_tokens[-3:] + normalized_tokens[-3:]
+            ))
+            patterns = []
+            if len(pattern_tokens) >= 2:
+                patterns.append("%" + "%".join(pattern_tokens[-2:]) + "%")
+                patterns.append("%" + "%".join(pattern_tokens) + "%")
+            elif pattern_tokens:
+                patterns.append("%" + pattern_tokens[-1] + "%")
+
+            select_fields = (
+                "id,question_text,options,stored_answer,category,subcategory,"
+                "explanation,verified,needs_image,source_file,source_page_id,"
+                "passage_id,section_id,question_order,item_kind,incomplete,"
+                "incomplete_reason,answer_selection_method"
+            )
+            for pattern in dict.fromkeys(patterns):
                 tolerant_response = (
                     supabase_client.table("questions")
-                    .select(
-                        "id,question_text,options,stored_answer,category,subcategory,"
-                        "explanation,verified,needs_image,source_file,source_page_id,"
-                        "passage_id,section_id,question_order,item_kind,incomplete,"
-                        "incomplete_reason,answer_selection_method"
-                    )
+                    .select(select_fields)
                     .ilike("question_text", pattern)
                     .limit(safe_count)
                     .execute()
@@ -2640,6 +2652,8 @@ def search_exact_source_questions(
                 exact_rows = matching_exact_stems(
                     getattr(tolerant_response, "data", None)
                 )
+                if exact_rows:
+                    break
         for row in exact_rows:
             source_options = _source_option_texts(row.get("options"))
             row["exact_stem_match"] = True
