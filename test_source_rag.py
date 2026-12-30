@@ -24,6 +24,7 @@ from source_rag import (
     resolve_exact_source_answer,
     format_exact_source_answer,
     guard_exact_source_answer_consistency,
+    resolve_exact_verbal_section,
 )
 
 
@@ -2958,3 +2959,67 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertTrue(attached["source_review_needs_review"])
         self.assertIn("أجزاء مفقودة", attached["source_review_warning"])
+class ExactVerbalSectionResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self.stem = (
+            "في المدرسة نتعلم ثم نواجه الامتحانات، أما في الحياة فإننا "
+            "نواجه الامتحانات وبعدها نتعلم الدروس.\n"
+            "علاقة (أما في الحياة) بما قبلها:"
+        )
+        self.query = (
+            self.stem + "\n"
+            "أ) نتيجة\nب) سبب\nج) تقسيم\nد) جزئية"
+        )
+        self.row = question(
+            "ihab_verbal",
+            id=5433,
+            question_text=(
+                "في المدرسة نتعلم ثم نواجه الامتحانات ، أما في الحياة فإننا "
+                "نواجه الامتحانات وبعدها نتعلم الدروس .\n"
+                "علاقة (أما في الحياة) بما قبلها :"
+            ),
+            options=["نتيجة", "سبب", "تقسيم", "جزئية"],
+            stored_answer="تقسيم",
+            category="verbal",
+            subcategory="reading_comprehension",
+            incomplete=False,
+            needs_image=False,
+            section_name="دروس الحياة وانحراف الأفراد",
+            section_number=143,
+            scan_page=425,
+            source_page_id=747,
+            source_review_needs_review=False,
+        )
+
+    def test_exact_stem_and_full_option_set_exposes_section(self):
+        result = resolve_exact_verbal_section(self.query, [self.row])
+        self.assertEqual(result["section_name"], "دروس الحياة وانحراف الأفراد")
+        self.assertEqual(result["section_number"], 143)
+        self.assertEqual(result["record_ids"], [5433])
+
+    def test_similar_question_does_not_expose_an_unrelated_section(self):
+        similar = dict(self.row, question_text="الحياء سبب في كسب الأحباب")
+        self.assertIsNone(resolve_exact_verbal_section(self.query, [similar]))
+
+    def test_option_set_must_match_completely(self):
+        changed = dict(self.row, options=["نتيجة", "سبب", "تقسيم", "علاقة"])
+        self.assertIsNone(resolve_exact_verbal_section(self.query, [changed]))
+
+    def test_incomplete_or_review_flagged_record_cannot_supply_section(self):
+        incomplete = dict(self.row, incomplete=True)
+        flagged = dict(self.row, source_review_needs_review=True)
+        self.assertIsNone(resolve_exact_verbal_section(self.query, [incomplete]))
+        self.assertIsNone(resolve_exact_verbal_section(self.query, [flagged]))
+
+    def test_conflicting_exact_records_do_not_choose_a_section(self):
+        conflicting = dict(
+            self.row,
+            id=5439,
+            section_name="قسم مختلف",
+            section_number=144,
+        )
+        self.assertIsNone(
+            resolve_exact_verbal_section(self.query, [self.row, conflicting])
+        )
+
+

@@ -43,6 +43,7 @@ from source_rag import (
     is_passage_only_text,
     search_exact_source_questions,
     resolve_exact_source_answer,
+    resolve_exact_verbal_section,
     format_exact_source_answer,
     guard_exact_source_answer_consistency,
     search_source_knowledge,
@@ -1429,14 +1430,18 @@ def handle_text(message):
                     )
                     response_text = guarded_response
 
-                section_name = str(exact_source_answer.get("section_name") or "").strip()
-                section_number = exact_source_answer.get("section_number")
-                if section_name or section_number is not None:
-                    section_line = "القسم في المصدر: " + (section_name or "اسم القسم غير متاح")
-                    if section_number is not None:
-                        section_line += f" (رقم {section_number})"
-                    if section_line not in response_text:
-                        response_text += "\n\n" + section_line
+            section_metadata = resolve_exact_verbal_section(
+                search_text,
+                resolver_rows,
+            )
+            if section_metadata:
+                section_line = (
+                    "القسم في المصدر: "
+                    + section_metadata["section_name"]
+                    + f" (رقم {section_metadata['section_number']})"
+                )
+                if section_line not in response_text:
+                    response_text += "\n\n" + section_line
 
             verbal_subcategory_labels = {
                 "analogy": "التناظر اللفظي",
