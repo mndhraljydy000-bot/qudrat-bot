@@ -30,14 +30,20 @@ _CONTEXT_ERROR_MARKERS = (
     "الخطأ السياقي", "الخطأ في السياق", "الكلمة الخاطئة",
     "الكلمة غير المناسبة", "الكلمة التي لا تناسب", "تخل بالمعنى",
 )
+_VOCABULARY_MARKERS = (
+    "مرادف", "مرادفات", "مضاد", "مضادات", "عكس كلمة", "ضد كلمة",
+    "معنى كلمة", "معنى المفردة", "نستبدل بها كلمة", "يمكن أن نستبدل",
+    "بديل كلمة", "الكلمة الأقرب معنى", "المقصود بكلمة",
+)
 _ODD_ONE_OUT_MARKERS = (
     "المفردة الشاذة", "الكلمة الشاذة", "المختلفة عن", "اختر المختلف",
     "الكلمة المختلفة", "لا تنتمي", "ليس من المجموعة", "العنصر الشاذ",
 )
 _GEOMETRY_MARKERS = (
     "مثلث", "مثلثان", "تشابه", "متشابه", "زاوية", "زوايا", "ضلع",
-    "دائرة", "محيط", "مساحة", "مستطيل", "مربع", "متوازي", "وتر",
-    "فيثاغورس", "هندسي",
+    "دائرة", "مساحة", "محيط الدائرة", "محيط دائرة", "محيط المستطيل",
+    "محيط مستطيل", "محيط المربع", "محيط مربع", "محيط المثلث", "محيط مثلث",
+    "مستطيل", "مربع", "متوازي", "وتر", "فيثاغورس", "هندسي",
 )
 _DATA_MARKERS = (
     "جدول", "رسم بياني", "مخطط", "بيانات", "احتمال", "متوسط",
@@ -116,6 +122,16 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "reason": "paired_stem_and_options",
         }
 
+    # An explicit reading-passage cue takes priority over incidental words
+    # such as "المحيطات" that can contain a substring used in geometry cues.
+    if _contains_any(normalized, _READING_MARKERS):
+        return {
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "confidence": "high",
+            "reason": "reading_comprehension_cue",
+        }
+
     if is_quantitative_question(raw):
         if _contains_any(normalized, _GEOMETRY_MARKERS):
             subcategory = "geometry"
@@ -136,14 +152,6 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "reason": "quantitative_structure_or_cue",
         }
 
-    if _contains_any(normalized, _READING_MARKERS):
-        return {
-            "category": "verbal",
-            "subcategory": "reading_comprehension",
-            "confidence": "high",
-            "reason": "reading_comprehension_cue",
-        }
-
     if _contains_any(normalized, _ODD_ONE_OUT_MARKERS):
         return {
             "category": "verbal",
@@ -158,6 +166,14 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "subcategory": "contextual_error",
             "confidence": "medium",
             "reason": "contextual_error_cue_or_word_options",
+        }
+
+    if _contains_any(normalized, _VOCABULARY_MARKERS):
+        return {
+            "category": "verbal",
+            "subcategory": "vocabulary",
+            "confidence": "high",
+            "reason": "vocabulary_meaning_or_substitution_cue",
         }
 
     has_blank = bool(
