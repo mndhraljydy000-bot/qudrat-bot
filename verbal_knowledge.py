@@ -1466,6 +1466,26 @@ def format_verbal_answer_with_database_relations(
             lines.extend(["", f"سبب الاختيار: {explanation}"])
     else:
         lines.append("الإجابة: لم أتمكن من حسم خيار من المعطيات المتاحة.")
+
+    # Report a section only when all complete exact-stem records agree on one
+    # section. Similar option-only records must never determine a section.
+    sections = []
+    for row in exact_rows:
+        if bool(row.get("incomplete")):
+            continue
+        name = str(row.get("section_name") or "").strip()
+        number = row.get("section_number")
+        if not name and number is None:
+            continue
+        section_key = (name, number)
+        if section_key not in sections:
+            sections.append(section_key)
+    if len(sections) == 1:
+        name, number = sections[0]
+        section_line = "القسم: " + (name or "اسم القسم غير متاح")
+        if number is not None:
+            section_line += f" (رقم {number})"
+        lines.extend(["", section_line])
     return "\n".join(lines)
 
 
