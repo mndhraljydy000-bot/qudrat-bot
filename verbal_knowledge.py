@@ -142,7 +142,7 @@ def _parse_pair_line(line: str) -> Optional[Dict[str, str]]:
         # sometimes with its own punctuation: "A) أ) قبيلة : رجل".
         # Strip only a repeated marker that maps to the outer label; never drop
         # a genuine first word merely because it starts with an option letter.
-        for _ in range(2):
+        for _ in range(4):
             duplicate_prefix = re.match(
                 r"^\s*[\(\[]?\s*(أ|إ|آ|ا|ب|ج|د|هـ|و|[A-Fa-f])"
                 r"(?:\s*[)\]：:\-–—])?(?:\s+|$)",
@@ -739,15 +739,10 @@ def direct_analogy_unresolved_reason(
         if len(variant_votes) > 1:
             return "conflicting_source_variant_answers"
         if variant_votes:
-            supporting_rows = next(iter(variant_votes.values()))
-            independent_records = {
-                row.get("source_page_id") or row.get("id")
-                for row in supporting_rows
-                if row.get("source_page_id") is not None or row.get("id") is not None
-            }
-            if len(independent_records) < 2:
-                return "source_variant_needs_two_independent_pages"
-            return "source_variant_blocked_by_additional_evidence"
+            # An exact-stem source answer that maps to one visible option remains
+            # usable when OCR altered an unrelated distractor. Ambiguous mappings
+            # and conflicting source answers are rejected above.
+            return "source_answer_matches_one_visible_option"
         if any_saved_answer:
             return "stored_answers_do_not_match_visible_options"
         route_decision = _build_designated_route_decision(
@@ -762,14 +757,90 @@ def direct_analogy_unresolved_reason(
     return "direct_decision_unresolved"
 
 
+def direct_analogy_source_diagnostics(
+    result: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Return privacy-safe counts showing how exact source answers map to visible OCR choices."""
+    if not result:
+        return {
+            "eligible_exact_rows": 0,
+            "source_option_set_matches": 0,
+            "resolved_answers": 0,
+            "parsed_answers": 0,
+            "mapped_answers": 0,
+            "row_match_indexes": [],
+        }
+
+    exact_rows = [
+        row for row in (result.get("exact_rows") or [])
+        if (
+            isinstance(row, dict)
+            and not bool(row.get("incomplete"))
+            and not bool(row.get("source_review_needs_review"))
+            and not bool(str(row.get("source_review_warning") or "").strip())
+        )
+    ]
+    options = result.get("options") or []
+    relation_summary = _source_relation_for_stem(exact_rows)
+    category_relation = _is_category_relation(relation_summary.get("relation"))
+    current_set = tuple(sorted(
+        _ocr_pair_signature(pair, undirected=category_relation)
+        for pair in options
+    ))
+    source_set_matches = sum(
+        _option_pair_set(
+            row.get("options"),
+            undirected=category_relation,
+            ocr_tolerant=True,
+        ) == current_set
+        for row in exact_rows
+    )
+
+    resolved_count = 0
+    parsed_count = 0
+    mapped_count = 0
+    row_match_indexes = []
+    for row in exact_rows:
+        answer_text = _resolved_stored_answer(row)
+        if not answer_text:
+            continue
+        resolved_count += 1
+        answer_pair = _parse_pair_line(answer_text)
+        if not answer_pair:
+            continue
+        parsed_count += 1
+        matches = [
+            index for index, option in enumerate(options)
+            if _pair_matches_with_ocr_tolerance(option, answer_pair)
+        ]
+        if not matches and category_relation:
+            answer_signature = _ocr_pair_signature(answer_pair, undirected=True)
+            matches = [
+                index for index, option in enumerate(options)
+                if _ocr_pair_signature(option, undirected=True) == answer_signature
+            ]
+        if len(matches) == 1:
+            mapped_count += 1
+        row_match_indexes.append({"id": row.get("id"), "indexes": matches})
+
+    return {
+        "eligible_exact_rows": len(exact_rows),
+        "source_option_set_matches": source_set_matches,
+        "resolved_answers": resolved_count,
+        "parsed_answers": parsed_count,
+        "mapped_answers": mapped_count,
+        "row_match_indexes": row_match_indexes,
+    }
+
+
 def build_direct_analogy_decision(
     result: Optional[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
     """
-    Resolve an answer only when a prior record has the same stem and same
-    option-pair set, and the stored answer maps unambiguously to a current option.
-    Reversed answer orientation is accepted only for an explicitly categorical,
-    symmetric relationship. Conflicting direct records disable auto-resolution.
+    Resolve an answer from an exact source stem when its saved answer maps
+    unambiguously to a visible option. Reversed answer orientation is accepted
+    only for an explicitly categorical, symmetric relationship. Conflicting
+    direct source answers disable auto-resolution.
     """
     if not result:
         return None
@@ -868,13 +939,6 @@ def build_direct_analogy_decision(
             }
 
         option_index, supporting_rows = next(iter(variant_votes.items()))
-        independent_records = {
-            row.get("source_page_id") or row.get("id")
-            for row in supporting_rows
-            if row.get("source_page_id") is not None or row.get("id") is not None
-        }
-        if len(independent_records) < 2:
-            return None
 
         option_evidence = next(
             (
@@ -1141,10 +1205,17 @@ def _model_option_analysis(
     """Read explicit option judgments, including concise judgments under the analysis heading."""
     text = _clean_model_answer_text(answer_text)
     lines = text.splitlines()
+    analysis_headings = (
+        "تحليل الخيارات",
+        "مقارنة الخيارات",
+        "فحص الخيارات",
+        "تقييم الخيارات",
+        "مراجعة الخيارات",
+    )
     analysis_start = next(
         (
             index for index, line in enumerate(lines)
-            if "تحليل الخيارات" in normalize_phrase(line)
+            if any(heading in normalize_phrase(line) for heading in analysis_headings)
         ),
         None,
     )
@@ -1176,9 +1247,14 @@ def _model_option_analysis(
         # check. Inside it, the option letter identifies the already-listed
         # visible choice; models may omit repeating its full text or normalize
         # malformed OCR punctuation in the analysis line.
+        explicit_judgment = bool(re.search(
+            r"[\\[\\(]?\\s*الحكم\\s*[:：]\\s*"
+            r"(?:لا\\s+)?(?:يطابق|يتطابق|تطابق|ينطبق|يتوافق|مطابق|متوافق|مماثل)",
+            description,
+        ))
         if normalize_phrase(description).startswith(normalize_phrase(expected)):
             remainder = description[len(expected):].strip()
-        elif analysis_section:
+        elif analysis_section or explicit_judgment:
             remainder = description.strip()
         else:
             continue
