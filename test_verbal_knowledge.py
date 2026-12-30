@@ -13,6 +13,7 @@ from verbal_knowledge import (
     guard_verbal_answer_consistency,
     is_verbal_analogy_question,
     direct_analogy_unresolved_reason,
+    direct_analogy_source_diagnostics,
     verbal_answer_consistency_diagnostics,
 )
 
@@ -862,6 +863,30 @@ class VerbalKnowledgeTests(unittest.TestCase):
         guarded = guard_verbal_answer_consistency(response, options=pairs[1:])
         self.assertEqual(guarded, response)
 
+    def test_sparse_options_accept_explicit_judgment_markers_without_analysis_heading(self):
+        pairs = parse_analogy_pairs(
+            "حرب : رجال\n"
+            "أ) جمال : نساء\n"
+            "ب) غابة : غزال\n"
+            "د) سيارة : بنزين"
+        )
+        response = (
+            "العلاقة: يحتاج إلى (استنتاج لغوي غير موثق مباشرة في القاعدة)\n"
+            "أ) [الحكم: لا يطابق] علاقة صفة ووصف.\n"
+            "ب) [الحكم: لا يطابق] علاقة موطن وكائن حي.\n"
+            "د) [الحكم: يطابق] السيارة تحتاج إلى البنزين.\n"
+            "الإجابة الصحيحة: د) سيارة : بنزين"
+        )
+        diagnostics = verbal_answer_consistency_diagnostics(response, options=pairs[1:])
+        self.assertTrue(diagnostics["accepted"])
+        self.assertEqual(diagnostics["unique_analysis_index"], 2)
+        self.assertEqual(diagnostics["selected_option_index"], 2)
+        self.assertEqual(
+            diagnostics["analysis_statuses"],
+            {"0": "لا يطابق", "1": "لا يطابق", "2": "يطابق"},
+        )
+        self.assertEqual(guard_verbal_answer_consistency(response, options=pairs[1:]), response)
+
     def test_source_answer_variant_resolves_only_with_two_independent_exact_stem_records(self):
         pairs = parse_analogy_pairs(
             "الكف : المنع\n"
@@ -908,7 +933,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("الإجابة: ج) النور : الضياء", formatted)
         self.assertNotIn("غير محسومة", formatted)
 
-    def test_source_answer_variant_does_not_resolve_from_a_single_record(self):
+    def test_source_answer_variant_can_resolve_from_one_exact_complete_record(self):
         pairs = parse_analogy_pairs(
             "الكف : المنع\n"
             "أ) اليد : القبض\n"
@@ -933,7 +958,15 @@ class VerbalKnowledgeTests(unittest.TestCase):
             },
             "option_relation_evidence": [],
         }
-        self.assertIsNone(build_direct_analogy_decision(evidence))
+        decision = build_direct_analogy_decision(evidence)
+        self.assertEqual(decision["status"], "supported")
+        self.assertTrue(decision["matched_by_source_answer_variant"])
+        self.assertEqual(decision["option_index"], 2)
+        diagnostics = direct_analogy_source_diagnostics(evidence)
+        self.assertEqual(diagnostics["eligible_exact_rows"], 1)
+        self.assertEqual(diagnostics["resolved_answers"], 1)
+        self.assertEqual(diagnostics["mapped_answers"], 1)
+        self.assertEqual(diagnostics["row_match_indexes"], [{"id": 3965, "indexes": [2]}])
 
     def test_horse_track_uses_two_real_source_versions_and_marked_route_explanation(self):
         question = (
@@ -2047,7 +2080,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
         self.assertEqual(
             direct_analogy_unresolved_reason(result),
-            "source_variant_needs_two_independent_pages",
+            "source_answer_matches_one_visible_option",
         )
 
 

@@ -51,6 +51,7 @@ from verbal_knowledge import (
     build_verbal_analogy_context,
     build_direct_analogy_decision,
     direct_analogy_unresolved_reason,
+    direct_analogy_source_diagnostics,
     format_analogy_section_lookup,
     format_direct_analogy_answer,
     search_verbal_analogy_evidence,
@@ -554,7 +555,20 @@ def ask_gemini(
             "\nأدلة التناظر المستخرجة من قاعدة البيانات:\n"
             + verbal_evidence_context
         )
-    prompt += f"\nسؤال الطالب:\n{user_text}\n\nاكتب الحل الآن:"
+    prompt += f"\nسؤال الطالب:\n{user_text}\n"
+    if verbal_evidence_context:
+        prompt += (
+            "\n\nمتطلب تحقق إلزامي قبل اعتماد الإجابة: "
+            "اكتب العنوان حرفيًا: تحليل الخيارات للتحقق. "
+            "بعده اكتب سطرًا مستقلًا لكل خيار ظاهر، مع الحفاظ على حرفه الأصلي وترتيبه، "
+            "وبهذا القالب الحرفي: أ) [الحكم: لا يطابق] وصف العلاقة، أو "
+            "ب) [الحكم: يطابق] وصف العلاقة. "
+            "استخدم داخل الأقواس المربعة فقط إحدى العبارتين حرفيًا: الحكم: يطابق أو الحكم: لا يطابق. "
+            "لا تكتفِ بسرد الخيارات ولا تحذف أي خيار. إذا لم تستطع تصنيف كل الخيارات "
+            "بوضوح، فلا تكتب إجابة نهائية ولا تخمّن. لا تغيّر الأحرف الأصلية للخيارات "
+            "حتى لو كانت متباعدة مثل أ، ب، د."
+        )
+    prompt += "\nاكتب الحل الآن:"
     try:
         contents = [prompt]
         if image_bytes:
@@ -854,7 +868,8 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 f"exact_ids={exact_ids}, "
                 f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
                 f"decision={decision.get('status') if decision else 'unresolved'}, "
-                f"unresolved_reason={direct_analogy_unresolved_reason(analogy_evidence) if not decision else 'none'}."
+                f"unresolved_reason={direct_analogy_unresolved_reason(analogy_evidence) if not decision else 'none'}, "
+                f"source_answer_diagnostics={direct_analogy_source_diagnostics(analogy_evidence)}."
             )
 
 
@@ -1201,7 +1216,8 @@ def handle_text(message):
                 f"exact_ids={exact_ids}, "
                 f"source_option_fallback={analogy_evidence.get('source_option_fallback', False)}, "
                 f"decision={decision.get('status') if decision else 'unresolved'}, "
-                f"unresolved_reason={direct_analogy_unresolved_reason(analogy_evidence) if not decision else 'none'}."
+                f"unresolved_reason={direct_analogy_unresolved_reason(analogy_evidence) if not decision else 'none'}, "
+                f"source_answer_diagnostics={direct_analogy_source_diagnostics(analogy_evidence)}."
             )
 
 
