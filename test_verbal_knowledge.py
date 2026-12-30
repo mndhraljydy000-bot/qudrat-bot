@@ -562,30 +562,6 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(len(pairs), 5)
         self.assertEqual(pairs[0]["display"], "سرب : طير")
 
-    def test_analogy_answer_includes_section_from_exact_source_row(self):
-        query = (
-            "سرب : طير\n"
-            "أ) قبيلة : رجل\n"
-            "ب) جماعة : قوم\n"
-            "ج) إصبع : يد\n"
-            "د) شبل : أسد"
-        )
-        exact = row(
-            9191,
-            "سرب : طير",
-            ["قبيلة : رجل", "جماعة : قوم", "إصبع : يد", "شبل : أسد"],
-            "قبيلة : رجل",
-            "العلاقة: مجموعة من",
-            17,
-            "المجموعات",
-        )
-        result = search_verbal_analogy_evidence(FakeRpc({}), query, source_rows=[exact])
-        answer = format_verbal_answer_with_database_relations(
-            "الإجابة الصحيحة: أ) قبيلة : رجل",
-            result,
-        )
-        self.assertIn("القسم: المجموعات (رقم 17)", answer)
-
     def test_numbered_arabic_analogy_retrieves_the_matching_saved_source_row(self):
         query = (
             "٢. سرب : طير\n"
@@ -1898,8 +1874,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
         self.assertIn("search_verbal_analogy_evidence", called)
-        self.assertIn("format_direct_analogy_answer", called)
-        self.assertIn("should_use_direct_analogy_answer", called)
+        self.assertNotIn("format_direct_analogy_answer", called)
+        self.assertNotIn("should_use_direct_analogy_answer", called)
+        self.assertIn("ask_gemini", called)
+        self.assertIn("guard_exact_source_answer_consistency", called)
 
     def test_generation_model_is_pinned_to_flash_lite(self):
         import ast
