@@ -9,6 +9,7 @@ from bot_runtime import (
     should_redirect_group_message,
     strip_telegram_html,
     strip_bot_mention,
+    strip_target_bot_command,
     verify_webhook_secret,
     is_valid_webhook_secret,
     generate_with_model_fallback,
@@ -26,12 +27,14 @@ def message(
     text=None,
     caption=None,
     reply_to_message=None,
+    from_user=None,
 ):
     return SimpleNamespace(
         chat=SimpleNamespace(type=chat_type, username=username),
         text=text,
         caption=caption,
         reply_to_message=reply_to_message,
+        from_user=from_user,
     )
 
 
@@ -162,6 +165,97 @@ class TelegramRuntimeTests(unittest.TestCase):
         )
         msg = message("supergroup", "m0m0mpoq", text="اشرح", reply_to_message=replied)
         self.assertTrue(should_respond_to_message(msg, "qudrat_bot", 99, ALLOWED))
+
+    def test_only_configured_qa_bot_can_send_in_test_group(self):
+        qa_sender = SimpleNamespace(
+            id=501,
+            is_bot=True,
+            username="qudrat_qa_test_bot",
+        )
+        msg = message(
+            "supergroup",
+            "m0m0mpoq",
+            text="/ask@QudratHelpr_bot حرب : رجال",
+            from_user=qa_sender,
+        )
+        self.assertTrue(
+            should_respond_to_message(
+                msg,
+                "QudratHelpr_bot",
+                99,
+                ALLOWED,
+                "qudrat_qa_test_bot",
+                "m0m0mpoq",
+            )
+        )
+
+    def test_unknown_qa_bot_is_rejected(self):
+        msg = message(
+            "supergroup",
+            "m0m0mpoq",
+            text="/ask@QudratHelpr_bot حرب : رجال",
+            from_user=SimpleNamespace(is_bot=True, username="other_test_bot"),
+        )
+        self.assertFalse(
+            should_respond_to_message(
+                msg, "QudratHelpr_bot", 99, ALLOWED,
+                "qudrat_qa_test_bot", "m0m0mpoq",
+            )
+        )
+
+    def test_qa_bot_is_rejected_outside_test_group(self):
+        msg = message(
+            "supergroup",
+            "gadrat_990",
+            text="/ask@QudratHelpr_bot حرب : رجال",
+            from_user=SimpleNamespace(is_bot=True, username="qudrat_qa_test_bot"),
+        )
+        self.assertFalse(
+            should_respond_to_message(
+                msg, "QudratHelpr_bot", 99, ALLOWED,
+                "qudrat_qa_test_bot", "m0m0mpoq",
+            )
+        )
+
+    def test_bot_message_is_not_authorized_without_explicit_qa_config(self):
+        msg = message(
+            "supergroup",
+            "m0m0mpoq",
+            text="/ask@QudratHelpr_bot حرب : رجال",
+            from_user=SimpleNamespace(is_bot=True, username="qudrat_qa_test_bot"),
+        )
+        self.assertFalse(
+            should_respond_to_message(msg, "QudratHelpr_bot", 99, ALLOWED)
+        )
+
+    def test_bot_messages_are_never_redirected_to_other_groups(self):
+        msg = message(
+            "supergroup",
+            "another_group",
+            text="/ask@QudratHelpr_bot حرب : رجال",
+            from_user=SimpleNamespace(is_bot=True, username="qudrat_qa_test_bot"),
+        )
+        self.assertFalse(
+            should_redirect_group_message(
+                msg, "QudratHelpr_bot", 99, "gadrat_990", ALLOWED
+            )
+        )
+
+    def test_target_bot_command_prefix_is_removed_only_for_exact_bot(self):
+        self.assertEqual(
+            strip_target_bot_command(
+                "/ask@QudratHelpr_bot حرب : رجال",
+                "QudratHelpr_bot",
+            ),
+            "حرب : رجال",
+        )
+        self.assertEqual(
+            strip_target_bot_command(
+                "/ask@OtherBot حرب : رجال",
+                "QudratHelpr_bot",
+            ),
+            "/ask@OtherBot حرب : رجال",
+        )
 
     def test_mentions_in_any_other_group_redirect_to_primary(self):
         msg = message("group", "another_group", text="@qudrat_bot ساعدني")

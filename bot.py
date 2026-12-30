@@ -28,6 +28,7 @@ from bot_runtime import (
     is_valid_webhook_secret,
     generate_with_model_fallback,
     strip_bot_mention,
+    strip_target_bot_command,
     telegram_error_summary,
     build_question_ocr_prompt,
     build_quantitative_focus_ocr_prompt,
@@ -89,6 +90,7 @@ RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_FALLBACK_MODEL = GEMINI_MODEL
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").lstrip("@")
+QA_TEST_BOT_USERNAME = os.environ.get("TELEGRAM_QA_BOT_USERNAME", "").strip().lstrip("@")
 BOT_ID = None
 PRIMARY_GROUP_USERNAME = "gadrat_990"
 TEST_GROUP_USERNAME = "m0m0mpoq"
@@ -130,6 +132,8 @@ def is_allowed_group_message(message):
         BOT_USERNAME,
         BOT_ID,
         tuple(ALLOWED_GROUP_USERNAMES),
+        QA_TEST_BOT_USERNAME,
+        TEST_GROUP_USERNAME,
     )
 
 required_environment = {
@@ -740,7 +744,10 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         send_typing_action(reply_message)
         file_info = bot.get_file(photo_message.photo[-1].file_id)
         image_bytes = bot.download_file(file_info.file_path)
-        caption = strip_bot_mention(photo_message.caption or "", BOT_USERNAME)
+        caption = strip_bot_mention(
+            strip_target_bot_command(photo_message.caption or "", BOT_USERNAME),
+            BOT_USERNAME,
+        )
 
         instruction = (student_instruction or "").strip()
         has_explicit_instruction = bool(instruction)
@@ -1092,7 +1099,10 @@ def handle_photo(message):
             send_primary_group_notice(message)
         return
 
-    instruction = strip_bot_mention(message.caption or "", BOT_USERNAME)
+    instruction = strip_bot_mention(
+        strip_target_bot_command(message.caption or "", BOT_USERNAME),
+        BOT_USERNAME,
+    )
     process_photo_for_answer(message, message, instruction)
 
 
@@ -1106,7 +1116,10 @@ def handle_text(message):
             send_primary_group_notice(message)
         return
 
-    current_instruction = strip_bot_mention(message.text or "", BOT_USERNAME)
+    current_instruction = strip_bot_mention(
+        strip_target_bot_command(message.text or "", BOT_USERNAME),
+        BOT_USERNAME,
+    )
     referenced_message = getattr(message, "reply_to_message", None)
     target_question_text = ""
     previous_bot_answer = ""
