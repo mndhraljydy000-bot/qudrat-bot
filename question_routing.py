@@ -116,14 +116,6 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
     if not normalized:
         return result
 
-    if is_verbal_analogy_question(raw):
-        return {
-            "category": "verbal",
-            "subcategory": "analogy",
-            "confidence": "high",
-            "reason": "paired_stem_and_options",
-        }
-
     if is_quantitative_question(raw):
         if _contains_any(normalized, _GEOMETRY_MARKERS):
             subcategory = "geometry"
@@ -185,6 +177,14 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "subcategory": "sentence_completion",
             "confidence": "high",
             "reason": "sentence_blank_or_completion_cue",
+        }
+
+    if is_verbal_analogy_question(raw):
+        return {
+            "category": "verbal",
+            "subcategory": "analogy",
+            "confidence": "high",
+            "reason": "paired_stem_and_options",
         }
 
     if _labelled_options(raw):

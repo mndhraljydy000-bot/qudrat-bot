@@ -780,6 +780,24 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             f"chars={len(extracted_text)}, caption_chars={len(caption)}, "
             f"image_bytes={len(image_bytes)}."
         )
+        qa_sender = getattr(photo_message, "from_user", None)
+        qa_chat = getattr(photo_message, "chat", None)
+        qa_chat_username = str(
+            getattr(qa_chat, "username", "") or ""
+        ).lstrip("@").casefold()
+        qa_sender_username = str(
+            getattr(qa_sender, "username", "") or ""
+        ).lstrip("@").casefold()
+        if (
+            QA_TEST_BOT_USERNAME
+            and qa_chat_username == TEST_GROUP_USERNAME.casefold()
+            and bool(getattr(qa_sender, "is_bot", False))
+            and qa_sender_username == QA_TEST_BOT_USERNAME.casefold()
+        ):
+            print(
+                f"QA photo OCR text [{photo_trace_id}]: "
+                f"{extracted_text[:1200]!r}"
+            )
 
         if not auto_section_lookup and extracted_text.strip():
             deterministic_photo_answer = (
