@@ -761,18 +761,47 @@ def _search_exact_open_answer_question(
             if isinstance(row, dict) and row.get("id") is not None
         } if isinstance(page_rows, list) else {}
 
+        section_ids = list(dict.fromkeys(
+            row.get("section_id")
+            for row in exact_rows
+            if row.get("section_id") is not None
+        ))
+        sections = {}
+        if section_ids:
+            try:
+                section_response = (
+                    supabase_client.table("sections")
+                    .select("id,name,number")
+                    .in_("id", section_ids)
+                    .execute()
+                )
+                section_rows = getattr(section_response, "data", None)
+                sections = {
+                    item["id"]: item
+                    for item in (section_rows or [])
+                    if isinstance(item, dict) and item.get("id") is not None
+                } if isinstance(section_rows, list) else {}
+            except Exception as exc:
+                logger.warning(
+                    "Exact verbal section metadata lookup failed (%s)",
+                    type(exc).__name__,
+                )
+
         results = []
         for row in exact_rows:
             page = pages.get(row.get("source_page_id"))
             if not page or page.get("source_code") not in SEARCH_SOURCE_CODES:
                 continue
             merged = dict(row)
+            section = sections.get(row.get("section_id")) or {}
             merged.update({
                 "source_code": page.get("source_code"),
                 "scan_page": page.get("scan_page"),
                 "printed_page_label": page.get("printed_page_label"),
                 "image_storage_path": page.get("image_storage_path"),
                 "page_audit_status": page.get("audit_status"),
+                "section_name": section.get("name"),
+                "section_number": section.get("number"),
                 "match_origin": "exact_question_text",
                 "retrieval_match_score": 1.0,
                 "retrieval_evidence_count": 1,
