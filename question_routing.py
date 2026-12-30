@@ -169,7 +169,7 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
     if _contains_any(normalized, _VOCABULARY_MARKERS):
         return {
             "category": "verbal",
-            "subcategory": "vocabulary",
+            "subcategory": "vocabulary_candidate",
             "confidence": "high",
             "reason": "vocabulary_meaning_or_substitution_cue",
         }
