@@ -2421,6 +2421,28 @@ class SourceContextMatchQualityTests(unittest.TestCase):
         self.assertIn("لا تعني وحدها وجود تحذير على إجابة السؤال", context)
 
 
+class QuantitativeRetrievalStemGuardTests(unittest.TestCase):
+    def test_verbal_option_word_does_not_trigger_quantitative_knowledge_retrieval(self):
+        text = (
+            "تهاجر الحيتان في ......... كبيرة وخاصة في موسم تكاثرها "
+            "وتقطع ........ طويلة في المحيطات والبحار.\n"
+            "أ) جماعات – عملاً\n"
+            "ب) أفواج – رحلة\n"
+            "ج) أسراب – أسفاراً\n"
+            "د) مجموعة – أزمنة"
+        )
+        self.assertFalse(should_retrieve_quantitative_knowledge(text, []))
+
+    def test_known_verbal_retrieval_candidate_overrides_lexical_number_cue(self):
+        text = "في المدرسة نتعلم ثم نواجه الامتحانات، أما في الحياة فإننا نواجه الامتحانات وبعدها نتعلم الدروس."
+        self.assertFalse(
+            should_retrieve_quantitative_knowledge(
+                text,
+                [{"source_code": "ihab_verbal", "category": "verbal", "subcategory": "reading_comprehension"}],
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 

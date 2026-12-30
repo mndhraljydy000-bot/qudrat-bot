@@ -24,6 +24,18 @@ class QuestionRoutingTests(unittest.TestCase):
         result = classify_question_kind("ماذا نستنتج من النص؟\nأ) الصبر\nب) العلم\nج) العمل")
         self.assertEqual(result["subcategory"], "reading_comprehension")
 
+    def test_classifies_relationship_phrase_as_reading_comprehension(self):
+        text = (
+            "في المدرسة نتعلم ثم نواجه الامتحانات، أما في الحياة فإننا "
+            "نواجه الامتحانات وبعدها نتعلم الدروس.\n"
+            "علاقة (أما في الحياة) بما قبلها:\n"
+            "أ) نتيجة\nب) سبب\nج) تقسيم\nد) جزئية"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "reading_comprehension")
+        self.assertEqual(result["confidence"], "high")
+
     def test_classifies_sentence_completion_from_missing_blank(self):
         result = classify_question_kind("من جدّ وجد، ومن زرع .......\nأ) حصد\nب) نام\nج) سافر")
         self.assertEqual(result["subcategory"], "sentence_completion")

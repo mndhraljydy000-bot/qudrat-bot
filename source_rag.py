@@ -2010,10 +2010,15 @@ def should_retrieve_quantitative_knowledge(
         if source_code in {"einstein", "muaser"} or category == "quantitative":
             return True
 
-    normalized = _normalize_arabic_search_text(query_text)
+    # Use the question stem only. A distractor such as "أزمنة" must not
+    # trigger the quantitative "زمن" cue for a verbal completion question.
+    stem = _source_query_stem(str(query_text or ""))
+    normalized = _normalize_arabic_search_text(stem)
     cues = (
         "احسب", "اوجد", "قارن بين القيمه", "القيمه الاولي", "القيمه الثانيه",
-        "مجموع", "متوسط", "وسيط", "منوال", "احتمال", "مساحه", "محيط",
+        "مجموع", "متوسط", "وسيط", "منوال", "احتمال", "مساحه",
+        "محيط الدائره", "محيط دائره", "محيط المربع", "محيط مربع",
+        "محيط المستطيل", "محيط مستطيل", "محيط المثلث", "محيط مثلث",
         "معادله", "جذر", "زاويه", "نسبه مئويه", "نسبه", "عدد الاعداد",
         "الاعداد الزوجيه", "الاعداد الفرديه", "ناتج", "باقي القسمه",
         "سرعه", "مسافه", "زمن", "مضاعف", "قاسم", "كسر",
@@ -2022,9 +2027,9 @@ def should_retrieve_quantitative_knowledge(
     )
     if any(cue in normalized for cue in cues):
         return True
-    if re.search(r"[ء-ي]\s*=\s*[0-9٠-٩]+\s*[ء-ي]", str(query_text or "")):
+    if re.search(r"[ء-ي]\s*=\s*[0-9٠-٩]+\s*[ء-ي]", stem):
         return True
-    return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", str(query_text or "")))
+    return bool(re.search(r"[0-9٠-٩]+\s*(?:[+\-×÷*/=]|الى|من)", stem))
 
 def _knowledge_topic_guard(query_text: str, item: Dict[str, Any]) -> bool:
     """Reject rules from a neighbouring topic even when generic words overlap."""

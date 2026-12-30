@@ -457,15 +457,20 @@ def ask_gemini(
 
     # Classify the actual question/OCR text, not the instruction wrapper
     # ("النص المستخرج من الصورة...") that is added for Gemini vision prompts.
-    quantitative_response = (
+    quantitative_response = bool(
         not verbal_evidence
-        and question_kind.get("category") == "quantitative"
-    ) or (
-        not verbal_evidence
-        and not is_verbal_analogy_question(classification_text)
+        and question_kind.get("category") != "verbal"
         and (
-            is_quantitative_question(classification_text)
-            or should_retrieve_quantitative_knowledge(classification_text, similar_questions)
+            question_kind.get("category") == "quantitative"
+            or (
+                not is_verbal_analogy_question(classification_text)
+                and (
+                    is_quantitative_question(classification_text)
+                    or should_retrieve_quantitative_knowledge(
+                        classification_text, similar_questions
+                    )
+                )
+            )
         )
     )
     prompt = (
@@ -1365,7 +1370,8 @@ def handle_text(message):
 
         knowledge = (
             search_source_knowledge(supabase, search_text)
-            if not analogy_evidence
+            if question_kind.get("category") != "verbal"
+            and not analogy_evidence
             and should_retrieve_quantitative_knowledge(search_text, similar)
             else []
         )
