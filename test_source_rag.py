@@ -2071,6 +2071,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         )
         self.saved = {
             "id": 71001,
+            "source_code": "muaser",
             "question_text": self.stem,
             "options": ["٣", "٤", "٥", "٦"],
             "stored_answer": "ب",
