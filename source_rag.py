@@ -2625,15 +2625,17 @@ def search_exact_source_questions(
                 for token in _informative_tokens(stem)
                 if re.sub(r"[%_]", "", token)
             ]
-            pattern_tokens = list(dict.fromkeys(
-                informative_tokens[-3:] + normalized_tokens[-3:]
-            ))
+            # Keep each token sequence internally ordered. Do not concatenate
+            # filtered and unfiltered token lists: that can reorder the phrase.
             patterns = []
-            if len(pattern_tokens) >= 2:
-                patterns.append("%" + "%".join(pattern_tokens[-2:]) + "%")
-                patterns.append("%" + "%".join(pattern_tokens) + "%")
-            elif pattern_tokens:
-                patterns.append("%" + pattern_tokens[-1] + "%")
+            if len(informative_tokens) >= 2:
+                patterns.append("%" + "%".join(informative_tokens[-2:]) + "%")
+            if len(normalized_tokens) >= 2:
+                patterns.append("%" + "%".join(normalized_tokens[-2:]) + "%")
+            if len(normalized_tokens) >= 3:
+                patterns.append("%" + "%".join(normalized_tokens[-3:]) + "%")
+            if not patterns and normalized_tokens:
+                patterns.append("%" + normalized_tokens[-1] + "%")
 
             select_fields = (
                 "id,question_text,options,stored_answer,category,subcategory,"
