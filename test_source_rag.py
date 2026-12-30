@@ -23,6 +23,7 @@ from source_rag import (
     search_exact_source_questions,
     resolve_exact_source_answer,
     format_exact_source_answer,
+    guard_exact_source_answer_consistency,
 )
 
 
@@ -122,6 +123,10 @@ class FakeTableQuery:
         self.filters.append(("eq", column, value))
         return self
 
+    def ilike(self, column, value):
+        self.filters.append(("ilike", column, value))
+        return self
+
     def in_(self, column, values):
         self.filters.append(("in", column, list(values)))
         return self
@@ -143,6 +148,20 @@ class FakeTableQuery:
         for operation, column, value in self.filters:
             if operation == "eq":
                 rows = [row for row in rows if row.get(column) == value]
+            elif operation == "ilike":
+                parts = [part for part in value.strip("%").split("%") if part]
+                matched = []
+                for row in rows:
+                    text = str(row.get(column) or "").casefold()
+                    offset = 0
+                    for part in parts:
+                        index = text.find(part.casefold(), offset)
+                        if index < 0:
+                            break
+                        offset = index + len(part)
+                    else:
+                        matched.append(row)
+                rows = matched
             elif operation == "in":
                 rows = [row for row in rows if row.get(column) in value]
             elif operation == "lte":
@@ -2052,6 +2071,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         )
         self.saved = {
             "id": 71001,
+            "source_code": "muaser",
             "question_text": self.stem,
             "options": ["٣", "٤", "٥", "٦"],
             "stored_answer": "ب",
@@ -2133,6 +2153,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
             self.saved,
             id=71002,
             source_page_id=82,
+            section_id=702,
             question_text="الكلمة المختلفة بين الكلمات",
             options=["أ", "ب", "ج", "د"],
             stored_answer="ج",
@@ -2145,13 +2166,98 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         )
         client = FakeTableSupabase(
             rpc_rows=[],
-            tables={"questions": [verbal], "source_pages": [page]},
+            tables={
+                "questions": [verbal],
+                "source_pages": [page],
+                "sections": [{"id": 702, "name": "المفردات", "number": 17}],
+            },
         )
         exact = search_exact_source_questions(client, query)
         self.assertEqual([row["source_code"] for row in exact], ["ihab_verbal"])
+        self.assertEqual(exact[0]["section_name"], "المفردات")
+        self.assertEqual(exact[0]["section_number"], 17)
         resolved = resolve_exact_source_answer(query, exact)
         self.assertEqual(resolved["status"], "supported")
         self.assertEqual(resolved["label"], "ج")
+        self.assertEqual(resolved["section_name"], "المفردات")
+        self.assertEqual(resolved["section_number"], 17)
+
+    def test_exact_lookup_retries_punctuation_spacing_variants(self):
+        verbal = dict(
+            self.saved,
+            id=71005,
+            source_page_id=85,
+            question_text="ما الكلمة المختلفة ؟",
+            options=["علاج", "شفاء", "عقار", "دواء"],
+            stored_answer="شفاء",
+            explanation="الشفاء نتيجة، أما البقية فهي وسائل علاج.",
+            source_file="ihab_verbal.pdf",
+        )
+        page = dict(self.page, id=85, source_code="ihab_verbal", scan_page=24)
+        query = (
+            "ما الكلمة المختلفة؟\n"
+            "أ) علاج\nب) شفاء\nج) عقار\nد) دواء"
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={"questions": [verbal], "source_pages": [page]},
+        )
+        exact = search_exact_source_questions(client, query)
+        self.assertEqual([row["id"] for row in exact], [71005])
+        self.assertTrue(exact[0]["exact_option_set_match"])
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "ب")
+        self.assertEqual(resolved["option_text"], "شفاء")
+
+    def test_exact_answer_guard_maps_model_label_to_current_option_order(self):
+        query = (
+            "احسب قيمة ٢ + ٢\n"
+            "أ) ٦\nب) ٣\nج) ٤\nد) ٥"
+        )
+        result = resolve_exact_source_answer(query, [self.saved])
+        model_answer = (
+            "الإجابة النهائية: ب) ٣\n"
+            "خطوات الحل:\n"
+            "التعليل: ٢ + ٢ = ٤، لذلك النص المطابق هو ٤."
+        )
+        guarded = guard_exact_source_answer_consistency(model_answer, result)
+        self.assertTrue(guarded.startswith("الإجابة الصحيحة: ج) ٤"))
+        self.assertIn("خطوات الحل", guarded)
+        self.assertIn("٢ + ٢ = ٤", guarded)
+        self.assertNotIn("الإجابة النهائية: ب", guarded)
+        self.assertNotIn("ب) ٣", guarded)
+
+    def test_exact_answer_guard_keeps_a_matching_model_choice_and_reason(self):
+        query = (
+            "احسب قيمة ٢ + ٢\n"
+            "أ) ٦\nب) ٣\nج) ٤\nد) ٥"
+        )
+        result = resolve_exact_source_answer(query, [self.saved])
+        model_answer = "ج) ٤\nسبب الاختيار: لأن ٢ + ٢ = ٤."
+        self.assertEqual(
+            guard_exact_source_answer_consistency(model_answer, result),
+            model_answer,
+        )
+
+    def test_exact_answer_guard_supplies_the_source_key_when_model_abstains(self):
+        result = resolve_exact_source_answer(self.query, [self.saved])
+        model_answer = (
+            "الإجابة: غير محسومة؛ لا أستطيع تحديد الخيار.\n"
+            "سبب الاختيار: ناتج الجمع يساوي ٤."
+        )
+        guarded = guard_exact_source_answer_consistency(model_answer, result)
+        self.assertTrue(guarded.startswith("الإجابة الصحيحة: ب) ٤"))
+        self.assertNotIn("غير محسومة", guarded)
+        self.assertIn("سبب الاختيار", guarded)
+
+    def test_exact_answer_guard_adds_source_explanation_when_model_gives_only_answer(self):
+        result = resolve_exact_source_answer(self.query, [self.saved])
+        model_answer = "الإجابة الصحيحة: ب) ٤"
+        guarded = guard_exact_source_answer_consistency(model_answer, result)
+        self.assertIn("الإجابة الصحيحة: ب) ٤", guarded)
+        self.assertIn("شرح المصدر:", guarded)
+        self.assertIn("نجمع ٢ + ٢", guarded)
 
     def test_exact_lookup_handles_open_answer_questions(self):
         open_row = dict(

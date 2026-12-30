@@ -1466,6 +1466,7 @@ def format_verbal_answer_with_database_relations(
             lines.extend(["", f"سبب الاختيار: {explanation}"])
     else:
         lines.append("الإجابة: لم أتمكن من حسم خيار من المعطيات المتاحة.")
+
     return "\n".join(lines)
 
 

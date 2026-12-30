@@ -1874,8 +1874,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
         self.assertIn("search_verbal_analogy_evidence", called)
-        self.assertIn("format_direct_analogy_answer", called)
-        self.assertIn("should_use_direct_analogy_answer", called)
+        self.assertNotIn("format_direct_analogy_answer", called)
+        self.assertNotIn("should_use_direct_analogy_answer", called)
+        self.assertIn("ask_gemini", called)
+        self.assertIn("guard_exact_source_answer_consistency", called)
 
     def test_generation_model_is_pinned_to_flash_lite(self):
         import ast

@@ -261,6 +261,14 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         self.assertTrue(is_quantitative_question("12 + 8 = ؟"))
 
+    def test_ocean_plural_is_not_a_quantitative_perimeter_cue(self):
+        self.assertFalse(
+            is_quantitative_question(
+                "تهاجر الحيتان في جماعات كبيرة وتقطع مسافات طويلة في المحيطات والبحار"
+            )
+        )
+        self.assertTrue(is_quantitative_question("احسب محيط الدائرة إذا كان نصف قطرها ٥ سم"))
+
     def test_photo_instruction_wrapper_does_not_replace_raw_ocr_classification(self):
         ocr_text = "احسب مساحة المثلث"
         wrapped_prompt = (
