@@ -1274,6 +1274,25 @@ def handle_text(message):
             analogy_evidence.get("exact_rows", [])
             if isinstance(analogy_evidence, dict) else []
         )
+        source_review_blocks_analogy = any(
+            isinstance(row, dict) and (
+                bool(row.get("source_review_needs_review"))
+                or bool(str(row.get("source_review_warning") or "").strip())
+            )
+            for row in (
+                list(exact_source_rows or [])
+                + list(similar or [])
+                + list(analogy_exact_rows or [])
+            )
+        )
+        verbal_evidence_for_response = (
+            None if source_review_blocks_analogy else analogy_evidence
+        )
+        verbal_evidence_context_for_response = (
+            None
+            if source_review_blocks_analogy
+            else build_verbal_analogy_context(analogy_evidence)
+        )
         # For verbal questions, use all retrieved rows as candidates for the
         # strict exact resolver. It still requires the normalized full stem and
         # every current option to match, and maps the saved answer by option text.
@@ -1374,8 +1393,8 @@ def handle_text(message):
             user_prompt,
             similar_questions=source_context_rows,
             source_images=source_images,
-            verbal_evidence_context=build_verbal_analogy_context(analogy_evidence),
-            verbal_evidence=analogy_evidence,
+            verbal_evidence_context=verbal_evidence_context_for_response,
+            verbal_evidence=verbal_evidence_for_response,
             question_text_for_classification=search_text,
             question_kind=question_kind,
             same_type_examples=similar,
