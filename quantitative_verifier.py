@@ -298,7 +298,7 @@ def _quantitative_question_stem(text: Any) -> str:
     option_line = re.compile(
         r"^\s*(?:أ|إ|آ|ا|ب|ج|د|هـ|ه|و)\s*[).:：\-]\s*"
     )
-    for raw_line in str(text or "").replace("\\r", "\\n").splitlines():
+    for raw_line in str(text or "").replace("\r", "\n").splitlines():
         line = raw_line.strip()
         if option_line.match(line):
             break
@@ -325,11 +325,11 @@ def is_quantitative_question(text: Any) -> bool:
 
     # Clear arithmetic and algebraic structures take priority, but only in the stem.
     has_numeric_operation = bool(re.search(
-        r"[0-9٠-٩]\\s*(?:[+−\\-×÷*/=])\\s*[0-9٠-٩ء-ي]",
+        r"[0-9٠-٩]\s*(?:[+−\-×÷*/=])\s*[0-9٠-٩ء-ي]",
         stem,
     ))
     has_variable_equality = bool(re.search(
-        r"[ء-يA-Za-z]\\s*=\\s*[0-9٠-٩]+\\s*[ء-يA-Za-z]",
+        r"[ء-يA-Za-z]\s*=\s*[0-9٠-٩]+\s*[ء-يA-Za-z]",
         stem,
     ))
     if has_numeric_operation or has_variable_equality:
