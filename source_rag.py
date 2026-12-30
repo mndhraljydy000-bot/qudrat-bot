@@ -2615,15 +2615,16 @@ def search_exact_source_questions(
         # Retry with a narrow ordered-token ILIKE pattern, then keep only rows whose
         # fully normalized stem is identical. Similar questions remain ineligible.
         if not exact_rows:
+            # Use the source-option normalizer here because it also removes
+            # Arabic punctuation (including ؟) before tokenizing the phrase.
             normalized_tokens = [
                 re.sub(r"[%_]", "", token)
-                for token in _normalize_arabic_search_text(stem).split()
+                for token in _normalize_source_option(stem).split()
                 if re.sub(r"[%_]", "", token)
             ]
             informative_tokens = [
-                re.sub(r"[%_]", "", token)
-                for token in _informative_tokens(stem)
-                if re.sub(r"[%_]", "", token)
+                token for token in normalized_tokens
+                if len(token) > 2 and token not in _RELATION_STOP_WORDS
             ]
             # Keep each token sequence internally ordered. Do not concatenate
             # filtered and unfiltered token lists: that can reorder the phrase.
