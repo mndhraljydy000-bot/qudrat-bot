@@ -77,6 +77,34 @@ class QuestionRoutingTests(unittest.TestCase):
         result = classify_question_kind("ما مرادف كلمة الشجاعة؟\nأ) الجرأة\nب) الخوف")
         self.assertEqual(result["subcategory"], "vocabulary_candidate")
 
+    def test_classifies_parenthesized_meaning_prompt_as_vocabulary(self):
+        result = classify_question_kind(
+            "معنى (تأزم):\\nأ) تعقد\\nب) تفكك"
+        )
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "vocabulary_candidate")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_classifies_word_meaning_prompt_without_space_as_vocabulary(self):
+        result = classify_question_kind(
+            "معنى(تأزم):\\nأ) تعقد\\nب) تفكك"
+        )
+        self.assertEqual(result["subcategory"], "vocabulary_candidate")
+
+    def test_text_anchored_meaning_question_stays_reading_comprehension(self):
+        result = classify_question_kind(
+            "ما معنى (لا تأبى عليك) حسب النص:\\n"
+            "أ) النفور منها\\nب) التقرب منك"
+        )
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "reading_comprehension")
+
+    def test_word_prompt_that_says_it_indicates_meaning_is_vocabulary(self):
+        result = classify_question_kind(
+            "كلمة (تقلبات) تدل على:\\nأ) المفاجأة\\nب) التوقع"
+        )
+        self.assertEqual(result["subcategory"], "vocabulary_candidate")
+
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
         self.assertEqual(result["category"], "quantitative")
