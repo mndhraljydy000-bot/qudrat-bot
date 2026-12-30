@@ -162,6 +162,27 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def ensure_bot_to_bot_mode() -> None:
+    """Enable bot-to-bot communication for this QA sender using its own token."""
+    try:
+        result = telegram_api(
+            "setMySettings",
+            {"can_communicate_with_bots": "true"},
+        )
+        if result is True:
+            print("QA_BOT_TO_BOT_MODE enabled=true")
+        else:
+            print("QA_BOT_TO_BOT_MODE enabled_result_unexpected")
+    except Exception as exc:
+        print(
+            "QA_BOT_TO_BOT_MODE_ERROR "
+            + json.dumps(
+                {"error_type": type(exc).__name__, "error": str(exc)[:200]},
+                ensure_ascii=False,
+            )
+        )
+
+
 def run_configured_batch() -> None:
     global _batch_started, _update_offset
     with _run_lock:
@@ -240,6 +261,7 @@ def health():
 
 
 if __name__ == "__main__":
+    ensure_bot_to_bot_mode()
     if BATCH_ID:
         threading.Thread(
             target=run_configured_batch,
