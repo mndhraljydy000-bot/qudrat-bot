@@ -2211,6 +2211,46 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual(resolved["label"], "ب")
         self.assertEqual(resolved["option_text"], "شفاء")
 
+
+    def test_exact_lookup_normalizes_odd_one_out_instruction_and_still_requires_all_options(self):
+        verbal = dict(
+            self.saved,
+            id=71006,
+            source_page_id=86,
+            question_text="المفردة الشاذة",
+            options=["أ) قتاد", "ب) نيص", "ج) قنفذ", "د) قطن"],
+            stored_answer="قطن",
+            category="verbal",
+            subcategory="odd_one_out",
+            explanation=None,
+            source_file="ihab_verbal.pdf",
+        )
+        page = dict(self.page, id=86, source_code="ihab_verbal", scan_page=53)
+        query = (
+            "اختر المفردة الشاذة:\\n"
+            "أ) قتاد\\n"
+            "ب) نيص\\n"
+            "ج) قنفذ\\n"
+            "د) قطن"
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={"questions": [verbal], "source_pages": [page]},
+        )
+
+        exact = search_exact_source_questions(client, query)
+
+        self.assertEqual([row["id"] for row in exact], [71006])
+        self.assertTrue(exact[0]["exact_stem_match"])
+        self.assertTrue(exact[0]["exact_option_set_match"])
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "د")
+        self.assertEqual(resolved["option_text"], "قطن")
+
+        changed_options = query.replace("د) قطن", "د) صوف")
+        self.assertIsNone(resolve_exact_source_answer(changed_options, exact))
+
     def test_exact_answer_guard_maps_model_label_to_current_option_order(self):
         query = (
             "احسب قيمة ٢ + ٢\n"
@@ -2524,6 +2564,132 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn("صفة الرفق يمكن تنميتها بالتدريب والمحاولة.", context)
         self.assertIn("ملاحظة توضيحية مرتبطة بهذا السؤال", context)
         self.assertIn("ملاحظة جانبية بجانب السؤال الثاني", context)
+
+
+    def test_content_block_highlights_are_attached_to_the_exact_same_page_passage(self):
+        stem = "ما الفكرة التي يؤكدها النص؟"
+        passage_text = "يتناول النص أثر التدريب في اكتساب المهارات وتحسين الأداء."
+        highlight = "يساعد التدريب المنتظم على إتقان المهارات."
+        options = ["التدريب", "الإهمال", "التسرع", "التوقف"]
+        row = question(
+            "ihab_verbal",
+            id=9301,
+            source_page_id=930,
+            passage_id=550,
+            question_text=stem,
+            options=options,
+            category="verbal",
+            subcategory="reading_comprehension",
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 550,
+                    "title": "قطعة التدريب",
+                    "passage_text": passage_text,
+                    "source_page_id": 930,
+                    "display_order": 1,
+                }],
+                "source_pages": [{
+                    "id": 930,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": options,
+                        }],
+                    },
+                    "content_blocks": {
+                        "page_notes": [],
+                        "passages": [{
+                            "text": passage_text,
+                            "highlighted_sentences": [highlight],
+                        }],
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_text"], passage_text)
+        self.assertEqual(attached["passage_highlights"], [highlight])
+        context = build_source_context([attached])
+        self.assertIn(highlight, context)
+        self.assertIn("جمل معلّمة في نص القطعة بالمصدر", context)
+
+    def test_content_block_highlights_never_cross_linked_passage_boundaries(self):
+        stem = "ما الفكرة التي يؤكدها النص؟"
+        first_text = "النص الأول يتحدث عن الزراعة والمحاصيل."
+        second_text = "النص الثاني يتحدث عن التدريب واكتساب المهارات."
+        first_highlight = "تبدأ الزراعة بإعداد التربة."
+        second_highlight = "يساعد التدريب المنتظم على إتقان المهارات."
+        options = ["التدريب", "الإهمال", "التسرع", "التوقف"]
+        row = question(
+            "ihab_verbal",
+            id=9302,
+            source_page_id=931,
+            passage_id=551,
+            question_text=stem,
+            options=options,
+            category="verbal",
+            subcategory="reading_comprehension",
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [
+                    {
+                        "id": 550,
+                        "title": "قطعة الزراعة",
+                        "passage_text": first_text,
+                        "source_page_id": 931,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 551,
+                        "title": "قطعة التدريب",
+                        "passage_text": second_text,
+                        "source_page_id": 931,
+                        "display_order": 2,
+                    },
+                ],
+                "source_pages": [{
+                    "id": 931,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": options,
+                            "passage_id": 551,
+                        }],
+                    },
+                    "content_blocks": {
+                        "page_notes": [],
+                        "passages": [
+                            {
+                                "text": first_text,
+                                "highlighted_sentences": [first_highlight],
+                            },
+                            {
+                                "text": second_text,
+                                "highlighted_sentences": [second_highlight],
+                            },
+                        ],
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_id"], 551)
+        self.assertEqual(attached["passage_text"], second_text)
+        self.assertEqual(attached["passage_highlights"], [second_highlight])
+        self.assertNotIn(first_highlight, attached["passage_highlights"])
 
     def test_question_review_note_marked_needs_review_blocks_direct_answer(self):
         stem = "العدل : الميزان العلاقة: يمثله"
