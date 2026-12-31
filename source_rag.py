@@ -1413,6 +1413,13 @@ def _content_block_passages_for_question(
     if not linked_text and len(selected_raw_passages or []) == 1:
         linked_text = str((selected_raw_passages or [])[0].get("text") or "").strip()
     if not linked_text:
+        # Some source pages have one structured content-block passage but no
+        # corresponding row in the passages table. A sole block is unambiguous;
+        # pages with multiple blocks still require an explicit text match above.
+        if len(raw_records) == 1 and isinstance(raw_records[0], dict):
+            only_record = dict(raw_records[0])
+            only_text = str(only_record.get("text") or only_record.get("passage_text") or "").strip()
+            return [only_record] if only_text else []
         return []
 
     target = _normalize_arabic_search_text(linked_text)
