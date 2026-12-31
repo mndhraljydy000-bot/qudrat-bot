@@ -2812,6 +2812,78 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn("زلزال تشيلي عام", context)
         self.assertIn("زلزال كمتشكة", context)
 
+    def test_explicit_two_paragraph_stem_does_not_require_subcategory_to_recover_passages(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            id=3606,
+            source_page_id=328,
+            scan_page=6,
+            section_id=264,
+            question_text="يفهم من الفقرتين (1) و (2) أن عدد ضحايا الزلزال يرتبط:",
+            options=["بقوة الزلزال", "بتاريخ وقوعه", "بنوع المكان", "بتعدد حدوثه"],
+            category="verbal",
+            subcategory=None,
+            passage_text=None,
+            needs_image=False,
+        )
+        paragraph_one = (
+            "الزلازل ::\n"
+            "(١) زلزال ألاسكا عام ١٩٦٤ وصلت قوته إلى ٩,٢ درجات."
+        )
+        paragraph_two = "(2) زلزال كمتشكة بلغت قوته تسع درجات ولم يسفر عن خسائر في الأرواح."
+        client = FakeTableSupabase(
+            [],
+            {
+                "sections": [{"id": 264, "name": "الزلازل والسكري", "number": 1}],
+                "source_pages": [
+                    {
+                        "id": 326,
+                        "source_code": "ihab_verbal",
+                        "scan_page": 4,
+                        "page_type": "section_header",
+                        "raw_extraction": {"section": {"name": "الزلازل والسكري", "number": 1}},
+                    },
+                    {
+                        "id": 327,
+                        "source_code": "ihab_verbal",
+                        "scan_page": 5,
+                        "page_type": "questions",
+                        "raw_extraction": {},
+                        "content_blocks": {},
+                    },
+                    {
+                        "id": 328,
+                        "source_code": "ihab_verbal",
+                        "scan_page": 6,
+                        "page_type": "questions",
+                        "raw_extraction": {},
+                        "content_blocks": {},
+                    },
+                ],
+                "passages": [
+                    {"id": 1, "title": "الزلازل", "passage_text": paragraph_one,
+                     "source_page_id": 327, "display_order": 1},
+                    {"id": 2, "title": "الزلازل", "passage_text": paragraph_two,
+                     "source_page_id": 328, "display_order": 1},
+                ],
+            },
+        )
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]):
+            _attach_missing_verbal_section_passages(
+                client, row["question_text"], [row], 8
+            )
+
+        self.assertEqual(
+            [item["paragraph_number"] for item in row["related_passage_segments"]],
+            [1, 2],
+        )
+        combined = " ".join(item["passage_text"] for item in row["related_passage_segments"])
+        self.assertIn("٩,٢ درجات", combined)
+        self.assertIn("زلزال كمتشكة", combined)
+
     def test_two_paragraph_question_recovers_both_passages_when_question_row_has_no_passage_text_or_section_name(self):
         from source_rag import _attach_missing_verbal_section_passages
 
