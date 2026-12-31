@@ -3515,6 +3515,27 @@ def _source_option_texts(options: Any, *, min_count: int = 2) -> List[str]:
     return values
 
 
+def _saved_answer_text_matches_multiple_options(row: Dict[str, Any]) -> bool:
+    """Detect an answer stored as text that is duplicated across source choices."""
+    answer = str(row.get("stored_answer") or "").strip()
+    if not answer:
+        return False
+    # Do not treat an explicit choice label as an answer-text ambiguity.
+    normalized_label = answer.strip().strip("()[]").rstrip(").:：،-–—").strip()
+    normalized_label = normalized_label.upper() if normalized_label.isascii() else normalized_label
+    if normalized_label in _OPTION_LABEL_INDEX or normalized_label in {"إ", "آ", "ا", "ه"}:
+        return False
+
+    option_texts = _source_option_texts(row.get("options"))
+    answer_key = _normalize_source_option(_strip_option_label(answer))
+    if not answer_key or not option_texts:
+        return False
+    return sum(
+        _normalize_source_option(option) == answer_key
+        for option in option_texts
+    ) > 1
+
+
 def _resolve_saved_option_answer(
     row: Dict[str, Any], *, allow_partial: bool = False
 ) -> Optional[str]:
@@ -4296,6 +4317,7 @@ def resolve_exact_source_answer(
     incomplete_candidates = []
     image_required_candidates = []
     review_required_candidates = []
+    ambiguous_answer_candidates = []
     for row in retrieved_rows or []:
         if not isinstance(row, dict):
             continue
@@ -4386,6 +4408,8 @@ def resolve_exact_source_answer(
         if query_options:
             answer_text = _resolve_saved_option_answer(row)
             if not answer_text:
+                if _saved_answer_text_matches_multiple_options(row):
+                    ambiguous_answer_candidates.append(row)
                 continue
             current_labels = [
                 label for label, option_text in query_options
@@ -4418,6 +4442,18 @@ def resolve_exact_source_answer(
                 for row in review_required_candidates
                 if str(row.get("source_review_warning") or "").strip()
             ],
+        }
+
+    if ambiguous_answer_candidates:
+        return {
+            "status": "conflict",
+            "record_ids": [
+                row.get("id") for row in ambiguous_answer_candidates
+            ],
+            "ambiguous_answer_record_ids": [
+                row.get("id") for row in ambiguous_answer_candidates
+            ],
+            "ambiguity_reason": "stored_answer_text_matches_multiple_options",
         }
 
     if not candidates:
@@ -4652,6 +4688,11 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
             "لذلك لم أعتمد إجابته أو أخمّن الجزء الناقص."
         )
     if status == "conflict":
+        if result.get("ambiguity_reason") == "stored_answer_text_matches_multiple_options":
+            return (
+                "وجدت سجلًا مطابقًا، لكن نص الإجابة المحفوظة يتكرر في أكثر من خيار؛ "
+                "لا يحدد المصدر أي موضع هو الصحيح، لذلك لن أختار حرفًا بالتخمين."
+            )
         return (
             "وجدت سجلات مطابقة للسؤال والخيارات، لكن الإجابات المحفوظة بينها متعارضة؛ "
             "لن أختار إجابة بالتخمين."
