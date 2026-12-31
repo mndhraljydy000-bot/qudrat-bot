@@ -40,6 +40,41 @@ class QuestionRoutingTests(unittest.TestCase):
         result = classify_question_kind("من جدّ وجد، ومن زرع .......\nأ) حصد\nب) نام\nج) سافر")
         self.assertEqual(result["subcategory"], "sentence_completion")
 
+    def test_classifies_remainder_synonym_and_category_prompts_as_odd_one_out(self):
+        examples = [
+            (
+                "الباقي ترادف\\n"
+                "أ) حماقة\\nب) فظاظة\\nج) قسوة\\nد) غلظة"
+            ),
+            (
+                "الباقي دول عربية\\n"
+                "أ) تركيا\\nب) فلسطين\\nج) العراق\\nد) الأردن"
+            ),
+            (
+                "الباقي أعمال أدبية قصة\\n"
+                "أ) مقال\\nب) صحيفة\\nج) رواية"
+            ),
+        ]
+        for text in examples:
+            with self.subTest(text=text):
+                result = classify_question_kind(text)
+                self.assertEqual(result["category"], "verbal")
+                self.assertEqual(result["subcategory"], "odd_one_out")
+                self.assertEqual(result["confidence"], "high")
+
+    def test_remainder_wording_does_not_override_reading_or_bare_remaining_percentage(self):
+        reading = classify_question_kind(
+            "ما معنى نسبة ٣٠٪ الباقية في النص؟\\n"
+            "أ) نسبة ذائبة\\nب) نسبة سلبية\\nج) نسبة مهمة"
+        )
+        self.assertEqual(reading["subcategory"], "reading_comprehension")
+
+        percentage = classify_question_kind(
+            "نسبة ٣٠٪ الباقية:\\n"
+            "أ) ذائبة\\nب) إيجابية\\nج) سلبية"
+        )
+        self.assertNotEqual(percentage["subcategory"], "odd_one_out")
+
     def test_classifies_odd_one_out_from_explicit_instruction(self):
         result = classify_question_kind("اختر المفردة الشاذة:\nأ) كريم\nب) سخي\nج) جواد\nد) شجاع")
         self.assertEqual(result["subcategory"], "odd_one_out")
