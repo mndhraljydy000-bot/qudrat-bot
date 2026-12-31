@@ -2766,7 +2766,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "section_number": 1,
             "passage_title": "قطعة الزلازل",
             "passage_text": (
-                "قطعة سابقة لا تخص السؤال.\\n\\nالزلازل ::\\n"
+                "قطعة سابقة لا تخص السؤال.\n\nالزلازل ::\n"
                 "(١) زلزال تشيلي عام (١٩٦٠) قتل ألفي شخص، "
                 "ثم انتقلت هزاته إلى أماكن أخرى وأوقعت خسائر مختلفة."
             ),
@@ -2790,7 +2790,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         ) as search:
             attached_rows = _attach_missing_verbal_section_passages(
                 object(),
-                row["question_text"] + "\\nأ) بقوة الزلزال",
+                row["question_text"] + "\nأ) بقوة الزلزال",
                 [row],
                 8,
             )
