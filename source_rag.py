@@ -839,7 +839,7 @@ def _question_referenced_paragraph_numbers(question_text: Any) -> List[int]:
             continue
         if 1 <= number <= 20 and number not in numbers:
             numbers.append(number)
-    return numbers if len(numbers) >= 2 else []
+    return numbers
 
 
 def _numbered_paragraph_markers(text: Any) -> List[Tuple[int, int, int]]:
@@ -1180,6 +1180,13 @@ def _attach_referenced_verbal_paragraphs(
             continue
 
         current_text = str(row.get("passage_text") or "")
+        if len(requested) == 1 and not current_text.strip():
+            # Preserve the established fail-closed rule for a bare single
+            # paragraph reference when no current passage text exists.
+            # Single-reference recovery is enabled only when a non-empty
+            # current passage is present but lacks the explicitly requested
+            # paragraph.
+            continue
         present = {
             number for number, _, _ in _numbered_paragraph_markers(current_text)
         }
@@ -1232,6 +1239,20 @@ def _attach_referenced_verbal_paragraphs(
                     passage.get("passage_text"),
                     paragraph_number,
                 )
+                if not excerpt:
+                    # Some Ihab page aggregates identify an independent piece
+                    # by an explicit heading ("قطعة السدود") but do not number
+                    # the paragraph in OCR. Select only a uniquely relevant
+                    # embedded piece using the active student wording. Ordinary
+                    # unheaded prose and weak/tied matches remain rejected.
+                    active_question = dict(row)
+                    active_question["question_text"] = query_text
+                    selection = _select_aggregate_verbal_passage_segment(
+                        active_question,
+                        passage.get("passage_text"),
+                    )
+                    if selection and not selection.get("ambiguous"):
+                        excerpt = selection.get("text")
                 if not excerpt:
                     continue
                 try:
@@ -1339,12 +1360,27 @@ def _attach_missing_verbal_section_passages(
         if (
             isinstance(row, dict)
             and row.get("source_code") == "ihab_verbal"
-            and len(requested_paragraphs) >= 2
+            and bool(requested_paragraphs)
+            and (
+                len(requested_paragraphs) >= 2
+                or (
+                    bool(row.get("passage_text"))
+                    and any(
+                        number not in {
+                            marker_number
+                            for marker_number, _, _ in _numbered_paragraph_markers(
+                                row.get("passage_text")
+                            )
+                        }
+                        for number in requested_paragraphs
+                    )
+                )
+            )
         )
     ]
     if referenced_paragraph_targets:
         print(
-            "Verbal multi-paragraph retrieval gate: "
+            "Verbal referenced-paragraph retrieval gate: "
             f"targets={len(referenced_paragraph_targets)}, "
             "questions="
             + str([
@@ -2015,7 +2051,7 @@ def _split_aggregate_verbal_passage_segments(passage_text: Any) -> List[str]:
     # without such a marker remain untouched.
     has_embedded_heading = bool(
         re.search(
-            r"(?m)^\s*(?:قطعة\s+[^:\n]{2,}|[^:\n]{2,60})\s*:{2,}\s*$",
+            r"(?m)^\s*(?:قطعة\s+[^:\n]{2,}(?:\s*:{2,})?|[^:\n]{2,60}\s*:{2,})\s*$",
             text,
         )
         or re.search(r"(?m)^\s*[ـ\-]{5,}\s*نص\s+آخر\s*[ـ\-]{5,}\s*$", text)
