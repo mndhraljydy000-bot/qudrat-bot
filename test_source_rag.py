@@ -2403,6 +2403,15 @@ class FullCorpusExactLookupTests(unittest.TestCase):
             for label, option in zip(("أ", "ب", "ج", "د"), options)
         )
         self.assertFalse(_source_question_stems_match(saved_stem, saved_stem))
+        # Even one exact overlap is not enough when the active prompt itself
+        # contains multiple alternative phrasings.
+        one_matching_alternative = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+            "// صيغة بديلة أخرى غير واردة في السجل"
+        )
+        self.assertFalse(
+            _source_question_stems_match(saved_stem, one_matching_alternative)
+        )
         ambiguous = search_exact_source_questions(client, both_alternatives)
         self.assertEqual(ambiguous, [])
 
