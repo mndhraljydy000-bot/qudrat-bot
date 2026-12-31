@@ -4063,6 +4063,170 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertNotIn("related_passage_segments", row)
 
+    def test_exact_option_match_selects_unique_relevant_adjacent_reading_passage(self):
+        from source_rag import _attach_unlinked_reading_passage_overrides, build_source_context
+
+        query = (
+            "يفهم من النص أن :\\n"
+            "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\\n"
+            "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\\n"
+            "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\\n"
+            "د) بوتوكس التجميل يقلل من التجاعيد"
+        )
+        row = {
+            "id": 5732,
+            "source_code": "ihab_verbal",
+            "source_page_id": 824,
+            "scan_page": 502,
+            "section_id": 432,
+            "section_name": "قسم اللفظي",
+            "section_number": 169,
+            "subcategory": "reading_comprehension",
+            "question_text": "١١. أي الآتي صحيح وفقا للنص ؟ / /يفهم من النص أن :",
+            "options": [
+                "البوتوكس التجميلي أقدم من البوتوكس العلاجي",
+                "البوتوكس العلاجي أقدم من البوتوكس التجميلي",
+                "البوتوكس العادي لا يستخدم إلا في علاج العين",
+                "بوتوكس التجميل يقلل من التجاعيد",
+            ],
+            "stored_answer": "د",
+            "passage_id": None,
+            "passage_text": (
+                "القمر الصناعي هو جهاز يدور حول الأرض، وتعمل المحطة الفضائية "
+                "على استقبال رواد الفضاء وإجراء التجارب العلمية."
+            ),
+            "passage_title": None,
+            "exact_stem_match": True,
+            "exact_option_set_match": True,
+            "incomplete": False,
+        }
+        nearby = [{
+            "id": 297,
+            "passage_id": 297,
+            "source_code": "ihab_verbal",
+            "source_page_id": 823,
+            "scan_page": 501,
+            "section_id": 432,
+            "section_name": "قسم اللفظي",
+            "section_number": 169,
+            "passage_title": "قطعة البوتكس ( نص مشابه )",
+            "passage_text": (
+                "البوتوكس مادة تستخلص من بكتيريا، وتنقسم إلى البوتوكس العلاجي "
+                "والبوتوكس التجميلي. ويساعد البوتوكس التجميلي في شد تجاعيد الوجه "
+                "وتقليل ظهور التجاعيد حول العين."
+            ),
+        }, {
+            "id": 298,
+            "passage_id": 298,
+            "source_code": "ihab_verbal",
+            "source_page_id": 824,
+            "scan_page": 502,
+            "section_id": 432,
+            "section_name": "قسم اللفظي",
+            "section_number": 169,
+            "passage_title": None,
+            "passage_text": row["passage_text"],
+        }]
+
+        with patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=nearby,
+        ):
+            _attach_unlinked_reading_passage_overrides(object(), query, [row])
+
+        override = row.get("source_passage_context_override")
+        self.assertIsNotNone(override)
+        self.assertEqual(override["passage_id"], 297)
+        self.assertEqual(override["scan_page"], 501)
+        self.assertIn("البوتوكس التجميلي", override["passage_text"])
+        context = build_source_context([row])
+        self.assertIn("قطعة البوتكس", context)
+        self.assertIn("البوتوكس التجميلي", context)
+        self.assertNotIn("القمر الصناعي", context)
+        self.assertIn("صفحة المسح رقم 501", context)
+
+    def test_adjacent_reading_passage_override_rejects_tied_candidates(self):
+        from source_rag import _attach_unlinked_reading_passage_overrides
+
+        query = (
+            "يفهم من النص أن :\\n"
+            "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\\n"
+            "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\\n"
+            "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\\n"
+            "د) بوتوكس التجميل يقلل من التجاعيد"
+        )
+        row = {
+            "id": 5732,
+            "source_code": "ihab_verbal",
+            "source_page_id": 824,
+            "scan_page": 502,
+            "section_id": 432,
+            "section_name": "قسم اللفظي",
+            "section_number": 169,
+            "subcategory": "reading_comprehension",
+            "question_text": "يفهم من النص أن :",
+            "options": ["البوتوكس", "التجميلي", "العلاجي", "التجاعيد"],
+            "passage_id": None,
+            "passage_text": "القمر الصناعي والمحطة الفضائية ورواد الفضاء.",
+            "exact_option_set_match": True,
+            "incomplete": False,
+        }
+        first = {
+            "id": 297,
+            "passage_id": 297,
+            "source_code": "ihab_verbal",
+            "source_page_id": 823,
+            "scan_page": 501,
+            "section_id": 432,
+            "section_name": "قسم اللفظي",
+            "section_number": 169,
+            "passage_title": "قطعة البوتكس",
+            "passage_text": (
+                "البوتوكس التجميلي والعلاجي يعالجان التجاعيد حول العين. "
+                "البوتوكس يساعد على شد تجاعيد الوجه."
+            ),
+        }
+        second = {
+            **first,
+            "id": 296,
+            "passage_id": 296,
+            "source_page_id": 822,
+            "scan_page": 500,
+            "passage_title": "قطعة أخرى عن البوتكس",
+            "passage_text": (
+                "البوتوكس التجميلي والعلاجي يعالجان التجاعيد حول العين. "
+                "البوتوكس يساعد على شد تجاعيد الوجه."
+            ),
+        }
+        with patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[first, second],
+        ):
+            _attach_unlinked_reading_passage_overrides(object(), query, [row])
+        self.assertNotIn("source_passage_context_override", row)
+
+    def test_adjacent_reading_passage_override_requires_exact_option_set(self):
+        from source_rag import _attach_unlinked_reading_passage_overrides
+
+        row = {
+            "id": 5732,
+            "source_code": "ihab_verbal",
+            "scan_page": 502,
+            "section_id": 432,
+            "subcategory": "reading_comprehension",
+            "passage_id": None,
+            "passage_text": "القمر الصناعي والمحطة الفضائية.",
+            "exact_option_set_match": False,
+        }
+        with patch("source_rag._nearby_verbal_passage_candidates") as nearby:
+            _attach_unlinked_reading_passage_overrides(
+                object(),
+                "يفهم من النص أن ؟\\nأ) البوتوكس\\nب) التجميلي\\nج) العلاج\\nد) العين",
+                [row],
+            )
+        nearby.assert_not_called()
+        self.assertNotIn("source_passage_context_override", row)
+
     def test_unlabelled_analogy_with_relation_suffix_is_inferred(self):
         from source_rag import _infer_verbal_subcategory
 
