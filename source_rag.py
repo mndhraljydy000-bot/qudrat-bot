@@ -2319,7 +2319,7 @@ def _infer_verbal_subcategory(question_text: Any, options: Any) -> Optional[str]
 
     # A leading "الباقي ..." stem means the listed choices share a property
     # except for one. Keep this after reading cues so passage questions win.
-    if len(raw_options) >= 3 and re.match(r"^الباقي\\s+\\S+", question):
+    if len(raw_options) >= 3 and re.match(r"^الباقي\s+\S+", question):
         return "odd_one_out"
 
     # Some source rows place the relation label after the pair itself:
