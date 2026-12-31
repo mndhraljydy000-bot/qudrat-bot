@@ -37,6 +37,9 @@ def _normalize_question_digits(value: Any) -> str:
 def _question_marker(line: str) -> tuple[int, str] | None:
     """Recognize a numbered-question heading, including OCR-wrapped Arabic labels."""
     value = _normalize_question_digits(line).strip()
+    # OCR may wrap headings in Markdown emphasis markers.
+    value = re.sub(r"^(?:(?:\*{1,2}|_{1,2})\s*)+", "", value)
+    value = re.sub(r"(?:\s*(?:\*{1,2}|_{1,2}))+$", "", value)
     value = value.strip(" \t\u200e\u200f([{（«‹【")
     value = re.sub(r"[)\]}）»›】]+$", "", value).strip()
     if not value:
@@ -91,15 +94,40 @@ def split_numbered_question_blocks(value: Any) -> list[dict[str, Any]]:
     for position, (line_index, number, inline_text) in enumerate(markers):
         end = markers[position + 1][0] if position + 1 < len(markers) else len(lines)
         body_lines = ([inline_text] if inline_text else []) + lines[line_index + 1:end]
-        blocks.append(
-            {
-                "number": number,
-                "text": "\n".join(body_lines).strip(),
-                "start_line": line_index,
-                "end_line": end,
-            }
-        )
+        block = {
+            "number": number,
+            "text": "\n".join(body_lines).strip(),
+            "start_line": line_index,
+            "end_line": end,
+        }
+        if blocks and blocks[-1]["number"] == number:
+            previous_text = str(blocks[-1].get("text") or "")
+            current_text = str(block.get("text") or "")
+            if _question_block_contains_only_metadata(previous_text):
+                blocks[-1]["text"] = current_text
+                blocks[-1]["end_line"] = end
+                continue
+            if _question_block_contains_only_metadata(current_text):
+                blocks[-1]["end_line"] = end
+                continue
+        blocks.append(block)
     return blocks
+
+
+def _question_block_contains_only_metadata(value: Any) -> bool:
+    """Treat empty OCR fragments and score/instruction lines as duplicate-marker noise."""
+    for line in str(value or "").splitlines():
+        candidate = re.sub(r"^[\s•○◯●]+", "", line).strip()
+        if not candidate:
+            continue
+        if re.match(
+            r"^(?:الدرجات?\s*[:：]|اختر\s+(?:إ|ا)?جابة(?:\s+واحدة)?\b)",
+            candidate,
+            flags=re.IGNORECASE,
+        ):
+            continue
+        return False
+    return True
 
 
 def _is_negated_question_reference(value: str, match_start: int) -> bool:
@@ -216,7 +244,14 @@ def select_photo_question_text(ocr_text: Any, instruction: Any = "") -> dict[str
             "visible_numbers": visible_numbers,
             "selected_numbers": visible_numbers,
             "missing_numbers": [],
-            "question_blocks": [{"number": block["number"], "text": block["text"]} for block in blocks],
+            "question_blocks": [
+                {
+                    "number": block["number"],
+                    "text": block["text"],
+                    "context": _numbered_question_context(lines, block["start_line"]),
+                }
+                for block in blocks
+            ],
         }
 
     if requested:
@@ -244,7 +279,14 @@ def select_photo_question_text(ocr_text: Any, instruction: Any = "") -> dict[str
             "visible_numbers": visible_numbers,
             "selected_numbers": requested,
             "missing_numbers": [],
-            "question_blocks": [{"number": block["number"], "text": block["text"]} for block in selected_blocks],
+            "question_blocks": [
+                {
+                    "number": block["number"],
+                    "text": block["text"],
+                    "context": _numbered_question_context(lines, block["start_line"]),
+                }
+                for block in selected_blocks
+            ],
         }
 
     if len(blocks) > 1:
@@ -254,7 +296,14 @@ def select_photo_question_text(ocr_text: Any, instruction: Any = "") -> dict[str
             "visible_numbers": visible_numbers,
             "selected_numbers": [],
             "missing_numbers": [],
-            "question_blocks": [{"number": block["number"], "text": block["text"]} for block in blocks],
+            "question_blocks": [
+                {
+                    "number": block["number"],
+                    "text": block["text"],
+                    "context": _numbered_question_context(lines, block["start_line"]),
+                }
+                for block in blocks
+            ],
         }
 
     return {
