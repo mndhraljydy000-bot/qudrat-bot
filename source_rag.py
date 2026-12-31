@@ -2807,11 +2807,22 @@ def search_exact_source_questions(
 
         exact_rows = matching_exact_stems(raw_rows)
 
-        # Equality lookup can miss visually identical Arabic stems when a source
-        # has a space before punctuation (for example "المختلفة ؟" vs "المختلفة؟").
-        # Retry with a narrow ordered-token ILIKE pattern, then keep only rows whose
-        # fully normalized stem is identical. Similar questions remain ineligible.
-        if not exact_rows:
+        def has_matching_option_set(rows: List[Dict[str, Any]]) -> bool:
+            if not query_options:
+                return bool(rows)
+            return any(
+                sorted(
+                    _normalize_source_option(text)
+                    for text in _source_option_texts(row.get("options"))
+                ) == query_option_keys
+                for row in rows
+            )
+
+        # A generic source heading may carry a wrapper word such as "اختر".
+        # The exact equality query can then find a sibling question with the
+        # same heading but different choices. Retry the ordered-token lookup
+        # when none of those exact-heading rows has the student's full choice set.
+        if not exact_rows or not has_matching_option_set(exact_rows):
             # Use the source-option normalizer here because it also removes
             # Arabic punctuation (including ؟) before tokenizing the phrase.
             normalized_tokens = [
@@ -2849,10 +2860,14 @@ def search_exact_source_questions(
                     .limit(safe_count)
                     .execute()
                 )
-                exact_rows = matching_exact_stems(
+                tolerant_rows = matching_exact_stems(
                     getattr(tolerant_response, "data", None)
                 )
-                if exact_rows:
+                if tolerant_rows:
+                    rows_by_id = {row["id"]: row for row in exact_rows}
+                    rows_by_id.update({row["id"]: row for row in tolerant_rows})
+                    exact_rows = list(rows_by_id.values())
+                if has_matching_option_set(exact_rows):
                     break
         for row in exact_rows:
             source_options = _source_option_texts(row.get("options"))
