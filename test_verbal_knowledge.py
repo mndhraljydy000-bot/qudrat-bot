@@ -15,6 +15,9 @@ from verbal_knowledge import (
     direct_analogy_unresolved_reason,
     direct_analogy_source_diagnostics,
     verbal_answer_consistency_diagnostics,
+    _resolved_stored_answer,
+    _parse_pair_line,
+    _pair_matches_with_ocr_tolerance,
 )
 
 
@@ -932,6 +935,63 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         self.assertIn("الإجابة: ج) النور : الضياء", formatted)
         self.assertNotIn("غير محسومة", formatted)
+
+    def test_direct_analogy_maps_unlabelled_source_answer_to_labelled_saved_option(self):
+        query = (
+            "شجر : صمغ\n"
+            "أ) حوت : عنبر\n"
+            "ب) كأس : ماء\n"
+            "ج) سيارة : وقود\n"
+            "د) مطر : غيمة"
+        )
+        pairs = parse_analogy_pairs(query)
+        source = row(
+            3797,
+            "شجر : صمغ",
+            [
+                "أ) حوت : عنبر",
+                "ب) كأس : ماء",
+                "ج) سيارة : وقود",
+                "د) مطر : غيمة",
+            ],
+            "حوت : عنبر",
+            "العلاقة: نستخرج منه",
+        )
+        resolved_answer = _resolved_stored_answer(source)
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            ["شجر : صمغ", "حوت : عنبر", "كأس : ماء", "سيارة : وقود", "مطر : غيمة"],
+        )
+        self.assertEqual(resolved_answer, "أ) حوت : عنبر")
+        self.assertTrue(
+            _pair_matches_with_ocr_tolerance(
+                pairs[1], _parse_pair_line(resolved_answer)
+            )
+        )
+        match_indexes = [
+            index for index, option in enumerate(pairs[1:])
+            if _pair_matches_with_ocr_tolerance(
+                option, _parse_pair_line(resolved_answer)
+            )
+        ]
+        self.assertEqual(match_indexes, [0])
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [source],
+            "option_relation_evidence": [],
+        }
+
+        diagnostics = direct_analogy_source_diagnostics(evidence)
+        decision = build_direct_analogy_decision(evidence)
+
+        self.assertEqual(diagnostics["resolved_answers"], 1)
+        self.assertEqual(diagnostics["parsed_answers"], 1)
+        self.assertEqual(diagnostics["mapped_answers"], 1)
+        self.assertEqual(diagnostics["row_match_indexes"], [{"id": 3797, "indexes": [0]}])
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        self.assertEqual(decision["option"]["display"], "حوت : عنبر")
 
     def test_source_answer_variant_can_resolve_from_one_exact_complete_record(self):
         pairs = parse_analogy_pairs(

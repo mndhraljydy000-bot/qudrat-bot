@@ -335,21 +335,39 @@ def _resolved_stored_answer(row: Dict[str, Any]) -> Optional[str]:
         return None
 
     normalized_answer = normalize_phrase(answer)
+    answer_pair = _parse_pair_line(answer)
     plain_options = []
     for option in options:
         if isinstance(option, dict):
             option_text = str(option.get("text") or option.get("value") or "").strip()
             option_label = str(option.get("label") or "").strip()
-            if option_text and option_label and normalize_phrase(option_label) == normalized_answer:
-                return option_text
-            if option_text and normalize_phrase(option_text) == normalized_answer:
-                return option_text
-            if option_text:
-                plain_options.append(option_text)
         elif option is not None:
             option_text = str(option).strip()
-            if normalize_phrase(option_text) == normalized_answer:
+            option_label = ""
+        else:
+            continue
+
+        if option_text and option_label and normalize_phrase(option_label) == normalized_answer:
+            return option_text
+        if option_text and normalize_phrase(option_text) == normalized_answer:
+            return option_text
+        if option_text:
+            unlabelled_option_text = _OPTION_LABEL_RE.sub("", option_text, count=1).strip()
+            if normalize_phrase(unlabelled_option_text) == normalized_answer:
                 return option_text
+
+        # Ihab stores analogy answers as an unlabelled pair, while its saved
+        # choices often include their visible labels ("أ) ..."). Compare the
+        # parsed pair content so the label does not prevent an exact source match.
+        option_pair = _parse_pair_line(option_text) if option_text else None
+        if (
+            answer_pair
+            and option_pair
+            and _pair_matches_with_ocr_tolerance(option_pair, answer_pair)
+        ):
+            return option_text
+
+        if option_text:
             plain_options.append(option_text)
 
     # Some old imports store just the letter while options are plain strings.
