@@ -2317,6 +2317,11 @@ def _infer_verbal_subcategory(question_text: Any, options: Any) -> Optional[str]
     )) or re.search(r"(?:\.{3,}|…{2,}|_{2,}|ـ{3,})", raw_question):
         return "sentence_completion"
 
+    # A leading "الباقي ..." stem means the listed choices share a property
+    # except for one. Keep this after reading cues so passage questions win.
+    if len(raw_options) >= 3 and re.match(r"^الباقي\s+\S+", question):
+        return "odd_one_out"
+
     # Some source rows place the relation label after the pair itself:
     # "نحلة : حشرة العلاقة : من أنواع". Strip only that explicit suffix.
     stem_candidate = re.split(

@@ -105,6 +105,23 @@ def _labelled_options(text: str) -> List[str]:
     return options
 
 
+
+def _is_explicit_remainder_question(text: Any) -> bool:
+    """Recognize 'الباقي ...' only as a leading odd-one-out instruction."""
+    lines = str(text or "").replace("\r", "\n").splitlines()
+    stem_lines = []
+    for line in lines:
+        if _OPTION_LINE_RE.match(line.strip()):
+            break
+        if line.strip():
+            stem_lines.append(line.strip())
+    if len(_labelled_options(text)) < 3:
+        return False
+    stem = _normalize(" ".join(stem_lines))
+    return bool(re.match(r"^الباقي\s+\S+", stem))
+
+
+
 def _is_contextual_error_from_options(text: str) -> bool:
     options = _labelled_options(text)
     if len(options) < 3:
@@ -279,7 +296,7 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
             "reason": "reading_comprehension_cue",
         }
 
-    if _contains_any(normalized, _ODD_ONE_OUT_MARKERS):
+    if _contains_any(normalized, _ODD_ONE_OUT_MARKERS) or _is_explicit_remainder_question(raw):
         return {
             "category": "verbal",
             "subcategory": "odd_one_out",
