@@ -2494,7 +2494,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
                     "image_storage_path": None,
                     "audit_status": "pending",
                 }
-                query = case["query_stem"] + "\\n" + "\\n".join(
+                query = case["query_stem"] + "\n" + "\n".join(
                     f'{label}) {text}'
                     for label, text in (
                         [(option["label"], option["text"]) for option in case["options"]]
@@ -2523,11 +2523,16 @@ class FullCorpusExactLookupTests(unittest.TestCase):
                 resolved = resolve_exact_source_answer(query, [direct_row])
                 self.assertEqual(resolved["status"], "supported")
                 self.assertEqual(resolved["record_ids"], [case["id"]])
-                self.assertEqual(resolved["option_text"], (
-                    case["options"][1]["text"] if case["answer"] == "ب"
+                expected_option_text = (
+                    next(
+                        option["text"] for option in case["options"]
+                        if option["label"] == case["answer"]
+                    )
+                    if isinstance(case["options"][0], dict)
                     else case["answer"]
-                ))
-                
+                )
+                self.assertEqual(resolved["option_text"], expected_option_text)
+
     def test_source_stem_variants_require_explicit_double_slash_delimiters(self):
         from source_rag import _source_question_stems_match
 
