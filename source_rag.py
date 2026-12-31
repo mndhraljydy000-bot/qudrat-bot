@@ -3495,10 +3495,12 @@ def _normalized_source_question_stem_variants(value: Any) -> set[str]:
 
 
 def _source_question_stems_match(saved_stem: Any, query_stem: Any) -> bool:
+    query_text = str(query_stem or "").strip()
+    if len(_SOURCE_QUESTION_ALTERNATIVE_SEPARATOR.split(query_text)) != 1:
+        # The incoming prompt itself must identify one active wording.
+        return False
     saved_variants = _normalized_source_question_stem_variants(saved_stem)
-    query_variants = _normalized_source_question_stem_variants(query_stem)
-    # If a user submits multiple alternatives together, do not guess which
-    # prompt is active even when the complete stored string matches.
+    query_variants = _normalized_source_question_stem_variants(query_text)
     return len(saved_variants.intersection(query_variants)) == 1
 
 
