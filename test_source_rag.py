@@ -926,6 +926,34 @@ class SourceRagTests(unittest.TestCase):
         self.assertEqual(rows[0]["subcategory"], "odd_one_out")
         self.assertEqual(rows[0]["verbal_type"], "المفردة الشاذة")
 
+    def test_synonym_source_labels_map_to_vocabulary_not_analogy(self):
+        from source_rag import _verbal_subcategory_from_type
+
+        self.assertEqual(
+            _verbal_subcategory_from_type("ترادف"),
+            "vocabulary_candidate",
+        )
+        self.assertEqual(
+            _verbal_subcategory_from_type("مرادفات"),
+            "vocabulary_candidate",
+        )
+
+    def test_analogy_source_labels_remain_analogy(self):
+        from source_rag import _verbal_subcategory_from_type
+
+        self.assertEqual(
+            _verbal_subcategory_from_type("تناظر لفظي"),
+            "analogy",
+        )
+        self.assertEqual(
+            _verbal_subcategory_from_type("تناظر_لفظي"),
+            "analogy",
+        )
+        self.assertEqual(
+            _verbal_subcategory_from_type("تناظري لفظي"),
+            "analogy",
+        )
+
     def test_composite_verbal_types_with_or_remain_unmapped(self):
         from source_rag import _verbal_subcategory_from_type
 
