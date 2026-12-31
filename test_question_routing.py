@@ -43,16 +43,16 @@ class QuestionRoutingTests(unittest.TestCase):
     def test_classifies_remainder_synonym_and_category_prompts_as_odd_one_out(self):
         examples = [
             (
-                "الباقي ترادف\\n"
-                "أ) حماقة\\nب) فظاظة\\nج) قسوة\\nد) غلظة"
+                "الباقي ترادف\n"
+                "أ) حماقة\nب) فظاظة\nج) قسوة\nد) غلظة"
             ),
             (
-                "الباقي دول عربية\\n"
-                "أ) تركيا\\nب) فلسطين\\nج) العراق\\nد) الأردن"
+                "الباقي دول عربية\n"
+                "أ) تركيا\nب) فلسطين\nج) العراق\nد) الأردن"
             ),
             (
-                "الباقي أعمال أدبية قصة\\n"
-                "أ) مقال\\nب) صحيفة\\nج) رواية"
+                "الباقي أعمال أدبية قصة\n"
+                "أ) مقال\nب) صحيفة\nج) رواية"
             ),
         ]
         for text in examples:
@@ -64,14 +64,14 @@ class QuestionRoutingTests(unittest.TestCase):
 
     def test_remainder_wording_does_not_override_reading_or_bare_remaining_percentage(self):
         reading = classify_question_kind(
-            "ما معنى نسبة ٣٠٪ الباقية في النص؟\\n"
-            "أ) نسبة ذائبة\\nب) نسبة سلبية\\nج) نسبة مهمة"
+            "ما معنى نسبة ٣٠٪ الباقية في النص؟\n"
+            "أ) نسبة ذائبة\nب) نسبة سلبية\nج) نسبة مهمة"
         )
         self.assertEqual(reading["subcategory"], "reading_comprehension")
 
         percentage = classify_question_kind(
-            "نسبة ٣٠٪ الباقية:\\n"
-            "أ) ذائبة\\nب) إيجابية\\nج) سلبية"
+            "نسبة ٣٠٪ الباقية:\n"
+            "أ) ذائبة\nب) إيجابية\nج) سلبية"
         )
         self.assertNotEqual(percentage["subcategory"], "odd_one_out")
 
