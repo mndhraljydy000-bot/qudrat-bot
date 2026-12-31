@@ -817,6 +817,167 @@ def _search_exact_open_answer_question(
         return []
 
 
+_PARAGRAPH_DIGIT_TRANSLATION = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
+    "01234567890123456789",
+)
+
+
+def _question_referenced_paragraph_numbers(question_text: Any) -> List[int]:
+    """Return explicit small paragraph numbers only when the question names paragraphs."""
+    text = str(question_text or "")
+    if not any(token in text for token in ("فقرتين", "الفقرتين", "فقرات", "الفقرة", "فقرة")):
+        return []
+    numbers = []
+    for match in re.finditer(
+        r"[\\(（\\[【]\\s*([0-9٠-٩۰-۹]{1,2})\\s*[\\)）\\]】]",
+        text,
+    ):
+        try:
+            number = int(match.group(1).translate(_PARAGRAPH_DIGIT_TRANSLATION))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= number <= 20 and number not in numbers:
+            numbers.append(number)
+    return numbers if len(numbers) >= 2 else []
+
+
+def _numbered_paragraph_markers(text: Any) -> List[Tuple[int, int, int]]:
+    """Return (number, start, end) for small parenthesized paragraph markers."""
+    value = str(text or "")
+    markers = []
+    for match in re.finditer(
+        r"(?<!\\S)[\\(（\\[【]\\s*([0-9٠-٩۰-۹]{1,2})\\s*[\\)）\\]】]",
+        value,
+    ):
+        try:
+            number = int(match.group(1).translate(_PARAGRAPH_DIGIT_TRANSLATION))
+        except (TypeError, ValueError):
+            continue
+        # Paragraph markers are small numbered labels; dates such as (1960)
+        # and (2004) must not be treated as paragraph boundaries.
+        if 1 <= number <= 20:
+            markers.append((number, match.start(), match.end()))
+    return markers
+
+
+def _extract_numbered_paragraph_excerpt(text: Any, paragraph_number: int) -> Optional[str]:
+    """Extract one numbered paragraph, stopping at the next numbered paragraph or passage heading."""
+    value = str(text or "")
+    markers = _numbered_paragraph_markers(value)
+    target_index = next(
+        (
+            index for index, (number, _, _) in enumerate(markers)
+            if number == paragraph_number
+        ),
+        None,
+    )
+    if target_index is None:
+        return None
+
+    _, start, _ = markers[target_index]
+    end = len(value)
+    if target_index + 1 < len(markers):
+        end = min(end, markers[target_index + 1][1])
+
+    tail = value[start:end]
+    heading = re.search(
+        r"\\n\\s*(?:قطعة|القطعة|نص\\s+آخر|نص\\s+اخر)\\s*[^:\\n]{0,80}::",
+        tail,
+    )
+    if heading:
+        end = start + heading.start()
+
+    excerpt = value[start:end].strip()
+    return excerpt or None
+
+
+def _attach_referenced_verbal_paragraphs(
+    query_text: str,
+    rows: List[Dict[str, Any]],
+    passage_candidates: List[Dict[str, Any]],
+) -> None:
+    """Attach only explicitly referenced missing paragraphs from the same verbal section."""
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        requested = _question_referenced_paragraph_numbers(row.get("question_text"))
+        current_text = str(row.get("passage_text") or "")
+        if not requested or not current_text:
+            continue
+
+        present = {number for number, _, _ in _numbered_paragraph_markers(current_text)}
+        missing = [number for number in requested if number not in present]
+        if not missing:
+            continue
+
+        group_key = _verbal_group_key(row)
+        if group_key is None:
+            continue
+
+        same_section = [
+            passage for passage in passage_candidates
+            if (
+                isinstance(passage, dict)
+                and _verbal_group_key(passage) == group_key
+                and passage.get("passage_text")
+            )
+        ]
+        try:
+            current_scan_page = int(row.get("scan_page") or 0)
+        except (TypeError, ValueError):
+            current_scan_page = 0
+
+        attached = []
+        for paragraph_number in missing:
+            matches = []
+            for passage in same_section:
+                excerpt = _extract_numbered_paragraph_excerpt(
+                    passage.get("passage_text"),
+                    paragraph_number,
+                )
+                if not excerpt:
+                    continue
+                try:
+                    candidate_page = int(passage.get("scan_page") or 0)
+                except (TypeError, ValueError):
+                    candidate_page = 0
+                matches.append((passage, excerpt, candidate_page))
+
+            if not matches:
+                continue
+            matches.sort(
+                key=lambda item: (
+                    abs(item[2] - current_scan_page) if current_scan_page and item[2] else 10**6,
+                    -float(item[0].get("passage_match_score") or 0),
+                    item[2] or 10**6,
+                )
+            )
+            passage, excerpt, candidate_page = matches[0]
+            attached.append({
+                "paragraph_number": paragraph_number,
+                "passage_id": passage.get("passage_id") or passage.get("id"),
+                "scan_page": candidate_page or passage.get("scan_page"),
+                "passage_title": passage.get("passage_title") or passage.get("title"),
+                "passage_text": excerpt,
+                "match_origin": passage.get("match_origin"),
+            })
+
+        if attached:
+            row["related_passage_segments"] = attached
+            paragraph_list = ",".join(
+                str(item["paragraph_number"]) for item in attached
+            )
+            page_list = ",".join(
+                str(item["scan_page"]) for item in attached if item.get("scan_page") is not None
+            )
+            logger.info(
+                "Attached referenced verbal paragraph context: "
+                f"section={row.get('section_number')}, "
+                f"paragraphs=[{paragraph_list}], pages=[{page_list}]."
+            )
+
+
 def _attach_missing_verbal_section_passages(
     supabase_client: Any,
     query_text: str,
@@ -838,14 +999,24 @@ def _attach_missing_verbal_section_passages(
             and _verbal_group_key(row) is not None
         )
     }
-    if not missing_groups:
+    referenced_paragraph_targets = [
+        row for row in rows
+        if (
+            isinstance(row, dict)
+            and row.get("source_code") == "ihab_verbal"
+            and row.get("subcategory") == "reading_comprehension"
+            and row.get("passage_text")
+            and len(_question_referenced_paragraph_numbers(row.get("question_text"))) >= 2
+        )
+    ]
+    if not missing_groups and not referenced_paragraph_targets:
         return rows
 
     try:
         passage_candidates = search_verbal_passage_sections(
             supabase_client,
             query_text,
-            match_count=max(match_count, 8),
+            match_count=max(match_count, 16),
         )
     except Exception as exc:
         logger.warning(
@@ -853,6 +1024,12 @@ def _attach_missing_verbal_section_passages(
             type(exc).__name__,
         )
         return rows
+
+    _attach_referenced_verbal_paragraphs(
+        query_text,
+        referenced_paragraph_targets,
+        passage_candidates,
+    )
 
     same_section_passages = [
         row for row in passage_candidates
@@ -3655,6 +3832,21 @@ def build_source_context(
                     passage_label,
                     str(passage_text),
                 ])
+
+        for related_passage in question.get("related_passage_segments") or []:
+            if not isinstance(related_passage, dict):
+                continue
+            paragraph_number = related_passage.get("paragraph_number")
+            related_page = related_passage.get("scan_page")
+            related_label = f"نص الفقرة رقم {paragraph_number} المرتبطة بالسؤال"
+            if related_page is not None:
+                related_label += f" من صفحة المسح رقم {related_page}"
+            if related_passage.get("passage_title"):
+                related_label += f" ({related_passage['passage_title']})"
+            related_label += "؛ استُرجعت من الصفحة نفسها أو صفحة قريبة داخل القسم نفسه:"
+            related_text = str(related_passage.get("passage_text") or "").strip()
+            if related_text:
+                lines.extend([related_label, related_text])
 
         if match_origin:
             lines.append(f"سبب الاسترجاع: {match_origin}.")
