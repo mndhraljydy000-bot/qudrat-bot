@@ -221,15 +221,15 @@ def should_use_exact_source_key_without_invented_reason(
         return False
 
     stem_lines = []
-    for line in str(question_text or "").replace("\\r", "\\n").splitlines():
+    for line in str(question_text or "").replace("\r", "\n").splitlines():
         if _OPTION_LINE_RE.match(line.strip()):
             break
         if line.strip():
             stem_lines.append(line.strip())
     stem = _normalize(" ".join(stem_lines))
-    tokens = re.findall(r"[\\u0621-\\u064A0-9a-z]+", stem)
+    tokens = re.findall(r"[\u0621-\u064A0-9a-z]+", stem)
     option_count = sum(
-        1 for line in str(question_text or "").replace("\\r", "\\n").splitlines()
+        1 for line in str(question_text or "").replace("\r", "\n").splitlines()
         if _OPTION_LINE_RE.match(line.strip())
     )
     return bool(stem and len(tokens) <= 2 and option_count >= 3)
