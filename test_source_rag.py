@@ -2812,6 +2812,110 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn("زلزال تشيلي عام", context)
         self.assertIn("زلزال كمتشكة", context)
 
+    def test_two_paragraph_question_recovers_both_passages_when_question_row_has_no_passage_text_or_section_name(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            id=3606,
+            source_page_id=328,
+            scan_page=6,
+            section_id=264,
+            section_name=None,
+            section_number=None,
+            question_text="يفهم من الفقرتين (1) و (2) أن عدد ضحايا الزلزال يرتبط:",
+            options=["بقوة الزلزال", "بتاريخ وقوعه", "بنوع المكان", "بتعدد حدوثه"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=None,
+            passage_text=None,
+            needs_image=False,
+        )
+        paragraph_one = (
+            "الزلازل ::\n"
+            "(١) زلزال تشيلي سجل ٩,٥ درجات، وزلزال ألاسكا عام ١٩٦٤ وصلت قوته إلى ٩,٢ درجات."
+        )
+        paragraph_two = (
+            "(2) زلزال كمتشكة عام 1952م بلغت قوته تسع درجات ولم يسفر عن خسائر في الأرواح، "
+            "والزلزال الذي وقع قبالة سواحل سومطرة عام 2004م بلغت قوته 8,9 درجات وقضى على أكثر من 200 ألف شخص."
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "sections": [{
+                    "id": 264,
+                    "name": "الزلازل والسكري",
+                    "number": 1,
+                }],
+                "source_pages": [
+                    {
+                        "id": 326,
+                        "source_code": "ihab_verbal",
+                        "scan_page": 4,
+                        "page_type": "section_header",
+                        "raw_extraction": {
+                            "section": {"name": "الزلازل والسكري", "number": 1}
+                        },
+                    },
+                    {
+                        "id": 327,
+                        "source_code": "ihab_verbal",
+                        "scan_page": 5,
+                        "page_type": "questions",
+                        "raw_extraction": {"passages": [{"id": "raw-p1", "text": paragraph_one}]},
+                        "content_blocks": {},
+                    },
+                    {
+                        "id": 328,
+                        "source_code": "ihab_verbal",
+                        "scan_page": 6,
+                        "page_type": "questions",
+                        "raw_extraction": {"passages": [{"id": "raw-p2", "text": paragraph_two}]},
+                        "content_blocks": {},
+                    },
+                ],
+                "passages": [
+                    {
+                        "id": 1,
+                        "title": "الزلازل",
+                        "passage_text": paragraph_one,
+                        "source_page_id": 327,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 2,
+                        "title": "الزلازل",
+                        "passage_text": paragraph_two,
+                        "source_page_id": 328,
+                        "display_order": 1,
+                    },
+                ],
+            },
+        )
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]):
+            attached_rows = _attach_missing_verbal_section_passages(
+                client,
+                row["question_text"],
+                [row],
+                8,
+            )
+
+        self.assertIs(attached_rows[0], row)
+        self.assertEqual(
+            [item["paragraph_number"] for item in row["related_passage_segments"]],
+            [1, 2],
+        )
+        combined = "\n".join(item["passage_text"] for item in row["related_passage_segments"])
+        self.assertIn("ألاسكا عام ١٩٦٤ وصلت قوته إلى ٩,٢ درجات", combined)
+        self.assertIn("زلزال كمتشكة", combined)
+        self.assertIn("سومطرة", combined)
+        context = build_source_context([row])
+        self.assertIn("٩,٢ درجات", context)
+        self.assertIn("أكثر من 200 ألف شخص", context)
+        self.assertEqual(row["section_name"], "الزلازل والسكري")
+        self.assertEqual(row["section_number"], 1)
+
     def test_explicit_prior_paragraph_loads_from_adjacent_same_section_page_when_similarity_search_misses(self):
         from source_rag import _attach_missing_verbal_section_passages
 
