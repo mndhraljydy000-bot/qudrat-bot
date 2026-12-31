@@ -1025,7 +1025,7 @@ def _nearby_verbal_passage_candidates(
             question_row["section_number"] = section_number
 
     if not section_name or section_number is None:
-        logger.info(
+        print(
             "Referenced verbal paragraph lookup skipped: "
             f"no section metadata for scan_page={current_page}."
         )
@@ -1053,7 +1053,7 @@ def _nearby_verbal_passage_candidates(
         page_ids.append(page["id"])
 
     if not page_ids:
-        logger.info(
+        print(
             "Referenced verbal paragraph lookup found no nearby pages in section "
             f"{section_number} within scan pages {lower_page}-{upper_page}."
         )
@@ -1154,7 +1154,7 @@ def _nearby_verbal_passage_candidates(
                 "nearby_same_section_page_extraction",
             )
 
-    logger.info(
+    print(
         "Nearby verbal paragraph candidates loaded: "
         f"section={section_number}, pages={len(matching_pages)}, "
         f"passage_records={len(output)}, scan_window={lower_page}-{upper_page}."
@@ -1239,7 +1239,7 @@ def _attach_referenced_verbal_paragraphs(
                 matches.append((passage, excerpt, candidate_page))
 
             if not matches:
-                logger.info(
+                print(
                     "Referenced verbal paragraph not found in nearby section records: "
                     f"paragraph={paragraph_number}, section={row.get('section_number')}."
                 )
@@ -1269,7 +1269,7 @@ def _attach_referenced_verbal_paragraphs(
                 for item in nearest
             }
             if len(nearest_texts) > 1:
-                logger.info(
+                print(
                     "Referenced verbal paragraph not attached: "
                     f"ambiguous_same_distance paragraph={paragraph_number}, "
                     f"section={row.get('section_number')}."
@@ -1293,13 +1293,13 @@ def _attach_referenced_verbal_paragraphs(
             page_list = ",".join(
                 str(item["scan_page"]) for item in attached if item.get("scan_page") is not None
             )
-            logger.info(
+            print(
                 "Attached referenced verbal paragraph context: "
-                f"section={row.get('section_number')}, "
+                f"question_id={row.get('id')}, section={row.get('section_number')}, "
                 f"paragraphs=[{paragraph_list}], pages=[{page_list}]."
             )
         else:
-            logger.info(
+            print(
                 "Referenced verbal paragraph context unresolved: "
                 f"question_id={row.get('id')}, requested={requested}, "
                 f"current_text={bool(current_text)}, section={row.get('section_number')}."
@@ -1333,10 +1333,26 @@ def _attach_missing_verbal_section_passages(
         if (
             isinstance(row, dict)
             and row.get("source_code") == "ihab_verbal"
-            and row.get("subcategory") == "reading_comprehension"
             and len(_question_referenced_paragraph_numbers(row.get("question_text"))) >= 2
         )
     ]
+    if referenced_paragraph_targets:
+        print(
+            "Verbal multi-paragraph retrieval gate: "
+            f"targets={len(referenced_paragraph_targets)}, "
+            "questions="
+            + str([
+                {
+                    "id": row.get("id"),
+                    "subcategory": row.get("subcategory"),
+                    "section_id": row.get("section_id"),
+                    "scan_page": row.get("scan_page"),
+                    "has_passage_text": bool(row.get("passage_text")),
+                    "paragraphs": _question_referenced_paragraph_numbers(row.get("question_text")),
+                }
+                for row in referenced_paragraph_targets
+            ])
+        )
     if not missing_groups and not referenced_paragraph_targets:
         return rows
 
