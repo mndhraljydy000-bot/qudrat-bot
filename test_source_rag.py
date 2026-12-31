@@ -5306,3 +5306,96 @@ class IhabNumberedParagraphScopeTests(unittest.TestCase):
         context = build_source_context([row])
         self.assertIn("تحذير سياق الفقرة المطلوبة", context)
         self.assertNotIn("فقرة_واحد_غير_مطلوبة", context)
+
+
+class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
+    def test_page_597_duplicate_block_preserves_review_flag_and_highlights(self):
+        from source_rag import (
+            _attach_verbal_source_metadata,
+            resolve_exact_source_answer,
+        )
+
+        stem = "عندما تكون الشمس ساطعة فإنها تكون :"
+        options = [
+            {"label": "أ", "text": "عامودية"},
+            {"label": "ب", "text": "أفقية"},
+            {"label": "ج", "text": "غير مباشرة"},
+        ]
+        passage_text = (
+            "ضربة الشمس تحدث بسبب التعرض المباشر ولوقت طويل لأشعة الشمس، "
+            "أما ضربة الحرارة فتحدث بسبب التعرض المباشر لحرارة عالية لوقت طويل."
+        )
+        review_note = "القطعة تحتوي على أجزاء مفقودة كما هو موضح بين القوسين."
+        row = question(
+            "ihab_verbal",
+            id=6224,
+            source_page_id=919,
+            passage_id=366,
+            question_text=stem,
+            options=options,
+            stored_answer="أ",
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_order=7,
+            incomplete=False,
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 366,
+                    "title": None,
+                    "passage_text": passage_text,
+                    "source_page_id": 919,
+                    "display_order": 1,
+                }],
+                "source_pages": [{
+                    "id": 919,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": options,
+                            "passage_id": "P1",
+                            "stored_answer": "أ",
+                        }],
+                    },
+                    "content_blocks": {
+                        "passages": [
+                            {
+                                "id": "P1",
+                                "source_order": 1,
+                                "text": passage_text,
+                                "review_note": review_note,
+                                "needs_review": True,
+                                "highlighted_sentences": [],
+                            },
+                            {
+                                "text": passage_text,
+                                "highlighted_sentences": [
+                                    "دليل نصي محفوظ في نسخة المحتوى المكررة."
+                                ],
+                            },
+                        ],
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertTrue(attached["source_review_needs_review"])
+        self.assertIn(review_note, attached["source_review_warning"])
+        self.assertIn(
+            "دليل نصي محفوظ في نسخة المحتوى المكررة.",
+            attached["passage_highlights"],
+        )
+
+        query = (
+            stem + "\n"
+            "أ) عامودية\n"
+            "ب) أفقية\n"
+            "ج) غير مباشرة"
+        )
+        result = resolve_exact_source_answer(query, [attached])
+        self.assertEqual(result["status"], "review_required")

@@ -2072,8 +2072,10 @@ def _content_block_passages_for_question(
     content_blocks: Any,
     linked_passage: Optional[Dict[str, Any]],
     selected_raw_passages: Optional[List[Dict[str, Any]]] = None,
+    linked_source_passage_id: Any = None,
+    linked_passage_order: Any = None,
 ) -> List[Dict[str, Any]]:
-    """Read highlighted passage blocks only when their full text uniquely matches the linked passage."""
+    """Read only uniquely linked content-block evidence for the active passage."""
     blocks = _coerce_page_extraction(content_blocks)
     if not blocks:
         return []
@@ -2089,10 +2091,16 @@ def _content_block_passages_for_question(
     )
     if not linked_text and len(selected_raw_passages or []) == 1:
         linked_text = str((selected_raw_passages or [])[0].get("text") or "").strip()
+    if linked_source_passage_id is None and len(selected_raw_passages or []) == 1:
+        linked_source_passage_id = (selected_raw_passages or [])[0].get("id")
+    if linked_passage_order is None and isinstance(linked_passage, dict):
+        linked_passage_order = linked_passage.get("display_order")
+    if linked_passage_order is None and len(selected_raw_passages or []) == 1:
+        linked_passage_order = (selected_raw_passages or [])[0].get("source_order")
     if not linked_text:
         # Some source pages have one structured content-block passage but no
         # corresponding row in the passages table. A sole block is unambiguous;
-        # pages with multiple blocks still require an explicit text match above.
+        # pages with multiple blocks still require an explicit identity/text match.
         if len(raw_records) == 1 and isinstance(raw_records[0], dict):
             only_record = dict(raw_records[0])
             only_text = str(only_record.get("text") or only_record.get("passage_text") or "").strip()
@@ -2110,9 +2118,50 @@ def _content_block_passages_for_question(
         text_value = str(item.get("text") or item.get("passage_text") or "").strip()
         if text_value and _normalize_arabic_search_text(text_value) == target:
             matches.append(dict(item))
+    if not matches:
+        return []
 
-    # Fail closed when the content block is a page-wide aggregate, the text
-    # differs from the linked passage, or multiple blocks have the same text.
+    # Exact text establishes content equivalence. When a page contains duplicate
+    # copies, use the source passage ID/order to choose the correct record first.
+    # An unlabelled duplicate with the same exact text may supplement that record's
+    # highlights/review metadata; a differently identified record may not.
+    def normalized_identity(value: Any) -> Optional[str]:
+        text_value = str(value).strip() if value is not None else ""
+        return text_value or None
+
+    def normalized_order(value: Any) -> Optional[int]:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    wanted_id = normalized_identity(linked_source_passage_id)
+    wanted_order = normalized_order(linked_passage_order)
+    scored = []
+    for item in matches:
+        item_id = normalized_identity(item.get("id") or item.get("passage_id"))
+        item_order = normalized_order(item.get("source_order") or item.get("display_order"))
+        score = int(wanted_id is not None and item_id == wanted_id)
+        score += int(wanted_order is not None and item_order == wanted_order)
+        scored.append((score, item, item_id, item_order))
+
+    best_score = max(item[0] for item in scored)
+    if best_score > 0:
+        best = [item for item in scored if item[0] == best_score]
+        if len(best) != 1:
+            return []
+        selected = best[0][1]
+        unlabelled_duplicates = [
+            item
+            for score, item, item_id, item_order in scored
+            if item is not selected and item_id is None and item_order is None
+        ]
+        return _merge_passage_evidence_records(
+            [selected],
+            unlabelled_duplicates,
+        )
+
+    # Without a usable identity, preserve the existing strict unique-text rule.
     return matches if len(matches) == 1 else []
 
 
@@ -2143,9 +2192,18 @@ def _merge_passage_evidence_records(
                     highlights.append(value)
             if highlights:
                 target["highlighted_sentences"] = highlights
-            if not target.get("review_note") and supplemental.get("review_note"):
-                target["review_note"] = supplemental.get("review_note")
-            if supplemental.get("needs_review") is True:
+            supplemental_note = str(supplemental.get("review_note") or "").strip()
+            existing_note = str(target.get("review_note") or "").strip()
+            if supplemental_note and supplemental_note not in existing_note.split(" | "):
+                target["review_note"] = (
+                    " | ".join(value for value in (existing_note, supplemental_note) if value)
+                )
+            supplemental_needs_review = (
+                supplemental.get("needs_review") is True
+                or str(supplemental.get("needs_review") or "").strip().casefold()
+                in {"true", "1", "yes"}
+            )
+            if supplemental_needs_review:
                 target["needs_review"] = True
         elif not matches:
             merged.append(dict(supplemental))
@@ -2519,6 +2577,12 @@ def _attach_verbal_page_passages(
                 content_blocks,
                 linked_passage,
                 selected_raw_passages,
+                linked_source_passage_id=(
+                    raw_question.get("passage_id")
+                    if isinstance(raw_question, dict)
+                    else None
+                ),
+                linked_passage_order=passage_order,
             )
         )
         selected_evidence_passages = _merge_passage_evidence_records(
