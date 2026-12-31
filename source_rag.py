@@ -2984,6 +2984,9 @@ _ARABIC_DIGIT_TRANSLATION = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 def _normalize_source_option(value: Any) -> str:
     normalized = str(value or "").translate(_ARABIC_DIGIT_TRANSLATION)
+    # OCR and student transcription commonly alternate between ta marbuta and
+    # ha. Fold this spelling variant for source-stem and option matching only.
+    normalized = normalized.replace("ة", "ه")
     # Arabic punctuation is inside the Arabic Unicode block and is not removed
     # by the general Arabic-letter normalizer. Treat it as punctuation, not text.
     normalized = re.sub(r"[،؛؟٬٫ـ]", " ", normalized)
@@ -3382,11 +3385,24 @@ def search_exact_source_questions(
 
         exact_rows = matching_exact_stems(raw_rows)
 
-        # Equality lookup can miss visually identical Arabic stems when a source
-        # has a space before punctuation (for example "المختلفة ؟" vs "المختلفة؟").
-        # Retry with a narrow ordered-token ILIKE pattern, then keep only rows whose
-        # fully normalized stem is identical. Similar questions remain ineligible.
-        if not exact_rows:
+        def has_matching_option_set(rows: List[Dict[str, Any]]) -> bool:
+            if not query_options:
+                return bool(rows)
+            return any(
+                sorted(
+                    _normalize_source_option(text)
+                    for text in _source_option_texts(row.get("options"))
+                ) == query_option_keys
+                for row in rows
+                if isinstance(row, dict)
+            )
+
+        # Equality can find a punctuation variant for a different question that
+        # shares the same normalized stem. Retry when no exact row has the current
+        # full option set, not only when the equality query returns zero rows.
+        # Ordered-token ILIKE remains bounded and every candidate must still have
+        # the same normalized stem; the answer resolver then enforces all choices.
+        if not has_matching_option_set(exact_rows):
             # Use the source-option normalizer here because it also removes
             # Arabic punctuation (including ؟) before tokenizing the phrase.
             normalized_tokens = [
@@ -3424,10 +3440,17 @@ def search_exact_source_questions(
                     .limit(safe_count)
                     .execute()
                 )
-                exact_rows = matching_exact_stems(
+                tolerant_rows = matching_exact_stems(
                     getattr(tolerant_response, "data", None)
                 )
-                if exact_rows:
+                # Keep earlier exact matches as evidence, but also load other
+                # punctuation/orthography variants so an unrelated choice set
+                # cannot mask the exact question currently being asked.
+                merged_by_id = {row["id"]: row for row in exact_rows}
+                for row in tolerant_rows:
+                    merged_by_id[row["id"]] = row
+                exact_rows = list(merged_by_id.values())
+                if has_matching_option_set(exact_rows):
                     break
         for row in exact_rows:
             source_options = _source_option_texts(row.get("options"))
