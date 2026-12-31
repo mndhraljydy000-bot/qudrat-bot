@@ -35,8 +35,10 @@ def _normalize_question_digits(value: Any) -> str:
 
 
 def _question_marker(line: str) -> tuple[int, str] | None:
-    """Recognize a numbered-question heading without mistaking score decimals for numbers."""
+    """Recognize a numbered-question heading, including OCR-wrapped Arabic labels."""
     value = _normalize_question_digits(line).strip()
+    value = value.strip(" \t\u200e\u200f([{（«‹【")
+    value = re.sub(r"[)\]}）»›】]+$", "", value).strip()
     if not value:
         return None
 
@@ -100,6 +102,18 @@ def split_numbered_question_blocks(value: Any) -> list[dict[str, Any]]:
     return blocks
 
 
+def _is_negated_question_reference(value: str, match_start: int) -> bool:
+    prefix = value[max(0, match_start - 48):match_start]
+    return bool(
+        re.search(
+            r"(?:لا\s+(?:تحل|تجب(?:\s+(?:عن|على))?|تشرح|تجاوب|تذكر|تختار|تختر|تتناول|أريد)"
+            r"|تجاهل|اترك|استثن(?:ي|اء)?|ولا)\s*$",
+            prefix,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
 def _requested_question_numbers(instruction: Any) -> list[int]:
     value = _normalize_question_digits(instruction)
     numbers: list[int] = []
@@ -108,6 +122,8 @@ def _requested_question_numbers(instruction: Any) -> list[int]:
         flags=re.IGNORECASE,
     )
     for match in pattern.finditer(value):
+        if _is_negated_question_reference(value, match.start()):
+            continue
         first = int(match.group(1))
         if 1 <= first <= 200 and first not in numbers:
             numbers.append(first)
@@ -137,14 +153,30 @@ def _requests_all_questions(instruction: Any) -> bool:
 
 
 def _numbered_question_context(lines: list[str], first_question_line: int) -> str:
-    prefix = "\n".join(lines[:first_question_line]).strip()
+    prefix_lines = lines[:first_question_line]
+    if not prefix_lines:
+        return ""
+
+    # Earlier numbered questions are separate blocks, not part of the
+    # selected question's instructions or stem.
+    previous_markers = [
+        index for index, line in enumerate(prefix_lines)
+        if _question_marker(line) is not None
+    ]
+    context_end = previous_markers[0] if previous_markers else len(prefix_lines)
+    context_lines = prefix_lines[:context_end]
+    if not context_lines:
+        return ""
+
+    prefix = "\n".join(context_lines).strip()
     if not prefix:
         return ""
     lowered = prefix.casefold()
-    last_heading = max(
-        (lowered.rfind(heading.casefold()) for heading in _QUESTION_CONTEXT_HEADINGS),
-        default=-1,
-    )
+    heading_positions = [
+        lowered.rfind(heading.casefold())
+        for heading in _QUESTION_CONTEXT_HEADINGS
+    ]
+    last_heading = max(heading_positions, default=-1)
     if last_heading >= 0:
         return prefix[last_heading:].strip()
     return prefix
