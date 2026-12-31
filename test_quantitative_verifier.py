@@ -261,6 +261,16 @@ class NumericComparisonVerifierTests(unittest.TestCase):
         )
         self.assertTrue(is_quantitative_question("12 + 8 = ؟"))
 
+    def test_suitability_wording_is_not_a_quantitative_proportion_cue(self):
+        self.assertFalse(
+            is_quantitative_question(
+                "الخطأ السياقي: حدد الكلمة التي لا تناسب معنى العبارة."
+            )
+        )
+        self.assertTrue(
+            is_quantitative_question("تتناسب كمية الماء طرديًا مع الزمن.")
+        )
+
     def test_ocean_plural_is_not_a_quantitative_perimeter_cue(self):
         self.assertFalse(
             is_quantitative_question(

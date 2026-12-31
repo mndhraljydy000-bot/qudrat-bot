@@ -44,6 +44,19 @@ class QuestionRoutingTests(unittest.TestCase):
         result = classify_question_kind("اختر المفردة الشاذة:\nأ) كريم\nب) سخي\nج) جواد\nد) شجاع")
         self.assertEqual(result["subcategory"], "odd_one_out")
 
+    def test_classifies_odd_one_out_from_shared_meaning_instruction(self):
+        text = (
+            "لا تشاركهم المعنى\\n"
+            "أ) حقل\\n"
+            "ب) سكة\\n"
+            "ج) درب\\n"
+            "د) جادة"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "odd_one_out")
+        self.assertEqual(result["confidence"], "high")
+
     def test_classifies_contextual_error_from_sentence_and_word_choices(self):
         result = classify_question_kind(
             "ظنونك السيئة سوف تقودك فأحسن الظن.\n"
