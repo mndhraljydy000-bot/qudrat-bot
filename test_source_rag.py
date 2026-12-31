@@ -5392,9 +5392,9 @@ class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
         )
 
         query = (
-            stem + "\\n"
-            "أ) عامودية\\n"
-            "ب) أفقية\\n"
+            stem + "\n"
+            "أ) عامودية\n"
+            "ب) أفقية\n"
             "ج) غير مباشرة"
         )
         result = resolve_exact_source_answer(query, [attached])
