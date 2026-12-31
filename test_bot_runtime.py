@@ -18,6 +18,8 @@ from bot_runtime import (
     build_quantitative_focus_ocr_prompt,
     select_photo_question_text,
     split_numbered_question_blocks,
+    _question_marker,
+    _requested_question_numbers,
 )
 
 ALLOWED = ("gadrat_990", "m0m0mpoq")
@@ -138,6 +140,43 @@ class TelegramRuntimeTests(unittest.TestCase):
         ocr = "الدرجات: 1.00/--\n10\nنوم : راحة\nالدرجات: 1.00/--\n11\nريال : دينار"
         self.assertEqual(
             [item["number"] for item in split_numbered_question_blocks(ocr)],
+            [10, 11],
+        )
+
+    def test_numbered_question_marker_accepts_parenthesized_ocr_label(self):
+        self.assertEqual(_question_marker("(السؤال رقم 10)"), (10, ""))
+        self.assertEqual(_question_marker("（السؤال رقم ١١）"), (11, ""))
+
+    def test_numbered_question_selection_ignores_negated_question_mentions(self):
+        instruction = "حل السؤال رقم 10 فقط، لا تحل السؤال 11 حتى لو كان ظاهرًا"
+        self.assertEqual(_requested_question_numbers(instruction), [10])
+        selected = select_photo_question_text(
+            "التناظر اللفظي\n(السؤال رقم 9)\nسياق سابق\n"
+            "(السؤال رقم 10)\nنوم : راحة\nأ) خيار أ\nب) خيار ب\n"
+            "(السؤال رقم 11)\nريال : دينار\nأ) خيار ج",
+            instruction,
+        )
+        self.assertEqual(selected["status"], "selected")
+        self.assertEqual(selected["selected_numbers"], [10])
+        self.assertNotIn("ريال : دينار", selected["text"])
+        self.assertNotIn("السؤال رقم 9", selected["text"])
+
+    def test_numbered_question_selection_ignores_question_that_should_be_skipped(self):
+        instruction = "اشرح السؤال رقم 11 فقط، وتجاهل السؤال 10"
+        self.assertEqual(_requested_question_numbers(instruction), [11])
+        selected = select_photo_question_text(
+            "(عنوان القسم)\nالتناظر اللفظي\nالتعليمات\n"
+            "(السؤال رقم 9)\nنص السؤال السابق\n"
+            "(السؤال رقم 10)\nنوم : راحة\nأ) خيار\n"
+            "(السؤال رقم 11)\nريال : دينار\nأ) خيار",
+            instruction,
+        )
+        self.assertEqual(selected["selected_numbers"], [11])
+        self.assertNotIn("نوم : راحة", selected["text"])
+
+    def test_numbered_question_selection_preserves_explicit_two_question_request(self):
+        self.assertEqual(
+            _requested_question_numbers("حل السؤالين 10 و 11"),
             [10, 11],
         )
 
