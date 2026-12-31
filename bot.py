@@ -754,6 +754,313 @@ def is_reply_to_this_bot(message):
     return bool(BOT_USERNAME and actual_username == BOT_USERNAME.casefold())
 
 
+def answer_multiple_photo_questions(
+    reply_message, question_blocks, student_instruction, image_bytes, photo_trace_id
+):
+    """Solve every selected OCR question in an isolated retrieval/model pass."""
+    rendered_answers = []
+    all_retrieval_rows = []
+    audit_questions = []
+    answer_engines = []
+
+    verbal_subcategory_labels = {
+        "analogy": "التناظر اللفظي",
+        "sentence_completion": "إكمال الجمل",
+        "contextual_error": "الخطأ السياقي",
+        "odd_one_out": "المفردة الشاذة",
+        "reading_comprehension": "استيعاب المقروء",
+        "vocabulary_candidate": "معاني الكلمات والمفردات",
+    }
+
+    for question_block in question_blocks or []:
+        number = question_block.get("number")
+        block_text = str(question_block.get("text") or "").strip()
+        shared_context = str(question_block.get("context") or "").strip()
+        if not block_text:
+            rendered_answers.append(
+                f"السؤال رقم {number}\nلم أتمكن من استخراج نص هذا السؤال بوضوح؛ أرسل صورة أقرب له."
+            )
+            continue
+
+        try:
+            question_kind = classify_question_kind(block_text)
+            exact_source_rows = search_exact_source_questions(supabase, block_text) or []
+            similar = search_similar_questions(
+                block_text,
+                question_kind=question_kind,
+                match_count=6,
+            ) or []
+            is_verbal_question = (
+                question_kind.get("category") == "verbal"
+                or any(
+                    isinstance(row, dict)
+                    and row.get("source_code") == "ihab_verbal"
+                    for row in exact_source_rows
+                )
+            )
+            if is_verbal_question:
+                exact_source_rows = [
+                    row for row in exact_source_rows
+                    if isinstance(row, dict) and row.get("source_code") == "ihab_verbal"
+                ]
+                similar = [
+                    row for row in similar
+                    if isinstance(row, dict) and row.get("source_code") == "ihab_verbal"
+                ]
+
+            analogy_evidence = None
+            if (
+                is_verbal_question
+                and question_kind.get("subcategory") == "analogy"
+            ):
+                analogy_evidence = search_verbal_analogy_evidence(
+                    supabase,
+                    block_text,
+                    source_rows=list(exact_source_rows) + list(similar),
+                )
+
+            analogy_exact_rows = (
+                analogy_evidence.get("exact_rows", [])
+                if isinstance(analogy_evidence, dict) else []
+            )
+            resolver_candidates = (
+                list(exact_source_rows)
+                + list(similar)
+                + list(analogy_exact_rows or [])
+            )
+            resolver_rows = []
+            resolver_seen = set()
+            for row in resolver_candidates:
+                if not isinstance(row, dict):
+                    continue
+                if is_verbal_question and row.get("source_code") != "ihab_verbal":
+                    continue
+                key = row.get("id")
+                if key is None:
+                    key = (
+                        row.get("source_code"),
+                        row.get("source_page_id"),
+                        row.get("question_text"),
+                        str(row.get("options")),
+                    )
+                if key not in resolver_seen:
+                    resolver_seen.add(key)
+                    resolver_rows.append(row)
+
+            exact_source_answer = resolve_exact_source_answer(
+                block_text,
+                resolver_rows if is_verbal_question else exact_source_rows,
+            )
+            print(
+                f"Photo request [{photo_trace_id}] independent question {number}: "
+                f"category={question_kind.get('category')}, "
+                f"subcategory={question_kind.get('subcategory')}, "
+                f"exact_rows={len(exact_source_rows)}, similar_rows={len(similar)}, "
+                f"source_answer={exact_source_answer.get('status') if exact_source_answer else 'none'}."
+            )
+
+            if exact_source_answer and exact_source_answer.get("status") in {
+                "conflict", "review_required"
+            }:
+                response_text = format_exact_source_answer(exact_source_answer)
+                answer_engine = "source-review"
+            elif (
+                exact_source_answer
+                and exact_source_answer.get("status") == "supported"
+                and not is_verbal_question
+            ):
+                response_text = normalize_math_output_for_telegram(
+                    fix_bidi(format_exact_source_answer(exact_source_answer))
+                )
+                answer_engine = "database-direct"
+            else:
+                exact_source_answer_context = (
+                    format_exact_source_answer(exact_source_answer)
+                    if exact_source_answer
+                    and exact_source_answer.get("status") == "supported"
+                    and is_verbal_question
+                    else None
+                )
+                exact_ids = {
+                    row.get("id")
+                    for row in exact_source_rows
+                    if isinstance(row, dict) and row.get("id") is not None
+                }
+                source_context_rows = (
+                    list(exact_source_rows[:3])
+                    + [
+                        row for row in similar
+                        if not isinstance(row, dict) or row.get("id") not in exact_ids
+                    ]
+                )
+                source_image_rows = (
+                    analogy_exact_rows
+                    if analogy_exact_rows
+                    else (exact_source_rows or similar)
+                )
+                source_images = load_source_images(
+                    supabase,
+                    source_image_rows,
+                    max_images=2 if has_conflicting_source_answers(source_image_rows) else 1,
+                )
+                source_review_blocks_analogy = any(
+                    isinstance(row, dict)
+                    and (
+                        bool(row.get("source_review_needs_review"))
+                        or bool(str(row.get("source_review_warning") or "").strip())
+                    )
+                    for row in list(exact_source_rows) + list(similar) + list(analogy_exact_rows or [])
+                )
+                verbal_evidence_context = (
+                    None
+                    if source_review_blocks_analogy
+                    else build_verbal_analogy_context(analogy_evidence)
+                )
+                verbal_evidence = (
+                    None if source_review_blocks_analogy else analogy_evidence
+                )
+
+                student_prompt = (
+                    "طلب الطالب الأصلي:\n"
+                    + str(student_instruction or "حل الأسئلة المحددة في الصورة واشرحها.")
+                    + f"\n\nالمهمة الحالية: حل السؤال رقم {number} وحده في هذه المعالجة المستقلة."
+                    + (
+                        "\n\nالسياق المشترك الظاهر قبل الأسئلة (قد يكون قطعة استيعاب أو تعليمات القسم):\n"
+                        + shared_context
+                        if shared_context else ""
+                    )
+                    + f"\n\nنص السؤال رقم {number} المستخرج من الصورة:\n"
+                    + block_text
+                    + "\n\nاقرأ من الصورة الأصلية الجزء الذي يخص هذا الرقم فقط، ولا تستخدم خيارات "
+                    "السؤال السابق أو التالي. لا تجب عن أي رقم آخر. "
+                    "في التناظر اللفظي اكتب الزوج الأصلي، والعلاقة الدقيقة، والخيارات، "
+                    "ثم الإجابة وسبب اختيارها. في بقية أنواع اللفظي وضح كيف ينسجم الاختيار "
+                    "مع معنى الجملة أو سياق القطعة، ولا تكتفِ بذكر الحرف. "
+                    "استفد من بيانات المصدر المطابقة للتحقق، لكن استنتج العلاقة وفسّرها بدل نسخ "
+                    "الإجابة دون شرح. لا تخمّن خيارًا غير مقروء."
+                )
+                response_text = ask_gemini(
+                    student_prompt,
+                    similar_questions=source_context_rows,
+                    source_images=source_images,
+                    image_bytes=image_bytes,
+                    image_mime_type="image/jpeg",
+                    verbal_evidence_context=verbal_evidence_context,
+                    verbal_evidence=verbal_evidence,
+                    question_text_for_classification=block_text,
+                    question_kind=question_kind,
+                    same_type_examples=similar,
+                    exact_source_answer_context=exact_source_answer_context,
+                )
+                answer_engine = GEMINI_MODEL
+
+                if (
+                    is_verbal_question
+                    and exact_source_answer
+                    and exact_source_answer.get("status") == "supported"
+                ):
+                    guarded_response = guard_exact_source_answer_consistency(
+                        response_text,
+                        exact_source_answer,
+                    )
+                    if guarded_response != response_text:
+                        print(
+                            f"Photo request [{photo_trace_id}] question {number}: "
+                            "source answer consistency guard applied."
+                        )
+                        response_text = guarded_response
+
+                if is_verbal_question:
+                    section_metadata = resolve_exact_verbal_section(
+                        block_text,
+                        resolver_rows,
+                    )
+                    if section_metadata:
+                        section_line = (
+                            "القسم في المصدر: "
+                            + section_metadata["section_name"]
+                            + f" (رقم {section_metadata['section_number']})"
+                        )
+                        if section_line not in response_text:
+                            response_text += "\n\n" + section_line
+                    subcategory_label = verbal_subcategory_labels.get(
+                        question_kind.get("subcategory")
+                    )
+                    if (
+                        subcategory_label
+                        and question_kind.get("confidence") in {"high", "medium"}
+                    ):
+                        type_line = "نوع السؤال: " + subcategory_label
+                        if type_line not in response_text:
+                            response_text += "\n\n" + type_line
+
+                all_retrieval_rows.extend(source_context_rows)
+
+            if not re.search(
+                rf"السؤال\s+رقم\s+{int(number)}\b",
+                str(response_text or ""),
+            ):
+                response_text = f"السؤال رقم {number}\n\n" + str(response_text or "")
+            rendered_answers.append(str(response_text or "").strip())
+            audit_questions.append(f"السؤال رقم {number}: {block_text}")
+            answer_engines.append(answer_engine)
+            print(
+                f"Photo request [{photo_trace_id}] independent question {number} "
+                f"completed, engine={answer_engine}."
+            )
+        except Exception as exc:
+            print(
+                f"Photo request [{photo_trace_id}] independent question {number} "
+                f"failed: {type(exc).__name__}."
+            )
+            rendered_answers.append(
+                f"السؤال رقم {number}\nتعذر إكمال معالجة هذا السؤال الآن؛ لم أضع إجابة تخمينية."
+            )
+
+    if not rendered_answers:
+        reply_safely(
+            reply_message,
+            "لم أتمكن من تحديد كتل الأسئلة المطلوبة بوضوح. أرسل صورة أوضح.",
+        )
+        return
+
+    # Keep Telegram messages below its text limit while preserving question boundaries.
+    response_chunks = []
+    current_chunk = ""
+    separator = "\n\n────────────\n\n"
+    for answer in rendered_answers:
+        candidate = answer if not current_chunk else current_chunk + separator + answer
+        if current_chunk and len(candidate) > 3500:
+            response_chunks.append(current_chunk)
+            current_chunk = answer
+        else:
+            current_chunk = candidate
+    if current_chunk:
+        response_chunks.append(current_chunk)
+
+    question_audit_text = "\n\n".join(audit_questions)[:16000]
+    for chunk in response_chunks:
+        sent_message = reply_safely(reply_message, chunk)
+        answer_id = persist_answer_message(
+            reply_message,
+            sent_message,
+            question_audit_text or "أسئلة متعددة من صورة",
+            chunk,
+            all_retrieval_rows,
+            model_used=(
+                GEMINI_MODEL
+                if GEMINI_MODEL in answer_engines
+                else (answer_engines[0] if answer_engines else GEMINI_MODEL)
+            ),
+        )
+        attach_answer_feedback(sent_message, answer_id)
+
+    print(
+        f"Photo request [{photo_trace_id}] independent multi-question result: "
+        f"questions={len(rendered_answers)}, messages={len(response_chunks)}."
+    )
+
+
 def process_photo_for_answer(reply_message, photo_message, student_instruction):
     """Answer the user's actual request using the attached or replied-to photo."""
     photo_trace_id = uuid.uuid4().hex[:10]
@@ -836,6 +1143,16 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 f"QA photo OCR text [{photo_trace_id}]: "
                 f"{extracted_text[:1200]!r}"
             )
+
+        if photo_multi_question_request:
+            answer_multiple_photo_questions(
+                reply_message,
+                question_selection.get("question_blocks", []),
+                instruction,
+                image_bytes,
+                photo_trace_id,
+            )
+            return
 
         if not auto_section_lookup and extracted_text.strip():
             deterministic_photo_answer = (
