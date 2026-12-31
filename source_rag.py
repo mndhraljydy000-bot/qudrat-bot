@@ -1180,6 +1180,13 @@ def _attach_referenced_verbal_paragraphs(
             continue
 
         current_text = str(row.get("passage_text") or "")
+        if len(requested) == 1 and not current_text.strip():
+            # Preserve the established fail-closed rule for a bare single
+            # paragraph reference when no current passage text exists.
+            # Single-reference recovery is enabled only when a non-empty
+            # current passage is present but lacks the explicitly requested
+            # paragraph.
+            continue
         present = {
             number for number, _, _ in _numbered_paragraph_markers(current_text)
         }
