@@ -938,6 +938,40 @@ class SourceRagTests(unittest.TestCase):
             "vocabulary_candidate",
         )
 
+    def test_broad_semantic_association_label_stays_unclassified(self):
+        from source_rag import _verbal_subcategory_from_type
+
+        self.assertIsNone(
+            _verbal_subcategory_from_type("ارتباط دلالي")
+        )
+
+    def test_semantic_association_with_explicit_remainder_cue_infers_odd_one_out(self):
+        from source_rag import _infer_verbal_subcategory
+
+        stem = (
+            "الباقي خاص بالنساء ما عدا التاج للملوك "
+            "الباقي ترتيب لوصف اليوم ما عدا الأربعاء يوم محدد"
+        )
+        options = [
+            {"label": "أ", "text": "اليوم"},
+            {"label": "ب", "text": "غداً"},
+            {"label": "ج", "text": "الأربعاء"},
+        ]
+        self.assertEqual(
+            _infer_verbal_subcategory(stem, options),
+            "odd_one_out",
+        )
+
+    def test_short_association_stem_without_semantic_cue_stays_unclassified(self):
+        from source_rag import _infer_verbal_subcategory
+
+        self.assertIsNone(
+            _infer_verbal_subcategory(
+                "مشرط",
+                ["مشرط", "مقص", "سماعة", "مقعد"],
+            )
+        )
+
     def test_analogy_source_labels_remain_analogy(self):
         from source_rag import _verbal_subcategory_from_type
 
