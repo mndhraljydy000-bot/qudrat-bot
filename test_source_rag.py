@@ -3947,6 +3947,122 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         search.assert_not_called()
         self.assertNotIn("related_passage_segments", row)
 
+    def test_single_missing_paragraph_attaches_unique_same_section_aggregate_piece(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        query = (
+            "وفقا لما ورد في الفقرة (٣) كم نسبة المياه التي توفرها السدود ؟\\n"
+            "أ) ٠,٥ ٪\\nب) ١ ٪\\nج) ٢ ٪\\nد) ٢,٥ ٪"
+        )
+        row = question(
+            "ihab_verbal",
+            id=3740,
+            source_page_id=361,
+            scan_page=39,
+            section_id=274,
+            section_name="الحج والمواليد",
+            section_number=11,
+            question_text=(
+                "كم نسبة الأراضي المروية من مياه السدود ؟ "
+                "// وفقا لما ورد في الفقرة (٣) كم نسبة المياه التي توفرها السدود ؟"
+            ),
+            options=["٠,٥ ٪", "١ ٪", "٢ ٪", "٢,٥ ٪"],
+            stored_answer="٠,٥ ٪",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text=(
+                "المواليد والوفيات (صيغة مشابهة )\\n"
+                "في مطلع الستينات بدأت فرنسا تلاحظ قلة عدد المواليد ."
+            ),
+            needs_image=False,
+        )
+        adjacent_aggregate = {
+            "id": 24,
+            "passage_id": 24,
+            "source_code": "ihab_verbal",
+            "source_page_id": 360,
+            "scan_page": 38,
+            "section_name": "الحج والمواليد",
+            "section_number": 11,
+            "passage_text": (
+                "قطعة الحج\\n"
+                "بلغ عدد المسلمين حسب التعداد الرسمي أكثر من مليار نسمة، "
+                "وعشر هذا العدد راغبون في أداء فريضة الحج.\\n\\n"
+                "لقد قامت الدولة بحملات تنظيمية غذائية وصحية وهندسية "
+                "لتوفير الظروف لأداء حج خالي من المتاعب.\\n\\n"
+                "قطعة السدود\\n"
+                "يجب على البلدان أن يكون لها موارد مائية وفيرة، ويمكن أن توفر "
+                "موارد مائية من خلال البحار بنسبة ٨٦٪، والمياه الجوفية بنسبة "
+                "١٣.٥٪، والنسبة الباقية للسدود الطبيعية."
+            ),
+            "passage_match_score": 1.0,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]), patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[adjacent_aggregate],
+        ):
+            _attach_missing_verbal_section_passages(
+                object(), query, [row], 8
+            )
+
+        self.assertEqual(len(row.get("related_passage_segments") or []), 1)
+        attached = row["related_passage_segments"][0]
+        self.assertEqual(attached["paragraph_number"], 3)
+        self.assertEqual(attached["passage_id"], 24)
+        self.assertEqual(attached["scan_page"], 38)
+        self.assertIn("قطعة السدود", attached["passage_text"])
+        self.assertIn("٨٦٪", attached["passage_text"])
+        self.assertNotIn("قطعة الحج", attached["passage_text"])
+        self.assertNotIn("المواليد والوفيات", attached["passage_text"])
+
+    def test_single_missing_paragraph_fails_closed_when_adjacent_aggregate_match_is_tied(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        query = "وفقا لما ورد في الفقرة (٣) ما نسبة الموارد المائية ؟"
+        row = question(
+            "ihab_verbal",
+            id=3740,
+            source_page_id=361,
+            scan_page=39,
+            section_id=274,
+            section_name="الحج والمواليد",
+            section_number=11,
+            question_text=query,
+            options=["٠,٥ ٪", "١ ٪", "٢ ٪", "٢,٥ ٪"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text="المواليد والوفيات: نص مختلف عن الموارد.",
+            needs_image=False,
+        )
+        tied_aggregate = {
+            "id": 24,
+            "passage_id": 24,
+            "source_code": "ihab_verbal",
+            "source_page_id": 360,
+            "scan_page": 38,
+            "section_name": "الحج والمواليد",
+            "section_number": 11,
+            "passage_text": (
+                "قطعة مياه\\n"
+                "موارد مائية ونسبة الموارد المائية، البحار والمياه الجوفية.\\n\\n"
+                "قطعة سدود\\n"
+                "موارد مائية ونسبة الموارد المائية، البحار والمياه الجوفية."
+            ),
+            "passage_match_score": 1.0,
+        }
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]), patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[tied_aggregate],
+        ):
+            _attach_missing_verbal_section_passages(
+                object(), query, [row], 8
+            )
+
+        self.assertNotIn("related_passage_segments", row)
+
     def test_unlabelled_analogy_with_relation_suffix_is_inferred(self):
         from source_rag import _infer_verbal_subcategory
 
