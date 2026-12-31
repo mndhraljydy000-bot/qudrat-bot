@@ -2310,6 +2310,110 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual(resolved["section_name"], "المفردات")
         self.assertEqual(resolved["section_number"], 17)
 
+    def test_exact_lookup_matches_one_ihab_alternative_stem_with_full_option_guard(self):
+        from source_rag import _source_question_stems_match
+
+        saved_stem = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+            "// وفقاً لما جاء في الفقرة (٥) العالم الافتراضي والمحاكاة يعملان بطريقة تجعل الشخص :"
+        )
+        options = [
+            "يدرك طريقة عملها",
+            "يدرك عدم واقعيتها",
+            "غير واع بعدم واقعيتها",
+            "غير مدرك لأبعاد جاذبيتها",
+        ]
+        source_row = dict(
+            self.saved,
+            id=4584,
+            source_page_id=552,
+            question_text=saved_stem,
+            options=options,
+            stored_answer="غير واع بعدم واقعيتها",
+            category="verbal",
+            subcategory="reading_comprehension",
+            explanation=None,
+            source_file="ihab_verbal.pdf",
+            passage_id=None,
+            section_id=339,
+            question_order=1,
+            item_kind="unknown",
+            incomplete=False,
+            incomplete_reason=None,
+            needs_image=False,
+        )
+        page = {
+            "id": 552,
+            "source_code": "ihab_verbal",
+            "scan_page": 230,
+            "printed_page_label": None,
+            "image_storage_path": None,
+            "audit_status": "pending",
+        }
+        query = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\\n"
+            "أ) يدرك طريقة عملها\\n"
+            "ب) يدرك عدم واقعيتها\\n"
+            "ج) غير واع بعدم واقعيتها\\n"
+            "د) غير مدرك لأبعاد جاذبيتها"
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={
+                "questions": [source_row],
+                "source_pages": [page],
+                "sections": [{
+                    "id": 339,
+                    "name": "التوحيدي والعالم الافتراضي",
+                    "number": 76,
+                }],
+            },
+        )
+
+        exact = search_exact_source_questions(client, query)
+
+        self.assertEqual([row["id"] for row in exact], [4584])
+        self.assertTrue(exact[0]["exact_stem_match"])
+        self.assertTrue(exact[0]["exact_option_set_match"])
+        section = resolve_exact_verbal_section(query, exact)
+        self.assertEqual(section["section_name"], "التوحيدي والعالم الافتراضي")
+        self.assertEqual(section["section_number"], 76)
+
+        # Test the direct-key gate separately from the reading-comprehension
+        # policy that defers answer-only rows when passage evidence is present.
+        direct_row = dict(exact[0])
+        direct_row.pop("passage_text", None)
+        direct_row.pop("passage_highlights", None)
+        resolved = resolve_exact_source_answer(query, [direct_row])
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["record_ids"], [4584])
+        self.assertEqual(resolved["label"], "ج")
+        self.assertEqual(resolved["option_text"], "غير واع بعدم واقعيتها")
+
+        changed_options = query.replace(
+            "ج) غير واع بعدم واقعيتها", "ج) واع بعدم واقعيتها"
+        )
+        changed = search_exact_source_questions(client, changed_options)
+        self.assertEqual([row["id"] for row in changed], [4584])
+        self.assertFalse(changed[0]["exact_option_set_match"])
+        self.assertIsNone(resolve_exact_source_answer(changed_options, changed))
+
+        both_alternatives = saved_stem + "\\n" + "\\n".join(
+            f"{label}) {option}"
+            for label, option in zip(("أ", "ب", "ج", "د"), options)
+        )
+        self.assertFalse(_source_question_stems_match(saved_stem, saved_stem))
+        ambiguous = search_exact_source_questions(client, both_alternatives)
+        self.assertEqual(ambiguous, [])
+
+    def test_source_stem_variants_require_explicit_double_slash_delimiters(self):
+        from source_rag import _source_question_stems_match
+
+        self.assertTrue(_source_question_stems_match("صيغة أولى / / صيغة ثانية", "صيغة أولى"))
+        self.assertTrue(_source_question_stems_match("صيغة أولى // صيغة ثانية", "صيغة ثانية"))
+        self.assertFalse(_source_question_stems_match("صيغة أولى / صيغة ثانية", "صيغة أولى"))
+        self.assertFalse(_source_question_stems_match("صيغة أولى // صيغة ثانية", "صيغة أولى // صيغة ثانية"))
+
     def test_exact_lookup_retries_punctuation_spacing_variants(self):
         verbal = dict(
             self.saved,
