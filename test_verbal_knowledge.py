@@ -41,6 +41,38 @@ def row(row_id, question, options, answer=None, explanation=None,
 
 
 class VerbalKnowledgeTests(unittest.TestCase):
+    def test_analogy_evidence_context_does_not_disclose_source_section(self):
+        pairs = parse_analogy_pairs(
+            "كان : صار\\n"
+            "أ) سيارة : طيارة\\n"
+            "ب) كتابة : نحو"
+        )
+        source = row(
+            5895,
+            "كان : صار",
+            ["سيارة : طيارة"],
+            "سيارة : طيارة",
+            section_name="سرعة البديهة",
+            section_number=182,
+        )
+        source["analogy_evidence"] = {
+            "exact_stem_match": True,
+            "matched_option_indexes": [0],
+            "relation_hint": "فئة",
+        }
+        context = build_verbal_analogy_context({
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "rows": [source],
+            "exact_rows": [source],
+            "option_relation_evidence": [],
+        })
+
+        self.assertNotIn("القسم:", context)
+        self.assertNotIn("سرعة البديهة", context)
+        self.assertNotIn("رقم 182", context)
+        self.assertIn("سؤال ذلك السجل", context)
+
     def test_parses_stem_and_bullet_options(self):
         pairs = parse_analogy_pairs("كان : صار\n* سيارة : طيارة\n* طباعة : تأليف\n* نحو : كتابة\n* حدث : زمان")
         self.assertEqual(len(pairs), 5)
