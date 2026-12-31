@@ -108,7 +108,7 @@ def _labelled_options(text: str) -> List[str]:
 
 def _is_explicit_remainder_question(text: Any) -> bool:
     """Recognize 'الباقي ...' only as a leading odd-one-out instruction."""
-    lines = str(text or "").replace("\\r", "\\n").splitlines()
+    lines = str(text or "").replace("\r", "\n").splitlines()
     stem_lines = []
     for line in lines:
         if _OPTION_LINE_RE.match(line.strip()):
@@ -118,7 +118,7 @@ def _is_explicit_remainder_question(text: Any) -> bool:
     if len(_labelled_options(text)) < 3:
         return False
     stem = _normalize(" ".join(stem_lines))
-    return bool(re.match(r"^الباقي\\s+\\S+", stem))
+    return bool(re.match(r"^الباقي\s+\S+", stem))
 
 
 
