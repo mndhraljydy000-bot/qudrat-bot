@@ -1729,6 +1729,20 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertEqual(decision["status"], "conflict")
         self.assertIn("توجد إجابات متعارضة في سجلات السؤال المطابقة", format_direct_analogy_answer(result))
 
+    def test_bare_yamshi_relation_is_grouped_with_movement_in_variants(self):
+        from verbal_knowledge import _relation_semantic_key, _summarize_relations
+
+        self.assertEqual(_relation_semantic_key("يمشي"), "movement-in")
+        summary = _summarize_relations(
+            ["يتحرك في", "يسير في", "يجري في", "يمشي"]
+        )
+        self.assertFalse(summary["conflict"])
+        self.assertEqual(summary["semantic_keys"], ["movement-in"])
+        self.assertEqual(
+            summary["relation"],
+            "يتحرك في / يسير في / يجري في / يمشي",
+        )
+
     def test_same_meaning_relation_variants_are_listed_together_for_stem(self):
         query = (
             "حصان : مضمار\n"
