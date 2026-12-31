@@ -933,6 +933,45 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("الإجابة: ج) النور : الضياء", formatted)
         self.assertNotIn("غير محسومة", formatted)
 
+    def test_direct_analogy_maps_unlabelled_source_answer_to_labelled_saved_option(self):
+        query = (
+            "شجر : صمغ\\n"
+            "أ) حوت : عنبر\\n"
+            "ب) كأس : ماء\\n"
+            "ج) سيارة : وقود\\n"
+            "د) مطر : غيمة"
+        )
+        pairs = parse_analogy_pairs(query)
+        source = row(
+            3797,
+            "شجر : صمغ",
+            [
+                "أ) حوت : عنبر",
+                "ب) كأس : ماء",
+                "ج) سيارة : وقود",
+                "د) مطر : غيمة",
+            ],
+            "حوت : عنبر",
+            "العلاقة: نستخرج منه",
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [source],
+            "option_relation_evidence": [],
+        }
+
+        diagnostics = direct_analogy_source_diagnostics(evidence)
+        decision = build_direct_analogy_decision(evidence)
+
+        self.assertEqual(diagnostics["resolved_answers"], 1)
+        self.assertEqual(diagnostics["parsed_answers"], 1)
+        self.assertEqual(diagnostics["mapped_answers"], 1)
+        self.assertEqual(diagnostics["row_match_indexes"], [{"id": 3797, "indexes": [0]}])
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        self.assertEqual(decision["option"]["display"], "حوت : عنبر")
+
     def test_source_answer_variant_can_resolve_from_one_exact_complete_record(self):
         pairs = parse_analogy_pairs(
             "الكف : المنع\n"
