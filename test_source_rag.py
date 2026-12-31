@@ -5399,3 +5399,89 @@ class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
         )
         result = resolve_exact_source_answer(query, [attached])
         self.assertEqual(result["status"], "review_required")
+
+class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
+    def _source_row(self, **extra):
+        row = question(
+            "ihab_verbal",
+            id=5558,
+            category="verbal",
+            subcategory="analogy",
+            question_text="مشهور : مغمور العلاقة : تضاد",
+            options=[{"label": "أ", "text": "ظاهر : باطن"}],
+            stored_answer="أ",
+            explanation=None,
+            incomplete=False,
+            needs_image=False,
+        )
+        row.update(extra)
+        return row
+
+    def test_complete_flag_single_saved_choice_maps_to_unique_current_option(self):
+        row = self._source_row()
+        query = (
+            "مشهور : مغمور العلاقة : تضاد\n"
+            "أ) معروف : مشهور\n"
+            "ب) ظاهر : باطن\n"
+            "ج) واضح : جلي\n"
+            "د) قوي : متين"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "ظاهر : باطن")
+        self.assertTrue(result["partial_options_used"])
+        self.assertEqual(result["partial_option_record_ids"], [5558])
+
+    def test_complete_flag_single_saved_choice_is_rejected_when_absent(self):
+        row = self._source_row()
+        query = (
+            "مشهور : مغمور العلاقة : تضاد\n"
+            "أ) معروف : مشهور\n"
+            "ب) واضح : جلي\n"
+            "ج) قوي : متين\n"
+            "د) جميل : حسن"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertNotIn("supported", result["status"])
+
+    def test_complete_flag_single_saved_choice_is_rejected_when_duplicated(self):
+        row = self._source_row()
+        query = (
+            "مشهور : مغمور العلاقة : تضاد\n"
+            "أ) ظاهر : باطن\n"
+            "ب) معروف : مشهور\n"
+            "ج) ظاهر : باطن\n"
+            "د) قوي : متين"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "incomplete")
+
+    def test_complete_flag_single_choice_reading_question_keeps_passage_context_guard(self):
+        row = self._source_row(
+            id=5146,
+            subcategory="reading_comprehension",
+            question_text="جملة (على المرء ...) تدل على:",
+            options=["الوجوب"],
+            stored_answer="الوجوب",
+            passage_text="نص القطعة الذي يجب أن يفسر السؤال.",
+            passage_highlights=[],
+        )
+        query = (
+            "جملة (على المرء ...) تدل على:\n"
+            "أ) الوجوب\n"
+            "ب) الندب\n"
+            "ج) الإباحة\n"
+            "د) الكراهة"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertIsNone(result)
