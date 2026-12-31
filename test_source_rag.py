@@ -2620,6 +2620,52 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn(highlight, context)
         self.assertIn("جمل معلّمة في نص القطعة بالمصدر", context)
 
+
+    def test_single_content_only_passage_supplies_highlights_when_passage_row_is_missing(self):
+        stem = "ما الفكرة التي يؤكدها النص؟"
+        passage_text = "يعرض النص أثر التعاون في إنجاز الأعمال وتحقيق الأهداف."
+        highlight = "يساعد التعاون على إنجاز العمل بصورة أفضل."
+        options = ["التعاون", "الانعزال", "التأخير", "الإهمال"]
+        row = question(
+            "ihab_verbal",
+            id=9303,
+            source_page_id=932,
+            question_text=stem,
+            options=options,
+            category="verbal",
+            subcategory="reading_comprehension",
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [],
+                "source_pages": [{
+                    "id": 932,
+                    "raw_extraction": {
+                        "questions": [{
+                            "question_text": stem,
+                            "options": options,
+                        }],
+                    },
+                    "content_blocks": {
+                        "page_notes": [],
+                        "passages": [{
+                            "text": passage_text,
+                            "highlighted_sentences": [highlight],
+                        }],
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_text"], passage_text)
+        self.assertEqual(attached["passage_highlights"], [highlight])
+
+
     def test_content_block_highlights_never_cross_linked_passage_boundaries(self):
         stem = "ما الفكرة التي يؤكدها النص؟"
         first_text = "النص الأول يتحدث عن الزراعة والمحاصيل."
