@@ -136,32 +136,65 @@ def refine_question_kind_from_source_rows(
     question_kind: Optional[Dict[str, Any]],
     exact_source_rows: Iterable[Dict[str, Any]],
 ) -> Dict[str, Optional[str]]:
-    """Use an exact Ihab question-to-passage link to classify unknown verbal items."""
+    """Refine routing from exact Ihab records, preferring their explicit subtype."""
     current = dict(question_kind or {})
-    current_category = current.get("category")
-    current_subcategory = current.get("subcategory")
-    if current_subcategory not in {None, "", "unknown"}:
+    rows = [
+        row for row in exact_source_rows or []
+        if (
+            isinstance(row, dict)
+            and row.get("source_code") == "ihab_verbal"
+            and row.get("exact_stem_match") is True
+        )
+    ]
+    if not rows:
         return current
 
-    rows = [row for row in exact_source_rows or [] if isinstance(row, dict)]
-    for row in rows:
-        if (
-            row.get("source_code") == "ihab_verbal"
-            and row.get("passage_id") is not None
-            and row.get("exact_stem_match") is True
-        ):
-            return {
-                "category": "verbal",
-                "subcategory": "reading_comprehension",
-                "confidence": "high",
-                "reason": "exact_source_question_linked_to_passage",
-            }
+    # The exact source row may already carry a subtype recovered from its raw
+    # page extraction. This is stronger than a lexical classifier and must win
+    # even when the same question is also linked to a passage.
+    option_matched_rows = [
+        row for row in rows
+        if row.get("exact_option_set_match") is True
+    ]
+    preferred_rows = option_matched_rows or rows
+    known_subtypes = {
+        str(row.get("subcategory")).strip()
+        for row in preferred_rows
+        if row.get("subcategory")
+        and str(row.get("subcategory")).strip() not in {"unknown", "None"}
+    }
+    if len(known_subtypes) == 1:
+        return {
+            "category": "verbal",
+            "subcategory": next(iter(known_subtypes)),
+            "confidence": "high",
+            "reason": "exact_source_recorded_subcategory",
+        }
+    if len(known_subtypes) > 1:
+        # Exact duplicates with conflicting source labels are not safe to
+        # collapse into a passage-based or lexical guess.
+        return current
+    if current.get("subcategory") not in {None, "", "unknown"}:
+        # The source did not provide a subtype, so keep a clear question-shape
+        # classification instead of replacing it with a passage-link guess.
+        return current
 
-    if current_category is None and any(
-        row.get("source_code") == "ihab_verbal"
-        and row.get("exact_stem_match") is True
-        for row in rows
+    # A passage link alone is not a universal reading-comprehension label:
+    # Ihab also stores some vocabulary and other verbal items beside passages.
+    # Use it only when the exact stem AND the complete option set matched, and
+    # no more specific source subtype was available.
+    if option_matched_rows and all(
+        row.get("passage_id") is not None
+        for row in option_matched_rows
     ):
+        return {
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "confidence": "high",
+            "reason": "exact_source_question_linked_to_passage_without_subtype",
+        }
+
+    if current.get("category") is None:
         current["category"] = "verbal"
     return current
 
