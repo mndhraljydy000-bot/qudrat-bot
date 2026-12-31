@@ -3682,7 +3682,7 @@ def _attach_unlinked_reading_passage_overrides(
         )
         nearby = _nearby_verbal_passage_candidates(supabase_client, row)
         scored = []
-        seen_texts = set()
+        seen_candidate_keys = set()
         for candidate in nearby:
             if not isinstance(candidate, dict):
                 continue
@@ -3739,9 +3739,12 @@ def _attach_unlinked_reading_passage_overrides(
                     continue
 
             normalized_text = _normalize_arabic_search_text(candidate_text)
-            if not normalized_text or normalized_text in seen_texts:
+            # Duplicate representations on the same scan page are one candidate,
+            # but identical text on different pages remains a competing source.
+            candidate_key = (candidate_page, normalized_text)
+            if not normalized_text or candidate_key in seen_candidate_keys:
                 continue
-            seen_texts.add(normalized_text)
+            seen_candidate_keys.add(candidate_key)
             score = _candidate_similarity(
                 query_text,
                 {
@@ -4764,7 +4767,7 @@ def build_source_context(
                         else ""
                     )
                     passage_label = (
-                        f"نص القطعة المجاورة المختارة من القسم نفسه{page_note} "
+                        f"نص القطعة المجاورة المختارة ({passage_title}) من القسم نفسه{page_note} "
                         "بعد مطابقة موضوعها مع السؤال وخياراته:"
                     )
                 elif item_kind == "passage" and match_origin == "preceding_section_header":
