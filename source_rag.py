@@ -2320,7 +2320,17 @@ def _attach_verbal_page_passages(
                 ),
                 None,
             )
-        if linked_passage is None and len(page_passages) == 1:
+        # A single passage on the question's page is useful context, but it
+        # is not proof that the question is explicitly linked to that passage.
+        # Keep that distinction so a clearly better adjacent same-section
+        # passage can still replace an unrelated page-level candidate.
+        inferred_unlinked_page_passage = (
+            linked_passage is None
+            and row.get("passage_id") is None
+            and raw_passage_order is None
+            and len(page_passages) == 1
+        )
+        if inferred_unlinked_page_passage:
             linked_passage = page_passages[0]
             passage_order = linked_passage.get("display_order")
 
@@ -2478,10 +2488,19 @@ def _attach_verbal_page_passages(
             passage_text = str(linked_passage.get("passage_text") or "").strip()
             if passage_text:
                 row["passage_text"] = passage_text
-                row["passage_id"] = linked_passage.get("id")
-                row["passage_ids"] = [linked_passage.get("id")] if linked_passage.get("id") is not None else []
+                if not inferred_unlinked_page_passage:
+                    row["passage_id"] = linked_passage.get("id")
+                    row["passage_ids"] = (
+                        [linked_passage.get("id")]
+                        if linked_passage.get("id") is not None
+                        else []
+                    )
+                    row["match_origin"] = "same_source_page_passage"
+                else:
+                    row.pop("passage_id", None)
+                    row.pop("passage_ids", None)
+                    row["match_origin"] = "same_source_page_unlinked_passage_candidate"
                 row["passage_title"] = linked_passage.get("title") or row.get("passage_title")
-                row["match_origin"] = "same_source_page_passage"
         elif not row.get("passage_text") and len(selected_evidence_passages) == 1:
             fallback_text = str(selected_evidence_passages[0].get("text") or "").strip()
             if fallback_text:
