@@ -3042,6 +3042,115 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertEqual(attached["passage_highlights"], [second_highlight])
         self.assertNotIn(first_highlight, attached["passage_highlights"])
 
+    def test_multi_paragraph_gate_uses_current_query_not_saved_alternative_stems(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        saved_stem = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+            "// وفقاً لما جاء في الفقرة (٥) العالم الافتراضي والمحاكاة يعملان بطريقة تجعل الشخص :"
+        )
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            source_page_id=552,
+            scan_page=230,
+            section_id=339,
+            section_name="التوحيدي والعالم الافتراضي",
+            section_number=76,
+            question_text=saved_stem,
+            options=[
+                "يدرك طريقة عملها",
+                "يدرك عدم واقعيتها",
+                "غير واع بعدم واقعيتها",
+                "غير مدرك لأبعاد جاذبيتها",
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=None,
+            passage_text=None,
+            needs_image=False,
+        )
+        current_query = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\n"
+            "أ) يدرك طريقة عملها"
+        )
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[],
+        ), patch(
+            "source_rag._attach_referenced_verbal_paragraphs"
+        ) as attach_referenced:
+            result = _attach_missing_verbal_section_passages(
+                object(), current_query, [row], 8
+            )
+
+        self.assertIs(result[0], row)
+        self.assertEqual(attach_referenced.call_args.args[2], [])
+
+    def test_referenced_paragraph_attachment_uses_current_query_not_saved_alternatives(self):
+        from source_rag import _attach_referenced_verbal_paragraphs
+
+        saved_stem = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+            "// وفقاً لما جاء في الفقرة (٥) العالم الافتراضي والمحاكاة يعملان بطريقة تجعل الشخص :"
+        )
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            source_page_id=552,
+            scan_page=230,
+            section_id=339,
+            section_name="التوحيدي والعالم الافتراضي",
+            section_number=76,
+            question_text=saved_stem,
+            options=[
+                "يدرك طريقة عملها",
+                "يدرك عدم واقعيتها",
+                "غير واع بعدم واقعيتها",
+                "غير مدرك لأبعاد جاذبيتها",
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=None,
+            passage_text=None,
+            needs_image=False,
+        )
+        unrelated_same_section_passage = {
+            "id": 139,
+            "passage_id": 139,
+            "source_code": "ihab_verbal",
+            "source_page_id": 552,
+            "scan_page": 230,
+            "section_name": "التوحيدي والعالم الافتراضي",
+            "section_number": 76,
+            "passage_title": "قطعة التوحيدي",
+            "passage_text": (
+                "قطعة التوحيدي::\n"
+                "(١) فقرة أولى عن أبي حيان التوحيدي.\n"
+                "(٢) فقرة ثانية عن حياته.\n"
+                "(٣) فقرة ثالثة عن شخصيته.\n"
+                "(٤) فقرة رابعة عن إحراق الكتب.\n"
+                "(٥) فقرة خامسة غير موجودة في نص المصدر."
+            ),
+            "passage_match_score": 1.0,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+        current_query = "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان:"
+
+        with patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[],
+        ):
+            _attach_referenced_verbal_paragraphs(
+                object(),
+                current_query,
+                [row],
+                [unrelated_same_section_passage],
+            )
+
+        self.assertNotIn("related_passage_segments", row)
+
     def test_explicit_two_paragraph_question_attaches_missing_prior_paragraph_from_same_section(self):
         from source_rag import _attach_missing_verbal_section_passages
 

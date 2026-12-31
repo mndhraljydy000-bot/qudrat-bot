@@ -1173,7 +1173,9 @@ def _attach_referenced_verbal_paragraphs(
     for row in rows:
         if not isinstance(row, dict):
             continue
-        requested = _question_referenced_paragraph_numbers(row.get("question_text"))
+        # Saved Ihab stems can concatenate mutually exclusive alternatives with
+        # different paragraph references. Restrict retrieval to the active prompt.
+        requested = _question_referenced_paragraph_numbers(query_text)
         if not requested:
             continue
 
@@ -1328,12 +1330,15 @@ def _attach_missing_verbal_section_passages(
             and _verbal_group_key(row) is not None
         )
     }
+    # Use the active incoming query, not saved stems that may contain
+    # alternative phrasings separated by "//".
+    requested_paragraphs = _question_referenced_paragraph_numbers(query_text)
     referenced_paragraph_targets = [
         row for row in rows
         if (
             isinstance(row, dict)
             and row.get("source_code") == "ihab_verbal"
-            and len(_question_referenced_paragraph_numbers(row.get("question_text"))) >= 2
+            and len(requested_paragraphs) >= 2
         )
     ]
     if referenced_paragraph_targets:
@@ -1348,7 +1353,7 @@ def _attach_missing_verbal_section_passages(
                     "section_id": row.get("section_id"),
                     "scan_page": row.get("scan_page"),
                     "has_passage_text": bool(row.get("passage_text")),
-                    "paragraphs": _question_referenced_paragraph_numbers(row.get("question_text")),
+                    "paragraphs": requested_paragraphs,
                 }
                 for row in referenced_paragraph_targets
             ])

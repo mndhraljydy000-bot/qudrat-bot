@@ -7,6 +7,15 @@ from question_routing import (
 
 
 class QuestionRoutingTests(unittest.TestCase):
+    def test_source_section_label_is_only_attached_to_reading_comprehension(self):
+        from question_routing import should_attach_verbal_section_metadata
+
+        self.assertTrue(should_attach_verbal_section_metadata({"subcategory": "reading_comprehension"}))
+        for subtype in ("odd_one_out", "analogy", "sentence_completion", "contextual_error", "vocabulary_candidate", None):
+            with self.subTest(subcategory=subtype):
+                self.assertFalse(should_attach_verbal_section_metadata({"subcategory": subtype}))
+        self.assertFalse(should_attach_verbal_section_metadata(None))
+
     def test_classifies_verbal_analogy_from_pair_structure(self):
         text = (
             "حصان : مضمار\n"

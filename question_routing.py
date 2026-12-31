@@ -349,6 +349,11 @@ def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
     return result
 
 
+def should_attach_verbal_section_metadata(question_kind: Optional[Dict[str, Any]]) -> bool:
+    """Show a source section label only when the current item is reading comprehension."""
+    return str((question_kind or {}).get("subcategory") or "").strip().lower() == "reading_comprehension"
+
+
 def filter_similar_question_examples(
     rows: Optional[Iterable[Dict[str, Any]]],
     question_kind: Optional[Dict[str, Any]],
