@@ -2328,6 +2328,8 @@ def _attach_verbal_page_passages(
             linked_passage is None
             and row.get("passage_id") is None
             and raw_passage_order is None
+            and row.get("section_id") is not None
+            and row.get("scan_page") is not None
             and len(page_passages) == 1
         )
         if inferred_unlinked_page_passage:
