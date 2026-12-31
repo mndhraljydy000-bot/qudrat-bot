@@ -149,6 +149,31 @@ class QuestionRoutingTests(unittest.TestCase):
         self.assertEqual(result["category"], "verbal")
         self.assertEqual(result["subcategory"], "reading_comprehension")
 
+    def test_temporal_decade_guidance_calculates_sixth_decade_of_seventh_century(self):
+        from question_routing import temporal_decade_guidance
+
+        question = (
+            "معركة ذات الصواري كانت في:\\n"
+            "أ) الربع الثاني من القرن السابع\\n"
+            "ب) العقد السادس من القرن السابع\\n"
+            "ج) الربع الثالث من القرن السادس\\n"
+            "د) العقد الخامس من القرن السادس"
+        )
+        guidance = temporal_decade_guidance(question)
+
+        self.assertIn("601 إلى 700", guidance)
+        self.assertIn("651–660", guidance)
+        self.assertIn("سنة 655", guidance)
+        self.assertIn("لا تذكر نطاقًا يخالف السنة", guidance)
+
+    def test_temporal_decade_guidance_is_not_added_to_regular_reading_questions(self):
+        from question_routing import temporal_decade_guidance
+
+        self.assertEqual(
+            temporal_decade_guidance("الضمير في كلمة (قبلها) تعود على؟"),
+            "",
+        )
+
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
         self.assertEqual(result["category"], "quantitative")

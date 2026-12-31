@@ -437,8 +437,8 @@ def ask_gemini(
     # Use the original question/OCR text for classification and deterministic
     # solving. A follow-up instruction wrapper must not hide the actual exercise.
     classification_text = str(question_text_for_classification or user_text or "")
+    from question_routing import classify_question_kind, temporal_decade_guidance
     if question_kind is None:
-        from question_routing import classify_question_kind
         question_kind = classify_question_kind(classification_text)
 
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
@@ -523,6 +523,9 @@ def ask_gemini(
         "34. ميّز دائمًا بين السؤال المطابق والسؤال المشابه: عند التطابق النصي وتطابق مجموعة الخيارات، اعتمد إجابة المصدر وشرحه. إذا تطابق نص السؤال ولم تتطابق الخيارات أو لم تظهر كاملة، فلا تنقل حرف الإجابة؛ استفد من الشرح فقط. وإذا كان السجل لسؤال مشابه لا مطابق، فاستخرج منه العلاقة أو القانون أو خطوات الحل، ثم أعد تطبيقها على معطيات وخيارات سؤال الطالب من الصفر؛ لا تنقل إجابته المحفوظة أو ناتجه العددي إلى السؤال الحالي. صرّح عند الاستفادة من مثال مشابه بأنه مثال للاستدلال لا مفتاح الإجابة.\n"
         "35. وحّد تنسيق جميع أسئلة الكمي مهما اختلف نوعها: الإجابة أولًا، ثم عنوان (خطوات الحل:)، ثم خطوات مرقمة. في كل خطوة اذكر الفكرة الحسابية ثم اكتب المعادلة أو التناسب بوضوح. عند وجود كسور أو نسب، فضّل عرض البسط فوق خط الكسر والمقام تحته داخل <pre>، مع محاذاة الحدود المتساوية في أعمدة واضحة. لا تترك أسطر البسط وخط الكسر والمقام كنص عادي منفصل، ولا تختصر سلسلة الكسور إلى صيغة أفقية إذا كان العرض العمودي أوضح. اختم بالتعويض والحساب النهائي، مع الحفاظ على الرموز والقيم الصحيحة دون تغيير لمجرد التنسيق.\n\n"
     )
+    temporal_guidance = temporal_decade_guidance(classification_text)
+    if temporal_guidance:
+        prompt += temporal_guidance
     prompt += (
         "\nتصنيف السؤال قبل الاسترجاع: "
         + str(question_kind.get("category") or "غير محسوم")
