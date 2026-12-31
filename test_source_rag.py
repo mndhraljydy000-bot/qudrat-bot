@@ -11,6 +11,8 @@ from source_rag import (
     has_conflicting_source_answers,
     search_source_questions,
     _attach_missing_verbal_section_passages,
+    _attach_verbal_page_passages,
+    _attach_unlinked_reading_passage_overrides,
     search_source_knowledge,
     should_retrieve_quantitative_knowledge,
     section_metadata_from_matches,
@@ -4983,3 +4985,125 @@ class VerbalRemainderInferenceTests(unittest.TestCase):
                 ["ذائبة", "إيجابية", "سلبية"],
             )
         )
+
+
+class IhabUnlinkedAdjacentPassageTests(unittest.TestCase):
+    def test_single_page_passage_is_not_mistaken_for_an_explicit_link(self):
+        # Actual source layout for question 5732: unrelated satellite text on
+        # page 502, with the relevant Botox passage on page 501 in section 169.
+        section_name = "القمـر الصناعـي والبوتوكـس"
+        botox_text = (
+            "البوتوكس هي مادة مستخلصة من بكتيريا مطثية وشيقية، وتستخدم في "
+            "الاستخدامات الطبية وتنقسم الى قسمين، البوتوكس العلاجي والبوتوكس "
+            "التجميلي. وكانت بداية استخدام البوتوكس في عام ١٩٧٣. "
+            "البوتوكس التجميلي يساعد في شد تجاعيد الوجه ورفعها وقلة ظهور "
+            "التجاعيد فيها ويساعد البوتوكس في علاج التجاعيد والتشنجات الحادثة في البشرة."
+        )
+        satellite_text = (
+            "القمر الصناعي :: المحطة الفضائية عبارة عن قمر اصطناعي ضخم "
+            "يدور حول الأرض مدة طويلة. ويمكن للعلماء أن يعملوا فيه على مدى شهور متتالية."
+        )
+        query = (
+            "يفهم من النص أن :\\n"
+            "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\\n"
+            "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\\n"
+            "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\\n"
+            "د) بوتوكس التجميل يقلل من التجاعيد (البوتكس التجميلي يستخدم في علاج التجاعيد "
+            "(البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)"
+        )
+        row = {
+            "id": 5732,
+            "source_code": "ihab_verbal",
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "question_text": "١١. أي الآتي صحيح وفقا للنص ؟ / /يفهم من النص أن :",
+            "options": [
+                "البوتوكس التجميلي أقدم من البوتوكس العلاجي",
+                "البوتوكس العلاجي أقدم من البوتوكس التجميلي",
+                "البوتوكس العادي لا يستخدم إلا في علاج العين",
+                "بوتوكس التجميل يقلل من التجاعيد (البوتكس التجميلي يستخدم في علاج التجاعيد "
+                "(البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)",
+            ],
+            "stored_answer": "بوتوكس التجميل يقلل من التجاعيد (البوتكس التجميلي يستخدم في علاج التجاعيد "
+            "(البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)",
+            "source_file": "ihab_verbal.pdf",
+            "source_page_id": 824,
+            "scan_page": 502,
+            "passage_id": None,
+            "section_id": 432,
+            "section_name": section_name,
+            "section_number": 169,
+            "passage_text": None,
+            "passage_highlights": [],
+            "exact_stem_match": True,
+            "exact_option_set_match": True,
+            "incomplete": False,
+            "needs_image": False,
+        }
+        pages = [
+            {
+                "id": 822, "source_code": "ihab_verbal", "scan_page": 500,
+                "page_type": "section_header",
+                "raw_extraction": {"section": {"name": section_name, "number": 169}},
+                "content_blocks": {},
+            },
+            {
+                "id": 823, "source_code": "ihab_verbal", "scan_page": 501,
+                "page_type": "questions",
+                "raw_extraction": {"passages": [{
+                    "id": "P1", "title": "قطعة البوتكس ( نص مشابه )",
+                    "text": botox_text, "source_order": 1,
+                    "highlighted_sentences": [],
+                }]},
+                "content_blocks": {"passages": [{
+                    "id": "P1", "title": "قطعة البوتكس ( نص مشابه )",
+                    "text": botox_text, "highlighted_sentences": [],
+                }]},
+            },
+            {
+                "id": 824, "source_code": "ihab_verbal", "scan_page": 502,
+                "page_type": "questions", "raw_extraction": {},
+                "content_blocks": {"passages": [{
+                    "text": satellite_text, "highlighted_sentences": [],
+                }]},
+            },
+            {
+                "id": 825, "source_code": "ihab_verbal", "scan_page": 503,
+                "page_type": "section_header",
+                "raw_extraction": {
+                    "section": {"name": "غاز الهيليوم وصناعة الورق", "number": 170}
+                },
+                "content_blocks": {},
+            },
+        ]
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={
+                "questions": [],
+                "source_pages": pages,
+                "sections": [{"id": 432, "name": section_name, "number": 169}],
+                "passages": [
+                    {"id": 297, "title": "قطعة البوتكس ( نص مشابه )",
+                     "passage_text": botox_text, "source_page_id": 823,
+                     "display_order": 1},
+                    {"id": 298, "title": None, "passage_text": satellite_text,
+                     "source_page_id": 824, "display_order": 1},
+                ],
+            },
+        )
+
+        _attach_verbal_page_passages(client, [row])
+        self.assertIn("القمر الصناعي", row["passage_text"])
+        self.assertEqual(row.get("passage_id"), 298)
+        self.assertTrue(row.get("passage_link_inferred"))
+        self.assertEqual(row.get("match_origin"), "same_source_page_passage")
+
+        _attach_unlinked_reading_passage_overrides(client, query, [row])
+        override = row.get("source_passage_context_override")
+        self.assertIsNotNone(override)
+        self.assertEqual(override["scan_page"], 501)
+        self.assertEqual(override["passage_id"], 297)
+        context = build_source_context([row])
+        self.assertIn("قطعة البوتكس", context)
+        self.assertIn("البوتوكس التجميلي", context)
+        self.assertNotIn("القمر الصناعي :: المحطة الفضائية", context)
