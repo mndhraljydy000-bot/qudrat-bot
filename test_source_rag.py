@@ -2149,6 +2149,71 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual(resolved["status"], "supported")
         self.assertEqual(resolved["option_text"], "قبيلة : رجل")
 
+    def test_exact_verbal_lookup_ignores_instruction_after_all_options_and_guard_corrects_model_choice(self):
+        from source_rag import guard_exact_source_answer_consistency
+
+        stem = "الأخلاق الحسنة ......... السيئات ، أما الأخلاق السيئة فـ ........ الحسنات ."
+        source_row = {
+            "id": 5470,
+            "question_text": stem,
+            "options": [
+                {"label": "أ", "text": "تستر- تحجب"},
+                {"label": "ب", "text": "تتجاهل - تزيل"},
+            ],
+            "stored_answer": "أ",
+            "explanation": None,
+            "category": None,
+            "subcategory": None,
+            "incomplete": False,
+            "needs_image": False,
+            "source_file": "ihab_verbal.pdf",
+            "source_page_id": 758,
+            "passage_id": None,
+            "section_id": 410,
+            "question_order": 5,
+            "item_kind": "practice_question",
+        }
+        page = {
+            "id": 758,
+            "source_code": "ihab_verbal",
+            "scan_page": 436,
+            "printed_page_label": None,
+            "image_storage_path": None,
+            "audit_status": "pending",
+        }
+        query = (
+            stem + "\n"
+            "أ) تستر- تحجب\n"
+            "ب) تتجاهل - تزيل\n"
+            "أكمل الجملة، واشرح التوازن بين شطريها."
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={
+                "questions": [source_row],
+                "source_pages": [page],
+            },
+        )
+
+        exact = search_exact_source_questions(client, query)
+        self.assertEqual([row["id"] for row in exact], [5470])
+        self.assertTrue(exact[0]["exact_stem_match"])
+        self.assertTrue(exact[0]["exact_option_set_match"])
+
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "تستر- تحجب")
+
+        model_answer = (
+            "الإجابة: ب) تتجاهل - تزيل\n"
+            "سبب الاختيار: لأن الأخلاق تتجاهل السيئات وتزيل الحسنات."
+        )
+        guarded = guard_exact_source_answer_consistency(model_answer, resolved)
+        self.assertTrue(guarded.startswith("الإجابة الصحيحة: أ) تستر- تحجب"))
+        self.assertNotIn("الإجابة: ب)", guarded)
+        self.assertIn("سبب الاختيار", guarded)
+
     def test_exact_lookup_handles_verbal_questions_as_well(self):
         verbal = dict(
             self.saved,
