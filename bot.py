@@ -80,6 +80,7 @@ from question_routing import (
     filter_similar_question_examples,
     refine_question_kind_from_source_rows,
     should_use_exact_source_key_without_invented_reason,
+    should_attach_verbal_section_metadata,
 )
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -1061,7 +1062,7 @@ def answer_multiple_photo_questions(
                         )
                         response_text = guarded_response
 
-                if is_verbal_question:
+                if is_verbal_question and should_attach_verbal_section_metadata(question_kind):
                     section_metadata = resolve_exact_verbal_section(
                         block_text,
                         resolver_rows,
@@ -1974,10 +1975,12 @@ def handle_text(message):
                     )
                     response_text = guarded_response
 
-            section_metadata = resolve_exact_verbal_section(
-                search_text,
-                resolver_rows,
-            )
+            section_metadata = None
+            if should_attach_verbal_section_metadata(question_kind):
+                section_metadata = resolve_exact_verbal_section(
+                    search_text,
+                    resolver_rows,
+                )
             if section_metadata:
                 section_line = (
                     "القسم في المصدر: "
