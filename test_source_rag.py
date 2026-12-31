@@ -2737,6 +2737,138 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertEqual(attached["passage_highlights"], [second_highlight])
         self.assertNotIn(first_highlight, attached["passage_highlights"])
 
+    def test_explicit_two_paragraph_question_attaches_missing_prior_paragraph_from_same_section(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            id=3606,
+            source_page_id=328,
+            scan_page=6,
+            section_id=264,
+            section_name="الزلازل والسكري",
+            section_number=1,
+            question_text="يفهم من الفقرتين (1) و (2) أن عدد ضحايا الزلزال يرتبط:",
+            options=["بقوة الزلزال", "بتاريخ وقوعه", "بنوع المكان", "بتعدد حدوثه"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=2,
+            passage_text="(2) زلزال كمتشكة عام 1952م بلغت قوته تسع درجات ولم يسفر عن خسائر في الأرواح.",
+            needs_image=False,
+        )
+        prior_passage = {
+            "id": 1,
+            "passage_id": 1,
+            "source_code": "ihab_verbal",
+            "source_page_id": 327,
+            "scan_page": 5,
+            "section_name": "الزلازل والسكري",
+            "section_number": 1,
+            "passage_title": "قطعة الزلازل",
+            "passage_text": (
+                "قطعة سابقة لا تخص السؤال.\n\nالزلازل ::\n"
+                "(١) زلزال تشيلي عام (١٩٦٠) قتل ألفي شخص، "
+                "ثم انتقلت هزاته إلى أماكن أخرى وأوقعت خسائر مختلفة."
+            ),
+            "passage_match_score": 0.71,
+            "match_origin": "preceding_section_header",
+        }
+        unrelated_passage = dict(
+            prior_passage,
+            id=99,
+            passage_id=99,
+            source_page_id=400,
+            scan_page=78,
+            section_name="المدينة المنورة",
+            section_number=25,
+            passage_text="(١) فقرة من قسم آخر لا ترتبط بهذا السؤال.",
+        )
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[prior_passage, unrelated_passage],
+        ) as search:
+            attached_rows = _attach_missing_verbal_section_passages(
+                object(),
+                row["question_text"] + "\nأ) بقوة الزلزال",
+                [row],
+                8,
+            )
+
+        self.assertIs(attached_rows[0], row)
+        self.assertEqual(
+            [item["paragraph_number"] for item in row["related_passage_segments"]],
+            [1],
+        )
+        segment = row["related_passage_segments"][0]
+        self.assertEqual(segment["scan_page"], 5)
+        self.assertIn("(١) زلزال تشيلي", segment["passage_text"])
+        self.assertNotIn("قطعة سابقة لا تخص السؤال", segment["passage_text"])
+        self.assertNotIn("فقرة من قسم آخر", segment["passage_text"])
+        self.assertEqual(search.call_count, 1)
+
+        context = build_source_context([row])
+        self.assertIn("نص الفقرة رقم 1 المرتبطة بالسؤال", context)
+        self.assertIn("زلزال تشيلي عام", context)
+        self.assertIn("زلزال كمتشكة", context)
+
+    def test_referenced_paragraph_attachment_does_not_cross_verbal_section_boundary(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            id=3606,
+            source_page_id=328,
+            scan_page=6,
+            section_id=264,
+            section_name="الزلازل والسكري",
+            section_number=1,
+            question_text="يفهم من الفقرتين (1) و (2) أن عدد ضحايا الزلزال يرتبط:",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text="(2) زلزال كمتشكة عام 1952م.",
+            needs_image=False,
+        )
+        other_section = {
+            "id": 99,
+            "passage_id": 99,
+            "source_code": "ihab_verbal",
+            "source_page_id": 400,
+            "scan_page": 78,
+            "section_name": "المدينة المنورة",
+            "section_number": 25,
+            "passage_text": "(١) فقرة من قسم آخر.",
+            "passage_match_score": 0.9,
+        }
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[other_section]):
+            _attach_missing_verbal_section_passages(
+                object(), row["question_text"], [row], 8
+            )
+
+        self.assertNotIn("related_passage_segments", row)
+
+    def test_single_paragraph_reference_does_not_expand_to_neighbouring_passages(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            source_page_id=328,
+            section_name="الزلازل والسكري",
+            section_number=1,
+            question_text="يفهم من الفقرة (2) أن عدد الضحايا يرتبط:",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text="(2) زلزال كمتشكة لم يسفر عن خسائر في الأرواح.",
+            needs_image=False,
+        )
+        with patch("source_rag.search_verbal_passage_sections") as search:
+            _attach_missing_verbal_section_passages(
+                object(), row["question_text"], [row], 8
+            )
+        search.assert_not_called()
+        self.assertNotIn("related_passage_segments", row)
+
     def test_question_review_note_marked_needs_review_blocks_direct_answer(self):
         stem = "العدل : الميزان العلاقة: يمثله"
         row = question(
