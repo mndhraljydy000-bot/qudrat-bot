@@ -3676,11 +3676,11 @@ def search_exact_source_questions(
             # the stored string literally; an exact source variant such as
             # "النص أن" or "خَلَصَتْ أمن" otherwise cannot be fetched.
             surface_text = re.sub(
-                r"[^\\u0600-\\u06FF0-9a-z]+",
+                r"[^\u0600-\u06FF0-9a-z]+",
                 " ",
                 str(stem or "").casefold(),
             )
-            surface_tokens = re.sub(r"\\s+", " ", surface_text).strip().split()
+            surface_tokens = re.sub(r"\s+", " ", surface_text).strip().split()
             ta_marbuta_variants = [
                 token[:-1] + "ة" if token.endswith("ه") else token
                 for token in folded_tokens
