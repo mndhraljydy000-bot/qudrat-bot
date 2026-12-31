@@ -1356,14 +1356,17 @@ def _attach_missing_verbal_section_passages(
             and bool(requested_paragraphs)
             and (
                 len(requested_paragraphs) >= 2
-                or any(
-                    number not in {
-                        marker_number
-                        for marker_number, _, _ in _numbered_paragraph_markers(
-                            row.get("passage_text")
-                        )
-                    }
-                    for number in requested_paragraphs
+                or (
+                    bool(row.get("passage_text"))
+                    and any(
+                        number not in {
+                            marker_number
+                            for marker_number, _, _ in _numbered_paragraph_markers(
+                                row.get("passage_text")
+                            )
+                        }
+                        for number in requested_paragraphs
+                    )
                 )
             )
         )
