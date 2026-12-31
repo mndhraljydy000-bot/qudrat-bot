@@ -57,6 +57,15 @@ class QuestionRoutingTests(unittest.TestCase):
         self.assertEqual(result["subcategory"], "odd_one_out")
         self.assertEqual(result["confidence"], "high")
 
+    def test_classifies_contextual_error_when_option_has_leading_waw(self):
+        text = (
+            "يلقى الشاعر كلمته العصماء فتحرك النفوس وتطرب الأسماع.\n"
+            "أ) كلمته\nب) العصماء\nج) النفوس\nد) تطرب"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "contextual_error")
+
     def test_classifies_contextual_error_from_sentence_and_word_choices(self):
         result = classify_question_kind(
             "ظنونك السيئة سوف تقودك فأحسن الظن.\n"
