@@ -3476,6 +3476,32 @@ def _source_query_stem(query_text: str) -> str:
     return "\n".join(kept).strip()
 
 
+# Ihab can store mutually exclusive OCR question phrasings in one stem. Only
+# explicit double-slash separators are treated as alternatives; a single slash
+# remains ordinary question text. A query must match exactly one saved variant.
+_SOURCE_QUESTION_ALTERNATIVE_SEPARATOR = re.compile(r"\\s+(?://|/\\s+/)\\s+")
+
+
+def _normalized_source_question_stem_variants(value: Any) -> set[str]:
+    text = str(value or "").strip()
+    if not text:
+        return set()
+    variants = _SOURCE_QUESTION_ALTERNATIVE_SEPARATOR.split(text)
+    return {
+        normalized
+        for normalized in (_normalize_source_option(item) for item in variants)
+        if normalized
+    }
+
+
+def _source_question_stems_match(saved_stem: Any, query_stem: Any) -> bool:
+    saved_variants = _normalized_source_question_stem_variants(saved_stem)
+    query_variants = _normalized_source_question_stem_variants(query_stem)
+    # If a user submits multiple alternatives together, do not guess which
+    # prompt is active even when the complete stored string matches.
+    return len(saved_variants.intersection(query_variants)) == 1
+
+
 def resolve_exact_verbal_section(
     query_text: str,
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
@@ -3511,8 +3537,8 @@ def resolve_exact_verbal_section(
         ):
             continue
 
-        row_stem = _normalize_source_option(row.get("question_text"))
-        if not row_stem or row_stem != query_stem:
+        row_stem = str(row.get("question_text") or "").strip()
+        if not row_stem or not _source_question_stems_match(row_stem, query_stem):
             continue
 
         source_options = _source_option_texts(row.get("options"))
@@ -3603,8 +3629,7 @@ def search_exact_source_questions(
                     isinstance(row, dict)
                     and row.get("id") is not None
                     and row.get("source_page_id") is not None
-                    and _normalize_source_option(row.get("question_text"))
-                        == _normalize_source_option(stem)
+                    and _source_question_stems_match(row.get("question_text"), stem)
                 )
             ] if isinstance(rows, list) else []
 
@@ -3805,8 +3830,8 @@ def resolve_exact_source_answer(
         if row.get("record_type") == "passage" or row.get("item_kind") == "passage":
             continue
 
-        row_stem = _normalize_source_option(row.get("question_text"))
-        if not row_stem or row_stem != normalized_stem:
+        row_stem = str(row.get("question_text") or "").strip()
+        if not row_stem or not _source_question_stems_match(row_stem, query_stem):
             continue
 
         if (
