@@ -4016,19 +4016,19 @@ def search_exact_source_questions(
             })
             results.append(merged)
         # Keep exact full-option matches at the front of the compact source context.
-    results.sort(
-        key=lambda row: bool(row.get("exact_option_set_match")),
-        reverse=True,
-    )
-    enriched_results = _attach_verbal_source_metadata(
-        supabase_client,
-        results[:safe_count],
-    )
-    return _attach_unlinked_reading_passage_overrides(
-        supabase_client,
-        query_text,
-        enriched_results,
-    )
+        results.sort(
+            key=lambda row: bool(row.get("exact_option_set_match")),
+            reverse=True,
+        )
+        enriched_results = _attach_verbal_source_metadata(
+            supabase_client,
+            results[:safe_count],
+        )
+        return _attach_unlinked_reading_passage_overrides(
+            supabase_client,
+            query_text,
+            enriched_results,
+        )
     except Exception as exc:
         logger.warning(
             "Exact source question lookup unavailable (%s)", type(exc).__name__
