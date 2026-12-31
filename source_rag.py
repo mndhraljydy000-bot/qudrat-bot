@@ -1389,6 +1389,85 @@ def _passage_records_for_question(
     # Legacy rows without a passage link are safe only when the page has one passage.
     return records if len(records) == 1 else []
 
+
+
+def _content_block_passages_for_question(
+    content_blocks: Any,
+    linked_passage: Optional[Dict[str, Any]],
+    selected_raw_passages: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Read highlighted passage blocks only when their full text uniquely matches the linked passage."""
+    blocks = _coerce_page_extraction(content_blocks)
+    if not blocks:
+        return []
+
+    raw_records = blocks.get("passages")
+    if not isinstance(raw_records, list) or not raw_records:
+        return []
+
+    linked_text = (
+        str(linked_passage.get("passage_text") or "").strip()
+        if isinstance(linked_passage, dict)
+        else ""
+    )
+    if not linked_text and len(selected_raw_passages or []) == 1:
+        linked_text = str((selected_raw_passages or [])[0].get("text") or "").strip()
+    if not linked_text:
+        return []
+
+    target = _normalize_arabic_search_text(linked_text)
+    if not target:
+        return []
+
+    matches = []
+    for item in raw_records:
+        if not isinstance(item, dict):
+            continue
+        text_value = str(item.get("text") or item.get("passage_text") or "").strip()
+        if text_value and _normalize_arabic_search_text(text_value) == target:
+            matches.append(dict(item))
+
+    # Fail closed when the content block is a page-wide aggregate, the text
+    # differs from the linked passage, or multiple blocks have the same text.
+    return matches if len(matches) == 1 else []
+
+
+def _merge_passage_evidence_records(
+    primary_records: Optional[List[Dict[str, Any]]],
+    supplemental_records: Optional[List[Dict[str, Any]]],
+) -> List[Dict[str, Any]]:
+    """Merge duplicate passage records by exact normalized text without combining distinct passages."""
+    merged = [dict(item) for item in (primary_records or []) if isinstance(item, dict)]
+    for supplemental in supplemental_records or []:
+        if not isinstance(supplemental, dict):
+            continue
+        supplemental_text = _normalize_arabic_search_text(
+            supplemental.get("text") or supplemental.get("passage_text")
+        )
+        matches = [
+            item for item in merged
+            if supplemental_text
+            and _normalize_arabic_search_text(item.get("text") or item.get("passage_text"))
+                == supplemental_text
+        ]
+        if len(matches) == 1:
+            target = matches[0]
+            existing_highlights = target.get("highlighted_sentences")
+            highlights = list(existing_highlights) if isinstance(existing_highlights, list) else []
+            for value in supplemental.get("highlighted_sentences") or []:
+                if isinstance(value, str) and value.strip() and value not in highlights:
+                    highlights.append(value)
+            if highlights:
+                target["highlighted_sentences"] = highlights
+            if not target.get("review_note") and supplemental.get("review_note"):
+                target["review_note"] = supplemental.get("review_note")
+            if supplemental.get("needs_review") is True:
+                target["needs_review"] = True
+        elif not matches:
+            merged.append(dict(supplemental))
+        # Multiple identical records are ambiguous; do not guess which one to merge.
+    return merged
+
 def _attach_verbal_page_passages(
     supabase_client: Any,
     rows: List[Dict[str, Any]],
@@ -1541,9 +1620,18 @@ def _attach_verbal_page_passages(
             raw_question,
             passage_order=passage_order,
         )
+        selected_content_passages = _content_block_passages_for_question(
+            content_blocks,
+            linked_passage,
+            selected_raw_passages,
+        )
+        selected_evidence_passages = _merge_passage_evidence_records(
+            selected_raw_passages,
+            selected_content_passages,
+        )
         highlights = []
         evidence_records = []
-        for item in selected_raw_passages:
+        for item in selected_evidence_passages:
             item_highlights = [
                 str(value).strip()
                 for value in (item.get("highlighted_sentences") or [])
@@ -1595,8 +1683,8 @@ def _attach_verbal_page_passages(
                 row["passage_ids"] = [linked_passage.get("id")] if linked_passage.get("id") is not None else []
                 row["passage_title"] = linked_passage.get("title") or row.get("passage_title")
                 row["match_origin"] = "same_source_page_passage"
-        elif not row.get("passage_text") and len(selected_raw_passages) == 1:
-            fallback_text = str(selected_raw_passages[0].get("text") or "").strip()
+        elif not row.get("passage_text") and len(selected_evidence_passages) == 1:
+            fallback_text = str(selected_evidence_passages[0].get("text") or "").strip()
             if fallback_text:
                 row["passage_text"] = fallback_text
                 row["match_origin"] = "source_page_raw_passage"
@@ -2562,6 +2650,16 @@ def _source_query_stem(query_text: str) -> str:
             continue
         if not kept:
             line = _SOURCE_QUESTION_NUMBER_PREFIX.sub("", line, count=1).strip()
+            # Some source records omit the leading instruction word from the
+            # saved stem (for example: "اختر المفردة الشاذة" vs "المفردة الشاذة").
+            # Remove it only for explicit word/odd-one-out prompts; the exact
+            # option-set check below still has to match before a saved answer is used.
+            line = re.sub(
+                r"^(?:اختر|حدد|حدّد)\\s+(?=(?:المفردة|الكلمة)\\b)",
+                "",
+                line,
+                count=1,
+            ).strip()
         if line:
             kept.append(line)
     return "\n".join(kept).strip()
