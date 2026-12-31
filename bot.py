@@ -32,6 +32,7 @@ from bot_runtime import (
     telegram_error_summary,
     build_question_ocr_prompt,
     build_quantitative_focus_ocr_prompt,
+    select_photo_question_text,
 )
 
 from source_rag import (
@@ -768,10 +769,47 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
         instruction = (student_instruction or "").strip()
         has_explicit_instruction = bool(instruction)
         extracted_text = extract_question_text(image_bytes, "image/jpeg", caption)
-        retrieval_text = extracted_text
+        question_selection = select_photo_question_text(extracted_text, instruction)
+        photo_question_mode = question_selection.get("status", "single")
+        visible_question_numbers = question_selection.get("visible_numbers", [])
+        selected_question_numbers = question_selection.get("selected_numbers", [])
+        if photo_question_mode == "ambiguous":
+            visible = "، ".join(str(number) for number in visible_question_numbers)
+            reply_safely(
+                reply_message,
+                "تظهر في الصورة عدة أسئلة مرقّمة (" + visible + "). "
+                "حدّد رقم السؤال الذي تريد شرحه، أو اكتب: حل جميع الأسئلة الواضحة.",
+            )
+            print(
+                f"Photo request [{photo_trace_id}] question selection: "
+                f"status=ambiguous, visible_numbers={visible_question_numbers}."
+            )
+            return
+        if photo_question_mode == "not_found":
+            missing = "، ".join(str(number) for number in question_selection.get("missing_numbers", []))
+            reply_safely(
+                reply_message,
+                "لم أتمكن من تمييز السؤال رقم " + missing + " في النص المستخرج من الصورة. "
+                "أرسل صورة أوضح يظهر فيها رقم السؤال كاملًا.",
+            )
+            print(
+                f"Photo request [{photo_trace_id}] question selection: "
+                f"status=not_found, missing_numbers={question_selection.get('missing_numbers', [])}."
+            )
+            return
+        retrieval_text = question_selection.get("text") or extracted_text
+        photo_multi_question_request = (
+            photo_question_mode == "all" or len(selected_question_numbers) > 1
+        )
+        print(
+            f"Photo request [{photo_trace_id}] question selection: "
+            f"status={photo_question_mode}, visible_numbers={visible_question_numbers}, "
+            f"selected_numbers={selected_question_numbers}."
+        )
         auto_section_lookup = (
             not has_explicit_instruction
-            and is_passage_only_text(extracted_text)
+            and not photo_multi_question_request
+            and is_passage_only_text(retrieval_text)
         )
         deterministic_photo_answer = None
         protected_kind = None
@@ -864,9 +902,28 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
 
         search_text = retrieval_text or caption
         # Classify the actual question before retrieving same-type examples.
-        question_kind = classify_question_kind(search_text)
-        # Independent exact question lookup across the full saved corpus.
-        exact_source_rows = search_exact_source_questions(supabase, search_text)
+        question_kind = (
+            {"category": "verbal", "subcategory": "multiple_questions", "confidence": "high"}
+            if photo_multi_question_request
+            else classify_question_kind(search_text)
+        )
+        # For a multi-question photo, retrieve each numbered stem separately;
+        # never run one classifier or analogy resolver over the whole page.
+        if photo_multi_question_request:
+            exact_source_rows = []
+            seen_exact_ids = set()
+            for question_block in question_selection.get("question_blocks", []):
+                block_text = str(question_block.get("text") or "").strip()
+                if not block_text:
+                    continue
+                for row in search_exact_source_questions(supabase, block_text) or []:
+                    row_id = row.get("id") if isinstance(row, dict) else None
+                    if row_id is None or row_id not in seen_exact_ids:
+                        exact_source_rows.append(row)
+                        if row_id is not None:
+                            seen_exact_ids.add(row_id)
+        else:
+            exact_source_rows = search_exact_source_questions(supabase, search_text)
         print(
             f"Photo request [{photo_trace_id}] exact-source lookup: "
             f"rows={len(exact_source_rows)}, "
@@ -879,7 +936,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 question_kind=question_kind,
                 match_count=8,
             )
-            if search_text.strip()
+            if search_text.strip() and not photo_multi_question_request
             else []
         )
         # Keep the three same-type examples even for analogy questions. Exact
@@ -890,7 +947,7 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
                 search_text,
                 source_rows=list(exact_source_rows or []) + list(similar or []),
             )
-            if search_text.strip()
+            if search_text.strip() and not photo_multi_question_request
             else None
         )
 
@@ -974,7 +1031,11 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             attach_answer_feedback(sent_message, answer_id)
             return
 
-        exact_source_answer = resolve_exact_source_answer(search_text, exact_source_rows)
+        exact_source_answer = (
+            resolve_exact_source_answer(search_text, exact_source_rows)
+            if not photo_multi_question_request
+            else None
+        )
         if exact_source_answer and exact_source_answer.get("status") in {"conflict", "review_required"}:
             reply_safely(
                 reply_message,
@@ -1060,6 +1121,19 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             + "\n\nاعتمد على صورة الطالب نفسها عند وجود اختلاف، "
             "ونفّذ طلبه تحديدًا بدل افتراض أنه يريد حل سؤال إذا كان طلبه مختلفًا."
         )
+        if photo_multi_question_request:
+            student_prompt += (
+                "\n\nالصورة تحتوي على عدة أسئلة مستقلة. أجب عن كل كتلة مرقّمة على حدة، "
+                "واكتب رقم كل سؤال قبل إجابته. لا تنقل أي خيار أو جزء من نص سؤال إلى السؤال الذي يليه، "
+                "ولا تدمج خيارات سؤالين. إذا طلب الطالب أرقامًا محددة فأجب عن هذه الأرقام فقط. "
+                "إذا تعذر قراءة سؤال بعينه، اذكر رقمه واطلب صورة أوضح بدل التخمين."
+            )
+        elif photo_question_mode == "selected":
+            student_prompt += (
+                "\n\nالمطلوب هو السؤال/الأسئلة المحددة بالأرقام " +
+                "، ".join(str(number) for number in selected_question_numbers) +
+                " فقط. تجاهل بقية الأسئلة الظاهرة في الصورة، ولا تجعل بداية السؤال التالي ضمن خيارات المطلوب."
+            )
         if protected_kind and not deterministic_photo_answer:
             student_prompt += (
                 f"\n\nهذه مسألة {protected_kind}. قد يكون استخراج النص الآلي "
