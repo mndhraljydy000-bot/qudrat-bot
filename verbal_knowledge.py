@@ -351,6 +351,10 @@ def _resolved_stored_answer(row: Dict[str, Any]) -> Optional[str]:
             return option_text
         if option_text and normalize_phrase(option_text) == normalized_answer:
             return option_text
+        if option_text:
+            unlabelled_option_text = _OPTION_LABEL_RE.sub("", option_text, count=1).strip()
+            if normalize_phrase(unlabelled_option_text) == normalized_answer:
+                return option_text
 
         # Ihab stores analogy answers as an unlabelled pair, while its saved
         # choices often include their visible labels ("أ) ..."). Compare the
