@@ -2295,14 +2295,44 @@ def _attach_verbal_page_passages(
         )
         aggregate_segment_selection = None
         aggregate_segment_ambiguous = False
-        if (
+        should_probe_aggregate_segment = (
             linked_passage is not None
+            and row.get("source_code") == "ihab_verbal"
+            and row.get("subcategory") == "reading_comprehension"
+        )
+        should_select_aggregate_segment = (
+            should_probe_aggregate_segment
             and row.get("passage_id") is None
             and raw_passage_order is None
-        ):
+        )
+        if should_probe_aggregate_segment:
+            print(
+                "Verbal aggregate passage probe: "
+                f"question_id={row.get('id')}, "
+                f"page={row.get('scan_page')}, "
+                f"page_passages={len(page_passages)}, "
+                f"row_passage_id_present={row.get('passage_id') is not None}, "
+                f"raw_passages={len(raw_linked_passages)}, "
+                f"raw_passage_order={raw_passage_order}, "
+                f"select_gate={should_select_aggregate_segment}, "
+                f"passage_chars={len(str(linked_passage.get('passage_text') or ''))}, "
+                f"embedded_segments={len(_split_aggregate_verbal_passage_segments(linked_passage.get('passage_text')))}"
+            )
+        if should_select_aggregate_segment:
             aggregate_segment_selection = _select_aggregate_verbal_passage_segment(
                 row,
                 linked_passage.get("passage_text"),
+            )
+            print(
+                "Verbal aggregate passage selection: "
+                f"question_id={row.get('id')}, "
+                f"page={row.get('scan_page')}, "
+                f"status={'ambiguous' if aggregate_segment_selection and aggregate_segment_selection.get('ambiguous') else 'selected' if aggregate_segment_selection else 'not_aggregate'}, "
+                f"segment={aggregate_segment_selection.get('segment_index', -1) + 1 if aggregate_segment_selection and not aggregate_segment_selection.get('ambiguous') else None}, "
+                f"segment_count={aggregate_segment_selection.get('segment_count') if aggregate_segment_selection else 0}, "
+                f"score={aggregate_segment_selection.get('score') if aggregate_segment_selection else None}, "
+                f"margin={aggregate_segment_selection.get('margin') if aggregate_segment_selection else None}, "
+                f"reason={aggregate_segment_selection.get('reason') if aggregate_segment_selection else None}"
             )
             if aggregate_segment_selection is not None:
                 if aggregate_segment_selection.get("ambiguous"):
@@ -2318,27 +2348,6 @@ def _attach_verbal_page_passages(
                     # after unique segment selection has failed.
                     selected_raw_passages = []
                     linked_passage = None
-                    logger.info(
-                        "Verbal aggregate passage segment not attached: "
-                        "question_id=%s, page=%s, segments=%s, reason=%s, score=%s, margin=%s",
-                        row.get("id"),
-                        row.get("scan_page"),
-                        aggregate_segment_selection.get("segment_count"),
-                        aggregate_segment_selection.get("reason"),
-                        aggregate_segment_selection.get("best_score"),
-                        aggregate_segment_selection.get("margin"),
-                    )
-                else:
-                    logger.info(
-                        "Verbal aggregate passage segment selected: "
-                        "question_id=%s, page=%s, segment=%s/%s, score=%.3f, margin=%.3f",
-                        row.get("id"),
-                        row.get("scan_page"),
-                        aggregate_segment_selection.get("segment_index", 0) + 1,
-                        aggregate_segment_selection.get("segment_count", 0),
-                        aggregate_segment_selection.get("score", 0.0),
-                        aggregate_segment_selection.get("margin", 0.0),
-                    )
 
         selected_content_passages = (
             []
