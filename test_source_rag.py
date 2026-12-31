@@ -2812,6 +2812,96 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn("زلزال تشيلي عام", context)
         self.assertIn("زلزال كمتشكة", context)
 
+    def test_explicit_prior_paragraph_loads_from_adjacent_same_section_page_when_similarity_search_misses(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            id=3606,
+            source_page_id=328,
+            scan_page=6,
+            section_id=264,
+            section_name="الزلازل والسكري",
+            section_number=1,
+            question_text="يفهم من الفقرتين (1) و (2) أن عدد ضحايا الزلزال يرتبط:",
+            options=["بقوة الزلزال", "بتاريخ وقوعه", "بنوع المكان", "بتعدد حدوثه"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=2,
+            passage_text="(2) زلزال كمتشكة عام 1952م بلغت قوته تسع درجات ولم يسفر عن خسائر في الأرواح.",
+            needs_image=False,
+        )
+        page_five_text = (
+            "مقدمة بعيدة.\\n\\nالزلازل ::\\n"
+            "(١) منذ بدء تسجيل الزلازل علمياً فإن أعتى الزلازل كانت على النحو التالي: "
+            "زلزال تشيلي سجل ٩,٥ درجات، وزلزال ألاسكا عام ١٩٦٤ وصلت قوته إلى ٩,٢ درجات."
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [
+                    {
+                        "id": 326,
+                        "scan_page": 4,
+                        "page_type": "section_header",
+                        "raw_extraction": {
+                            "section": {"name": "الزلازل والسكري", "number": 1}
+                        },
+                    },
+                    {
+                        "id": 327,
+                        "scan_page": 5,
+                        "page_type": "questions",
+                        "raw_extraction": {"passages": [{"id": "raw-p1", "text": page_five_text}]},
+                        "content_blocks": {},
+                    },
+                    {
+                        "id": 328,
+                        "scan_page": 6,
+                        "page_type": "questions",
+                        "raw_extraction": {},
+                        "content_blocks": {},
+                    },
+                ],
+                "passages": [
+                    {
+                        "id": 1,
+                        "title": "الزلازل",
+                        "passage_text": page_five_text,
+                        "source_page_id": 327,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 2,
+                        "title": "الزلازل",
+                        "passage_text": row["passage_text"],
+                        "source_page_id": 328,
+                        "display_order": 1,
+                    },
+                ],
+            },
+        )
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]):
+            attached_rows = _attach_missing_verbal_section_passages(
+                client,
+                row["question_text"],
+                [row],
+                8,
+            )
+
+        self.assertIs(attached_rows[0], row)
+        self.assertEqual(len(row["related_passage_segments"]), 1)
+        segment = row["related_passage_segments"][0]
+        self.assertEqual(segment["paragraph_number"], 1)
+        self.assertEqual(segment["scan_page"], 5)
+        self.assertIn("تشيلي سجل ٩,٥ درجات", segment["passage_text"])
+        self.assertIn("ألاسكا عام ١٩٦٤ وصلت قوته إلى ٩,٢ درجات", segment["passage_text"])
+        self.assertNotIn("مقدمة بعيدة", segment["passage_text"])
+        context = build_source_context([row])
+        self.assertIn("٩,٢ درجات", context)
+        self.assertIn("فقرة رقم 1", context)
+
     def test_referenced_paragraph_attachment_does_not_cross_verbal_section_boundary(self):
         from source_rag import _attach_missing_verbal_section_passages
 
