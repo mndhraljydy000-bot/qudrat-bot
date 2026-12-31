@@ -2334,10 +2334,10 @@ class FullCorpusExactLookupTests(unittest.TestCase):
             },
         ]
         query = (
-            "اختر المفردة الشاذة:\\n"
-            "أ) قتاد\\n"
-            "ب) نيص\\n"
-            "ج) قنفذ\\n"
+            "اختر المفردة الشاذة:\n"
+            "أ) قتاد\n"
+            "ب) نيص\n"
+            "ج) قنفذ\n"
             "د) قطن"
         )
         client = FakeTableSupabase(
