@@ -2281,7 +2281,7 @@ def _infer_verbal_subcategory(question_text: Any, options: Any) -> Optional[str]
     if any(marker in question for marker in (
         "اختر المفرده الشاذه", "المفرده الشاذه", "اي الكلمات لا تنتمي",
         "الكلمه المختلفه", "اختر المختلف", "المختلفه عن البقيه",
-        "العنصر الشاذ", "ما عدا", "الباقي خاص", "الكلمه التي لا تنتمي",
+        "العنصر الشاذ", "الباقي خاص", "الكلمه التي لا تنتمي",
     )):
         return "odd_one_out"
 
