@@ -3635,6 +3635,171 @@ def resolve_exact_verbal_section(
     }
 
 
+def _attach_unlinked_reading_passage_overrides(
+    supabase_client: Any,
+    query_text: str,
+    rows: List[Dict[str, Any]],
+    *,
+    max_rows: int = 3,
+) -> List[Dict[str, Any]]:
+    """Use one clearly better same-section adjacent passage for an exact-option RC row."""
+    if not rows or not str(query_text or "").strip():
+        return rows
+    # Explicit numbered references are handled by the dedicated paragraph
+    # recovery path. This path is only for unlinked questions without one.
+    if _question_referenced_paragraph_numbers(query_text):
+        return rows
+
+    for row in rows[:max_rows]:
+        if not isinstance(row, dict):
+            continue
+        if row.get("source_code") != "ihab_verbal":
+            continue
+        if row.get("subcategory") != "reading_comprehension":
+            continue
+        # Full current option-set identity is mandatory; similar stems alone
+        # must never cause a passage to be substituted.
+        if row.get("exact_option_set_match") is not True:
+            continue
+        if row.get("passage_id") is not None:
+            continue
+        current_text = str(row.get("passage_text") or "").strip()
+        if not current_text or row.get("passage_highlights"):
+            continue
+        if row.get("section_id") is None or row.get("scan_page") is None:
+            continue
+        try:
+            current_page = int(row.get("scan_page"))
+        except (TypeError, ValueError):
+            continue
+
+        current_score = _candidate_similarity(
+            query_text,
+            {
+                "passage_text": current_text,
+                "passage_title": row.get("passage_title"),
+            },
+        )
+        nearby = _nearby_verbal_passage_candidates(supabase_client, row)
+        scored = []
+        seen_texts = set()
+        for candidate in nearby:
+            if not isinstance(candidate, dict):
+                continue
+            try:
+                candidate_page = int(candidate.get("scan_page"))
+            except (TypeError, ValueError):
+                continue
+            if candidate_page == current_page or abs(candidate_page - current_page) > 3:
+                continue
+            if candidate.get("source_code") not in (None, "ihab_verbal"):
+                continue
+            candidate_section_id = candidate.get("section_id")
+            if (
+                candidate_section_id is not None
+                and str(candidate_section_id) != str(row.get("section_id"))
+            ):
+                continue
+            candidate_section_number = candidate.get("section_number")
+            row_section_number = row.get("section_number")
+            if (
+                candidate_section_number is not None
+                and row_section_number is not None
+                and str(candidate_section_number) != str(row_section_number)
+            ):
+                continue
+            candidate_section_name = candidate.get("section_name")
+            row_section_name = row.get("section_name")
+            if (
+                candidate_section_name
+                and row_section_name
+                and _normalize_arabic_search_text(candidate_section_name)
+                != _normalize_arabic_search_text(row_section_name)
+            ):
+                continue
+
+            candidate_text = str(candidate.get("passage_text") or "").strip()
+            if not candidate_text:
+                continue
+            candidate_title = candidate.get("passage_title") or candidate.get("title")
+
+            # A page-wide aggregate may hold several pieces. If the existing
+            # selector cannot identify one unique segment, do not use the row.
+            active_question = dict(row)
+            active_question["question_text"] = _source_query_stem(query_text)
+            selection = _select_aggregate_verbal_passage_segment(
+                active_question,
+                candidate_text,
+            )
+            if selection is not None:
+                if selection.get("ambiguous"):
+                    continue
+                candidate_text = str(selection.get("text") or "").strip()
+                if not candidate_text:
+                    continue
+
+            normalized_text = _normalize_arabic_search_text(candidate_text)
+            if not normalized_text or normalized_text in seen_texts:
+                continue
+            seen_texts.add(normalized_text)
+            score = _candidate_similarity(
+                query_text,
+                {
+                    "passage_text": candidate_text,
+                    "passage_title": candidate_title,
+                },
+            )
+            if score <= 0:
+                continue
+            scored.append({
+                "passage_id": candidate.get("passage_id") or candidate.get("id"),
+                "source_page_id": candidate.get("source_page_id"),
+                "scan_page": candidate_page,
+                "passage_title": candidate_title,
+                "passage_text": candidate_text,
+                "score": score,
+            })
+
+        scored.sort(
+            key=lambda item: (
+                -item["score"],
+                abs(int(item["scan_page"]) - current_page),
+            )
+        )
+        if not scored:
+            continue
+        best = scored[0]
+        second_score = scored[1]["score"] if len(scored) > 1 else 0.0
+        margin = best["score"] - second_score
+        print(
+            "Verbal adjacent passage relevance probe: "
+            f"question_id={row.get('id')}, current_page={current_page}, "
+            f"current_score={current_score:.3f}, candidates={len(scored)}, "
+            f"best_score={best['score']:.3f}, margin={margin:.3f}"
+        )
+        # Strong absolute relevance, clear improvement over the current page,
+        # and a unique winner are all required before changing prompt context.
+        if (
+            best["score"] < 0.20
+            or best["score"] - current_score < 0.12
+            or margin < 0.08
+        ):
+            continue
+
+        row["source_passage_context_override"] = {
+            **best,
+            "margin": margin,
+            "current_page_score": current_score,
+        }
+        print(
+            "Verbal adjacent passage selection: "
+            f"question_id={row.get('id')}, selected_page={best['scan_page']}, "
+            f"passage_id={best.get('passage_id')}, score={best['score']:.3f}, "
+            f"margin={margin:.3f}, reason=unique_same_section_relevance_match"
+        )
+    return rows
+
+
 def search_exact_source_questions(
     supabase_client: Any,
     query_text: str,
@@ -3850,7 +4015,20 @@ def search_exact_source_questions(
                 "retrieval_evidence_count": 1,
             })
             results.append(merged)
-        return _attach_verbal_source_metadata(supabase_client, results[:safe_count])
+        # Keep exact full-option matches at the front of the compact source context.
+    results.sort(
+        key=lambda row: bool(row.get("exact_option_set_match")),
+        reverse=True,
+    )
+    enriched_results = _attach_verbal_source_metadata(
+        supabase_client,
+        results[:safe_count],
+    )
+    return _attach_unlinked_reading_passage_overrides(
+        supabase_client,
+        query_text,
+        enriched_results,
+    )
     except Exception as exc:
         logger.warning(
             "Exact source question lookup unavailable (%s)", type(exc).__name__
@@ -4553,9 +4731,18 @@ def build_source_context(
                 + ". لا تخمّن أي جزء مفقود."
             )
 
+        passage_override = question.get("source_passage_context_override")
         passage_text = question.get("passage_text")
         passage_id = question.get("passage_id")
         match_origin = question.get("match_origin")
+        passage_title_override = None
+        if isinstance(passage_override, dict) and passage_override.get("passage_text"):
+            # Preserve the original row for diagnostics and the answer guard,
+            # but send only the uniquely better adjacent passage to the model.
+            passage_text = passage_override["passage_text"]
+            passage_id = passage_override.get("passage_id")
+            passage_title_override = passage_override.get("passage_title")
+            match_origin = "adjacent_same_section_relevance_match"
         if passage_text:
             passage_key = (
                 ("id", passage_id)
@@ -4564,8 +4751,23 @@ def build_source_context(
             )
             if passage_key not in seen_passages:
                 seen_passages.add(passage_key)
-                passage_title = question.get("passage_title") or section_name or "عنوان غير مسجل"
-                if item_kind == "passage" and match_origin == "preceding_section_header":
+                passage_title = passage_title_override or question.get("passage_title") or section_name or "عنوان غير مسجل"
+                if match_origin == "adjacent_same_section_relevance_match":
+                    override_page = (
+                        passage_override.get("scan_page")
+                        if isinstance(passage_override, dict)
+                        else None
+                    )
+                    page_note = (
+                        f" من صفحة المسح رقم {override_page}"
+                        if override_page is not None
+                        else ""
+                    )
+                    passage_label = (
+                        f"نص القطعة المجاورة المختارة من القسم نفسه{page_note} "
+                        "بعد مطابقة موضوعها مع السؤال وخياراته:"
+                    )
+                elif item_kind == "passage" and match_origin == "preceding_section_header":
                     passage_label = f"نص قطعة مرشحة للقسم نفسه دون ربط مباشر بالسؤال ({passage_title}):"
                 elif item_kind == "passage":
                     passage_label = f"نص القطعة المستقلة ({passage_title}):"
@@ -4577,6 +4779,11 @@ def build_source_context(
                     passage_label,
                     str(passage_text),
                 ])
+                if match_origin == "adjacent_same_section_relevance_match":
+                    lines.append(
+                        "لم يُستخدم نص القطعة المرتبط بصفحة السؤال لأنه أقل صلة "
+                        "بالسؤال والخيارات من هذه القطعة المجاورة المختارة."
+                    )
 
         for related_passage in question.get("related_passage_segments") or []:
             if not isinstance(related_passage, dict):
