@@ -2525,6 +2525,192 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn("ملاحظة توضيحية مرتبطة بهذا السؤال", context)
         self.assertIn("ملاحظة جانبية بجانب السؤال الثاني", context)
 
+    def test_content_blocks_only_passage_attaches_its_highlights_and_text(self):
+        stem = "ما الفكرة التي يؤكدها النص؟"
+        options = ["الرفق", "العنف", "التسرع", "الإهمال"]
+        passage_text = "يمكن تنمية الرفق بالتدريب والمحاولة."
+        highlight = "يمكن تنمية الرفق بالتدريب."
+        raw = {
+            "passages": [],
+            "questions": [{
+                "question_text": stem,
+                "options": options,
+                "passage_id": "P1",
+                "needs_review": False,
+            }],
+        }
+        row = question(
+            "ihab_verbal",
+            id=9208,
+            source_page_id=928,
+            question_text=stem,
+            options=[
+                {"label": "أ", "text": "الرفق"},
+                {"label": "ب", "text": "العنف"},
+                {"label": "ج", "text": "التسرع"},
+                {"label": "د", "text": "الإهمال"},
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            needs_image=False,
+            passage_text=None,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 928,
+                    "raw_extraction": raw,
+                    "content_blocks": {
+                        "passages": [{
+                            "id": "P1",
+                            "source_order": 1,
+                            "title": "قطعة الرفق",
+                            "text": passage_text,
+                            "highlighted_sentences": [highlight],
+                        }],
+                        "page_notes": [],
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_source_metadata(client, [row])[0]
+
+        self.assertEqual(attached["passage_text"], passage_text)
+        self.assertEqual(attached["passage_highlights"], [highlight])
+        self.assertEqual(
+            attached["passage_evidence"],
+            [{
+                "title": "قطعة الرفق",
+                "highlighted_sentences": [highlight],
+                "source_note": None,
+                "needs_review": False,
+            }],
+        )
+
+    def test_content_block_highlights_merge_with_raw_records_without_cross_passage_leakage(self):
+        first_stem = "ما الفكرة الأولى التي يعرضها النص؟"
+        second_stem = "ما الفكرة الثانية التي يعرضها النص؟"
+        first_options = ["الرفق", "العنف"]
+        second_options = ["التعاون", "الأنانية"]
+        first_highlight = "الرفق يزرع المحبة بين الناس."
+        second_highlight = "التعاون يحقق نجاح العمل."
+        raw = {
+            "passages": [
+                {
+                    "id": "P1",
+                    "source_order": 1,
+                    "title": "قطعة الرفق",
+                    "text": "نص الفقرة الأولى.",
+                    "highlighted_sentences": [],
+                },
+                {
+                    "id": "P2",
+                    "source_order": 2,
+                    "title": "قطعة التعاون",
+                    "text": "نص الفقرة الثانية.",
+                    "highlighted_sentences": [],
+                },
+            ],
+            "questions": [
+                {
+                    "question_text": first_stem,
+                    "options": first_options,
+                    "passage_id": "P1",
+                    "needs_review": False,
+                },
+                {
+                    "question_text": second_stem,
+                    "options": second_options,
+                    "passage_id": "P2",
+                    "needs_review": False,
+                },
+            ],
+        }
+        content_blocks = {
+            "passages": [
+                {
+                    "id": "P1",
+                    "source_order": 1,
+                    "title": "قطعة الرفق",
+                    "text": "نص الفقرة الأولى.",
+                    "highlighted_sentences": [first_highlight],
+                },
+                {
+                    "id": "P2",
+                    "source_order": 2,
+                    "title": "قطعة التعاون",
+                    "text": "نص الفقرة الثانية.",
+                    "highlighted_sentences": [second_highlight],
+                },
+            ],
+            "page_notes": [],
+        }
+        first_row = question(
+            "ihab_verbal",
+            id=9209,
+            source_page_id=929,
+            passage_id=601,
+            question_text=first_stem,
+            options=[
+                {"label": "أ", "text": "الرفق"},
+                {"label": "ب", "text": "العنف"},
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            needs_image=False,
+        )
+        second_row = question(
+            "ihab_verbal",
+            id=9210,
+            source_page_id=929,
+            passage_id=602,
+            question_text=second_stem,
+            options=[
+                {"label": "أ", "text": "التعاون"},
+                {"label": "ب", "text": "الأنانية"},
+            ],
+            category="verbal",
+            subcategory="reading_comprehension",
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [
+                    {
+                        "id": 601,
+                        "title": "قطعة الرفق",
+                        "passage_text": "نص الفقرة الأولى.",
+                        "source_page_id": 929,
+                        "display_order": 1,
+                    },
+                    {
+                        "id": 602,
+                        "title": "قطعة التعاون",
+                        "passage_text": "نص الفقرة الثانية.",
+                        "source_page_id": 929,
+                        "display_order": 2,
+                    },
+                ],
+                "source_pages": [{
+                    "id": 929,
+                    "raw_extraction": raw,
+                    "content_blocks": content_blocks,
+                }],
+            },
+        )
+
+        first_attached, second_attached = _attach_verbal_source_metadata(
+            client, [first_row, second_row]
+        )
+
+        self.assertEqual(first_attached["passage_highlights"], [first_highlight])
+        self.assertEqual(second_attached["passage_highlights"], [second_highlight])
+        self.assertNotIn(second_highlight, first_attached["passage_highlights"])
+        self.assertNotIn(first_highlight, second_attached["passage_highlights"])
+
     def test_question_review_note_marked_needs_review_blocks_direct_answer(self):
         stem = "العدل : الميزان العلاقة: يمثله"
         row = question(
