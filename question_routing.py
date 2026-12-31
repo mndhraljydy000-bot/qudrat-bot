@@ -72,6 +72,23 @@ def _normalize(value: Any) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+
+def temporal_decade_guidance(question_text: Any) -> str:
+    """Add a precise century/decade calculation reminder only when relevant."""
+    normalized = _normalize(question_text)
+    if "العقد" not in normalized or "القرن" not in normalized:
+        return ""
+    return (
+        "\n\\nتنبيه زمني إلزامي عند تفسير العقود داخل القرون: "
+        "لا تخلط بين رقم العقد وبين سنوات الأربعينات أو الخمسينات على نحو تقريبي. "
+        "احسبه على أساس أن القرن السابع يمتد من 601 إلى 700م، "
+        "وأن العقد الأول 601–610، والثاني 611–620، والثالث 621–630، "
+        "والرابع 631–640، والخامس 641–650، والسادس 651–660م. "
+        "لذلك سنة 655م تقع في العقد السادس من القرن السابع. "
+        "عند وجود سؤال مماثل، احسب بداية العقد ونهايته قبل صياغة التعليل، "
+        "واكتب النطاق الصحيح فقط ولا تذكر نطاقًا يخالف السنة المستشهد بها."
+    )
+
 def _contains_any(normalized_text: str, markers: Iterable[str]) -> bool:
     """Compare markers after the same Arabic normalization as the question text."""
     return any(_normalize(marker) in normalized_text for marker in markers)
