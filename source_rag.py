@@ -2240,8 +2240,8 @@ def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
         return "reading_comprehension"
     if normalized in {
         "تناظرللفظي", "تناظري", "تناظريلفظي", "تناظلفظي", "تناظلفكري",
-        "ارتباطدلالي", "analogy",
-    } or "تناظر" in normalized or "ارتباطدلالي" in normalized:
+        "analogy",
+    } or "تناظر" in normalized:
         return "analogy"
     if normalized in {
         "اكمالالجمل", "اكمالجمل", "اكمالفراغات", "completion",
