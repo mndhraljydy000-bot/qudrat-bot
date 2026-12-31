@@ -843,23 +843,30 @@ def _question_referenced_paragraph_numbers(question_text: Any) -> List[int]:
 
 
 def _numbered_paragraph_markers(text: Any) -> List[Tuple[int, int, int]]:
-    """Return (number, start, end) for small parenthesized paragraph markers."""
+    """Return small paragraph markers in parenthesized or line-leading form."""
     value = str(text or "")
     markers = []
-    for match in re.finditer(
+    patterns = (
         r"(?<!\S)[\(（\[【]\s*([0-9٠-٩۰-۹]{1,2})\s*[\)）\]】]",
-        value,
-    ):
-        try:
-            number = int(match.group(1).translate(_PARAGRAPH_DIGIT_TRANSLATION))
-        except (TypeError, ValueError):
+        r"(?m)^[ \t]*([0-9٠-٩۰-۹]{1,2})[.)][ \t]+",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, value):
+            try:
+                number = int(match.group(1).translate(_PARAGRAPH_DIGIT_TRANSLATION))
+            except (TypeError, ValueError):
+                continue
+            if 1 <= number <= 20:
+                markers.append((number, match.start(), match.end()))
+    markers.sort(key=lambda item: (item[1], item[2]))
+    unique = []
+    seen_positions = set()
+    for marker in markers:
+        if marker[1] in seen_positions:
             continue
-        # Paragraph markers are small numbered labels; dates such as (1960)
-        # and (2004) must not be treated as paragraph boundaries.
-        if 1 <= number <= 20:
-            markers.append((number, match.start(), match.end()))
-    return markers
-
+        seen_positions.add(marker[1])
+        unique.append(marker)
+    return unique
 
 def _extract_numbered_paragraph_excerpt(text: Any, paragraph_number: int) -> Optional[str]:
     """Extract one numbered paragraph, stopping at the next numbered paragraph or passage heading."""
@@ -1169,62 +1176,20 @@ def _attach_referenced_verbal_paragraphs(
     rows: List[Dict[str, Any]],
     passage_candidates: List[Dict[str, Any]],
 ) -> None:
-    """Attach only explicitly referenced missing paragraphs from the same verbal section."""
+    """Attach only explicitly requested paragraphs; never leak the rest of a passage."""
+    requested = _question_referenced_paragraph_numbers(query_text)
+    if not requested:
+        return
+
     for row in rows:
         if not isinstance(row, dict):
-            continue
-        # Saved Ihab stems can concatenate mutually exclusive alternatives with
-        # different paragraph references. Restrict retrieval to the active prompt.
-        requested = _question_referenced_paragraph_numbers(query_text)
-        if not requested:
             continue
 
         current_text = str(row.get("passage_text") or "")
         if len(requested) == 1 and not current_text.strip():
-            # Preserve the established fail-closed rule for a bare single
-            # paragraph reference when no current passage text exists.
-            # Single-reference recovery is enabled only when a non-empty
-            # current passage is present but lacks the explicitly requested
-            # paragraph.
+            # Keep the existing fail-closed rule: a lone paragraph reference
+            # with no current text is not enough to trigger broad retrieval.
             continue
-        present = {
-            number for number, _, _ in _numbered_paragraph_markers(current_text)
-        }
-        missing = requested if not current_text else [
-            number for number in requested if number not in present
-        ]
-        if not missing:
-            continue
-
-        nearby_candidates = _nearby_verbal_passage_candidates(
-            supabase_client,
-            row,
-            page_radius=3,
-        )
-        same_section = [
-            passage for passage in (passage_candidates or []) + nearby_candidates
-            if (
-                isinstance(passage, dict)
-                and passage.get("passage_text")
-                and _verbal_group_key(passage) == _verbal_group_key(row)
-            )
-        ]
-
-        # Deduplicate by passage identity before paragraph matching.
-        unique_same_section = []
-        seen_passage_keys = set()
-        for passage in same_section:
-            key = passage.get("passage_id") or passage.get("id")
-            if key is None:
-                key = (
-                    passage.get("source_page_id"),
-                    _normalize_arabic_search_text(passage.get("passage_text")),
-                )
-            if key in seen_passage_keys:
-                continue
-            seen_passage_keys.add(key)
-            unique_same_section.append(passage)
-        same_section = unique_same_section
 
         try:
             current_scan_page = int(row.get("scan_page") or 0)
@@ -1232,103 +1197,193 @@ def _attach_referenced_verbal_paragraphs(
             current_scan_page = 0
 
         attached = []
-        for paragraph_number in missing:
-            matches = []
-            for passage in same_section:
-                excerpt = _extract_numbered_paragraph_excerpt(
-                    passage.get("passage_text"),
-                    paragraph_number,
-                )
-                if not excerpt:
-                    # Some Ihab page aggregates identify an independent piece
-                    # by an explicit heading ("قطعة السدود") but do not number
-                    # the paragraph in OCR. Select only a uniquely relevant
-                    # embedded piece using the active student wording. Ordinary
-                    # unheaded prose and weak/tied matches remain rejected.
-                    active_question = dict(row)
-                    active_question["question_text"] = query_text
-                    selection = _select_aggregate_verbal_passage_segment(
-                        active_question,
-                        passage.get("passage_text"),
-                    )
-                    if selection and not selection.get("ambiguous"):
-                        excerpt = selection.get("text")
-                if not excerpt:
-                    continue
-                try:
-                    candidate_page = int(passage.get("scan_page") or 0)
-                except (TypeError, ValueError):
-                    candidate_page = 0
-                matches.append((passage, excerpt, candidate_page))
+        missing = []
+        for paragraph_number in requested:
+            excerpt = (
+                _extract_numbered_paragraph_excerpt(current_text, paragraph_number)
+                if current_text
+                else None
+            )
+            if excerpt:
+                attached.append({
+                    "paragraph_number": paragraph_number,
+                    "passage_id": row.get("passage_id"),
+                    "scan_page": current_scan_page or None,
+                    "passage_title": row.get("passage_title"),
+                    "passage_text": excerpt,
+                    "match_origin": "current_source_passage",
+                })
+            else:
+                missing.append(paragraph_number)
 
-            if not matches:
-                print(
-                    "Referenced verbal paragraph not found in nearby section records: "
-                    f"paragraph={paragraph_number}, section={row.get('section_number')}."
-                )
-                continue
-            matches.sort(
-                key=lambda item: (
-                    abs(item[2] - current_scan_page) if current_scan_page and item[2] else 10**6,
-                    -float(item[0].get("passage_match_score") or 0),
-                    item[2] or 10**6,
-                )
+        if missing:
+            nearby_candidates = _nearby_verbal_passage_candidates(
+                supabase_client,
+                row,
+                page_radius=3,
             )
-            best_distance = (
-                abs(matches[0][2] - current_scan_page)
-                if current_scan_page and matches[0][2]
-                else 10**6
-            )
-            nearest = [
-                item for item in matches
+            same_section = [
+                passage for passage in (passage_candidates or []) + nearby_candidates
                 if (
-                    abs(item[2] - current_scan_page)
-                    if current_scan_page and item[2]
-                    else 10**6
-                ) == best_distance
-            ]
-            nearest_texts = {
-                _normalize_arabic_search_text(item[1])
-                for item in nearest
-            }
-            if len(nearest_texts) > 1:
-                print(
-                    "Referenced verbal paragraph not attached: "
-                    f"ambiguous_same_distance paragraph={paragraph_number}, "
-                    f"section={row.get('section_number')}."
+                    isinstance(passage, dict)
+                    and passage.get("passage_text")
+                    and _verbal_group_key(passage) == _verbal_group_key(row)
                 )
-                continue
-            passage, excerpt, candidate_page = matches[0]
-            attached.append({
-                "paragraph_number": paragraph_number,
-                "passage_id": passage.get("passage_id") or passage.get("id"),
-                "scan_page": candidate_page or passage.get("scan_page"),
-                "passage_title": passage.get("passage_title") or passage.get("title"),
-                "passage_text": excerpt,
-                "match_origin": passage.get("match_origin"),
-            })
+            ]
 
-        if attached:
-            row["related_passage_segments"] = attached
-            paragraph_list = ",".join(
-                str(item["paragraph_number"]) for item in attached
-            )
-            page_list = ",".join(
-                str(item["scan_page"]) for item in attached if item.get("scan_page") is not None
-            )
-            print(
-                "Attached referenced verbal paragraph context: "
-                f"question_id={row.get('id')}, section={row.get('section_number')}, "
-                f"paragraphs=[{paragraph_list}], pages=[{page_list}]."
+            # Deduplicate by passage identity before paragraph matching.
+            unique_same_section = []
+            seen_passage_keys = set()
+            for passage in same_section:
+                key = passage.get("passage_id") or passage.get("id")
+                if key is None:
+                    key = (
+                        passage.get("source_page_id"),
+                        _normalize_arabic_search_text(passage.get("passage_text")),
+                    )
+                if key in seen_passage_keys:
+                    continue
+                seen_passage_keys.add(key)
+                unique_same_section.append(passage)
+
+            for paragraph_number in missing:
+                matches = []
+                for passage in unique_same_section:
+                    excerpt = _extract_numbered_paragraph_excerpt(
+                        passage.get("passage_text"),
+                        paragraph_number,
+                    )
+                    if not excerpt:
+                        # Some Ihab page aggregates identify a separate piece by
+                        # an explicit heading but do not number its paragraph.
+                        # Only use the existing unique aggregate-segment selector.
+                        active_question = dict(row)
+                        active_question["question_text"] = query_text
+                        selection = _select_aggregate_verbal_passage_segment(
+                            active_question,
+                            passage.get("passage_text"),
+                        )
+                        if selection and not selection.get("ambiguous"):
+                            excerpt = selection.get("text")
+                    if not excerpt:
+                        continue
+                    try:
+                        candidate_page = int(passage.get("scan_page") or 0)
+                    except (TypeError, ValueError):
+                        candidate_page = 0
+                    matches.append((passage, excerpt, candidate_page))
+
+                if not matches:
+                    print(
+                        "Referenced verbal paragraph not found in nearby section records: "
+                        f"paragraph={paragraph_number}, section={row.get('section_number')}."
+                    )
+                    continue
+                matches.sort(
+                    key=lambda item: (
+                        abs(item[2] - current_scan_page)
+                        if current_scan_page and item[2]
+                        else 10**6,
+                        -float(item[0].get("passage_match_score") or 0),
+                        item[2] or 10**6,
+                    )
+                )
+                best_distance = (
+                    abs(matches[0][2] - current_scan_page)
+                    if current_scan_page and matches[0][2]
+                    else 10**6
+                )
+                nearest = [
+                    item for item in matches
+                    if (
+                        abs(item[2] - current_scan_page)
+                        if current_scan_page and item[2]
+                        else 10**6
+                    ) == best_distance
+                ]
+                nearest_texts = {
+                    _normalize_arabic_search_text(item[1])
+                    for item in nearest
+                }
+                if len(nearest_texts) > 1:
+                    print(
+                        "Referenced verbal paragraph not attached: "
+                        f"ambiguous_same_distance paragraph={paragraph_number}, "
+                        f"section={row.get('section_number')}."
+                    )
+                    continue
+
+                passage, excerpt, candidate_page = matches[0]
+                attached.append({
+                    "paragraph_number": paragraph_number,
+                    "passage_id": passage.get("passage_id") or passage.get("id"),
+                    "scan_page": candidate_page or passage.get("scan_page"),
+                    "passage_title": passage.get("passage_title") or passage.get("title"),
+                    "passage_text": excerpt,
+                    "match_origin": passage.get("match_origin"),
+                })
+
+        attached_by_number = {
+            item.get("paragraph_number"): item
+            for item in attached
+            if isinstance(item, dict)
+        }
+        ordered_attached = [
+            attached_by_number[number]
+            for number in requested
+            if number in attached_by_number
+        ]
+        unresolved = [
+            number for number in requested
+            if number not in attached_by_number
+        ]
+
+        # A question that names exact paragraphs must not retain the entire
+        # page/passage as fallback context. Gemini receives only requested
+        # excerpts, or an explicit warning when any excerpt could not be found.
+        row["related_passage_segments"] = ordered_attached
+        row["passage_text"] = None
+        selected_texts = [
+            _normalize_arabic_search_text(item.get("passage_text"))
+            for item in ordered_attached
+        ]
+        original_highlights = row.get("passage_highlights")
+        if isinstance(original_highlights, list):
+            row["passage_highlights"] = [
+                value for value in original_highlights
+                if (
+                    isinstance(value, str)
+                    and value.strip()
+                    and any(
+                        _normalize_arabic_search_text(value) in selected_text
+                        for selected_text in selected_texts
+                    )
+                )
+            ]
+
+        if unresolved:
+            row["source_passage_context_warning"] = (
+                "تعذر استرجاع نص الفقرة/الفقرات المطلوبة من مصدر إيهاب: "
+                + "، ".join(str(number) for number in unresolved)
+                + ". لا تستخدم بقية القطعة أو فقرات أخرى بديلًا؛ امتنع عن الحسم "
+                "إذا لم يتوفر دليل مستقل كافٍ."
             )
         else:
-            print(
-                "Referenced verbal paragraph context unresolved: "
-                f"question_id={row.get('id')}, requested={requested}, "
-                f"current_text={bool(current_text)}, section={row.get('section_number')}."
-            )
+            row.pop("source_passage_context_warning", None)
 
-
+        paragraph_list = ",".join(str(item) for item in requested)
+        page_list = ",".join(
+            str(item["scan_page"])
+            for item in ordered_attached
+            if item.get("scan_page") is not None
+        )
+        print(
+            "Scoped referenced verbal paragraph context: "
+            f"question_id={row.get('id')}, section={row.get('section_number')}, "
+            f"requested=[{paragraph_list}], attached={len(ordered_attached)}, "
+            f"unresolved=[{','.join(str(item) for item in unresolved)}], "
+            f"pages=[{page_list}]."
+        )
 
 def _attach_missing_verbal_section_passages(
     supabase_client: Any,
@@ -1363,18 +1418,7 @@ def _attach_missing_verbal_section_passages(
             and bool(requested_paragraphs)
             and (
                 len(requested_paragraphs) >= 2
-                or (
-                    bool(row.get("passage_text"))
-                    and any(
-                        number not in {
-                            marker_number
-                            for marker_number, _, _ in _numbered_paragraph_markers(
-                                row.get("passage_text")
-                            )
-                        }
-                        for number in requested_paragraphs
-                    )
-                )
+                or bool(str(row.get("passage_text") or "").strip())
             )
         )
     ]
@@ -3550,12 +3594,18 @@ def _normalized_source_question_stem_variants(value: Any) -> set[str]:
     if not text:
         return set()
     variants = _SOURCE_QUESTION_ALTERNATIVE_SEPARATOR.split(text)
-    return {
-        normalized
-        for normalized in (_normalize_source_option(item) for item in variants)
-        if normalized
-    }
-
+    normalized_variants = set()
+    for item in variants:
+        # Incoming OCR is normalized by _source_query_stem before lookup.
+        # Apply the same leading-question-number normalization to saved source
+        # alternatives, including Arabic-Indic digits such as "١٣.".
+        active_item = _SOURCE_QUESTION_NUMBER_PREFIX.sub(
+            "", str(item or ""), count=1
+        ).strip()
+        normalized = _normalize_source_option(active_item)
+        if normalized:
+            normalized_variants.add(normalized)
+    return normalized_variants
 
 def _source_question_stems_match(saved_stem: Any, query_stem: Any) -> bool:
     query_text = str(query_stem or "").strip()
@@ -4739,6 +4789,11 @@ def build_source_context(
             lines.append(
                 "ملاحظات محفوظة على القطعة المرتبطة بهذا السؤال: "
                 + " | ".join(str(note) for note in question["source_passage_notes"])
+            )
+        if question.get("source_passage_context_warning"):
+            lines.append(
+                "تحذير سياق الفقرة المطلوبة: "
+                + str(question["source_passage_context_warning"])
             )
         if question.get("passage_highlights"):
             lines.append(
