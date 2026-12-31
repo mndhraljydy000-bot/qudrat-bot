@@ -2080,6 +2080,86 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
         self.assertIsNone(resolve_exact_source_answer(query, [incomplete]))
 
 
+class IhabDuplicateAnswerTextAmbiguityTests(unittest.TestCase):
+    def _query(self, stem, options):
+        return stem + "\\n" + "\\n".join(
+            f"{label}) {option}"
+            for label, option in zip(("أ", "ب", "ج", "د"), options)
+        )
+
+    def test_real_page_200_contextual_error_duplicate_key_text_is_withheld(self):
+        stem = "ليس كل سقوط نهاية فسقوط المطر أجمل نهاية ."
+        row = question(
+            "ihab_verbal",
+            id=4465,
+            scan_page=200,
+            category="verbal",
+            subcategory="contextual_error",
+            question_text=stem,
+            options=["كل", "نهاية", "أجمل", "نهاية"],
+            stored_answer="نهاية",
+            incomplete=False,
+            needs_image=False,
+        )
+        result = resolve_exact_source_answer(
+            self._query(stem, ["كل", "نهاية", "أجمل", "نهاية"]),
+            [row],
+        )
+
+        self.assertEqual(result["status"], "conflict")
+        self.assertEqual(result["ambiguous_answer_record_ids"], [4465])
+        self.assertIn("يتكرر في أكثر من خيار", format_exact_source_answer(result))
+        self.assertIn("لن أختار حرفًا بالتخمين", format_exact_source_answer(result))
+
+    def test_real_page_400_reading_word_duplicate_key_text_is_withheld(self):
+        stem = "الكلمة التي يمكن أن تحل محل (غاية) دون تغيير المعنى، هي:"
+        row = question(
+            "ihab_verbal",
+            id=5320,
+            scan_page=400,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=stem,
+            options=["أصعب", "أسهل", "أقصى", "أقصى"],
+            stored_answer="أقصى",
+            explanation=None,
+            passage_text=None,
+            passage_highlights=[],
+            incomplete=False,
+            needs_image=False,
+        )
+        result = resolve_exact_source_answer(
+            self._query(stem, ["أصعب", "أسهل", "أقصى", "أقصى"]),
+            [row],
+        )
+
+        self.assertEqual(result["status"], "conflict")
+        self.assertEqual(result["ambiguous_answer_record_ids"], [5320])
+        self.assertIn("لا يحدد المصدر أي موضع هو الصحيح", format_exact_source_answer(result))
+
+    def test_text_answer_occurring_once_remains_directly_supported(self):
+        stem = "كلمة مثال واضحة"
+        row = question(
+            "ihab_verbal",
+            id=99001,
+            category="verbal",
+            subcategory="vocabulary_candidate",
+            question_text=stem,
+            options=["خيار أول", "إجابة فريدة", "خيار ثالث", "خيار رابع"],
+            stored_answer="إجابة فريدة",
+            incomplete=False,
+            needs_image=False,
+        )
+        result = resolve_exact_source_answer(
+            self._query(stem, ["خيار أول", "إجابة فريدة", "خيار ثالث", "خيار رابع"]),
+            [row],
+        )
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "إجابة فريدة")
+
+
 class IncompleteSourceContextSafetyTests(unittest.TestCase):
     def test_incomplete_record_does_not_expose_saved_answer_or_explanation(self):
         row = question(
