@@ -2281,27 +2281,63 @@ def _infer_verbal_subcategory(question_text: Any, options: Any) -> Optional[str]
     if any(marker in question for marker in (
         "اختر المفرده الشاذه", "المفرده الشاذه", "اي الكلمات لا تنتمي",
         "الكلمه المختلفه", "اختر المختلف", "المختلفه عن البقيه",
+        "العنصر الشاذ", "ما عدا", "الباقي خاص", "الكلمه التي لا تنتمي",
     )):
         return "odd_one_out"
+
     if any(marker in question for marker in (
         "الخطا السياقي", "حدد الكلمه التي لا تتناسب", "الكلمه التي تفسد المعني",
     )):
         return "contextual_error"
+    if (
+        re.search(r"(?:التصحيح|التصحيح السياقي)\s*[:：]", raw_question)
+        and 3 <= len(raw_options) <= 5
+        and all(
+            len(_normalize_arabic_search_text(option).split()) <= 2
+            and _normalize_arabic_search_text(option)
+            and _normalize_arabic_search_text(option) in question
+            for option in raw_options
+        )
+    ):
+        return "contextual_error"
+
     if any(marker in question for marker in (
         "يفهم من النص", "وفقا للنص", "حسب النص", "في القطعه", "من القطعه",
-        "ما المقصود في النص", "انسب عنوان للنص",
+        "ما المقصود في النص", "انسب عنوان للنص", "الضمير في",
+        "تعود على", "في الفقره", "الفقرة الاخيره", "علاقة جمله",
+        "المقصود في جمله", "ما الدليل على", "تدل القطعه",
+        "اسلوب النص", "ما النتائج المترتبه",
     )):
         return "reading_comprehension"
+
     if any(marker in question for marker in (
         "اكمل الجمله", "اكمل الفراغ", "اكمل العباره",
-    )) or re.search(r"(?:\.{3,}|…+)", raw_question):
+    )) or re.search(r"(?:\.{3,}|…{2,}|_{2,}|ـ{3,})", raw_question):
         return "sentence_completion"
 
-    pair_pattern = re.compile(r"^[\u0600-\u06FF0-9 ]+[:：][\u0600-\u06FF0-9 ]+$")
+    # Some source rows place the relation label after the pair itself:
+    # "نحلة : حشرة العلاقة : من أنواع". Strip only that explicit suffix.
+    stem_candidate = re.split(
+        r"\s*(?:العلاقة|العلاقه)\s*[:：]?",
+        raw_question,
+        maxsplit=1,
+    )[0].strip()
+    # Source OCR sometimes adds a parenthetical alternate spelling after the pair.
+    stem_candidate = re.sub(r"\s*\([^()]*\)\s*$", "", stem_candidate).strip()
+    pair_pattern = re.compile(
+        r"^[\u0600-\u06FF0-9 ]+[:：][\u0600-\u06FF0-9 ]+$"
+    )
+
+    def is_option_pair(value: str) -> bool:
+        cleaned = str(value or "").strip()
+        cleaned = re.sub(r"\s*\([^()]*\)\s*$", "", cleaned).strip()
+        cleaned = re.sub(r"\s+\d{1,3}\s*٪?\s*$", "", cleaned).strip()
+        return bool(pair_pattern.fullmatch(cleaned))
+
     if (
-        pair_pattern.fullmatch(raw_question)
+        pair_pattern.fullmatch(stem_candidate)
         and len(raw_options) >= 2
-        and all(pair_pattern.fullmatch(option) for option in raw_options)
+        and all(is_option_pair(option) for option in raw_options)
     ):
         return "analogy"
     return None
@@ -2415,22 +2451,30 @@ def _attach_verbal_question_classification(
             if option_matches:
                 text_matches = option_matches
 
-        mapped = {
-            _verbal_subcategory_from_type(item.get("verbal_type"))
-            for item in text_matches
-        }
-        mapped.discard(None)
         raw_types = {
             str(item.get("verbal_type")).strip()
             for item in text_matches
             if item.get("verbal_type")
         }
+        mapped_by_type = {
+            raw_type: _verbal_subcategory_from_type(raw_type)
+            for raw_type in raw_types
+        }
+        mapped = {
+            value for value in mapped_by_type.values()
+            if value is not None
+        }
 
-        # Never choose between conflicting source labels or ambiguous variants.
-        if len(mapped) == 1 and len(raw_types) == 1:
+        # Differently worded source labels are equivalent when every present
+        # label maps to the same known subtype. An unmapped or conflicting
+        # label still makes the source classification ambiguous.
+        all_labels_mapped = bool(raw_types) and all(
+            value is not None for value in mapped_by_type.values()
+        )
+        if len(mapped) == 1 and all_labels_mapped:
             subcategory = next(iter(mapped))
             row["subcategory"] = row.get("subcategory") or subcategory
-            row["verbal_type"] = row.get("verbal_type") or next(iter(raw_types))
+            row["verbal_type"] = row.get("verbal_type") or sorted(raw_types)[0]
         elif not mapped:
             inferred = _infer_verbal_subcategory(
                 row.get("question_text"),
