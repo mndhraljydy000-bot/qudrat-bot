@@ -2378,6 +2378,184 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         changed_options = query.replace("د) قطن", "د) صوف")
         self.assertIsNone(resolve_exact_source_answer(changed_options, exact))
 
+    def test_exact_lookup_recovers_ta_marbuta_variants_in_ihab_remainder_questions(self):
+        cases = [
+            {
+                "id": 5751,
+                "page_id": 829,
+                "scan_page": 507,
+                "stored_stem": "الباقي دول عربيه",
+                "query_stem": "الباقي دول عربية",
+                "options": [
+                    {"label": "أ", "text": "تركيا"},
+                    {"label": "ب", "text": "فلسطين"},
+                    {"label": "ج", "text": "العراق"},
+                    {"label": "د", "text": "الأردن"},
+                ],
+                "answer": "أ",
+                "verbal_type": "اختلاف فرد",
+            },
+            {
+                "id": 6295,
+                "page_id": 937,
+                "scan_page": 615,
+                "stored_stem": "الباقي يرادف كلمه طريق",
+                "query_stem": "الباقي يرادف كلمة طريق",
+                "options": [
+                    {"label": "أ", "text": "منهاج (نهج)"},
+                    {"label": "ب", "text": "طريق"},
+                    {"label": "ج", "text": "درب (سبيل)"},
+                    {"label": "د", "text": "وضوح"},
+                ],
+                "answer": "د",
+                "verbal_type": None,
+            },
+        ]
+
+        for case in cases:
+            with self.subTest(question_id=case["id"]):
+                raw_question = {
+                    "question_text": case["stored_stem"],
+                    "options": case["options"],
+                    "stored_answer": case["answer"],
+                    "verbal_type": case["verbal_type"],
+                    "needs_review": False,
+                }
+                source_row = dict(
+                    self.saved,
+                    id=case["id"],
+                    source_page_id=case["page_id"],
+                    question_text=case["stored_stem"],
+                    options=case["options"],
+                    stored_answer=case["answer"],
+                    category=None,
+                    subcategory=None,
+                    explanation=None,
+                    source_file="ihab_verbal.pdf",
+                    passage_id=None,
+                    section_id=None,
+                    question_order=4 if case["id"] == 5751 else 2,
+                    item_kind="unknown",
+                    incomplete=False,
+                    incomplete_reason=None,
+                    needs_image=False,
+                )
+                page = {
+                    "id": case["page_id"],
+                    "source_code": "ihab_verbal",
+                    "scan_page": case["scan_page"],
+                    "printed_page_label": None,
+                    "image_storage_path": None,
+                    "audit_status": "pending",
+                    "raw_extraction": {"questions": [raw_question], "passages": []},
+                    "content_blocks": {"passages": [], "page_notes": []},
+                }
+                query = case["query_stem"] + "\n" + "\n".join(
+                    f'{option["label"]}) {option["text"]}'
+                    for option in case["options"]
+                )
+                client = FakeTableSupabase(
+                    rpc_rows=[],
+                    tables={
+                        "questions": [source_row],
+                        "source_pages": [page],
+                    },
+                )
+
+                exact = search_exact_source_questions(client, query)
+
+                self.assertEqual([row["id"] for row in exact], [case["id"]])
+                self.assertTrue(exact[0]["exact_stem_match"])
+                self.assertTrue(exact[0]["exact_option_set_match"])
+                self.assertEqual(exact[0]["subcategory"], "odd_one_out")
+                resolved = resolve_exact_source_answer(query, exact)
+                self.assertEqual(resolved["status"], "supported")
+                self.assertEqual(resolved["record_ids"], [case["id"]])
+                self.assertEqual(resolved["label"], case["answer"])
+
+    def test_exact_lookup_retries_when_first_stem_match_has_different_options(self):
+        query = (
+            "أي الآتي مختلف؟ الباقي ترادف\n"
+            "أ) مال\n"
+            "ب) قرض\n"
+            "ج) دين\n"
+            "د) سلف"
+        )
+        target = dict(
+            self.saved,
+            id=6402,
+            source_page_id=958,
+            question_text="أي الآتي مختلف ؟ الباقي ترادف",
+            options=[
+                {"label": "أ", "text": "مال"},
+                {"label": "ب", "text": "قرض"},
+                {"label": "ج", "text": "دين"},
+                {"label": "د", "text": "سلف"},
+            ],
+            stored_answer="أ",
+            category=None,
+            subcategory=None,
+            explanation=None,
+            source_file="ihab_verbal.pdf",
+            passage_id=None,
+            section_id=None,
+            question_order=3,
+            item_kind="unknown",
+            incomplete=False,
+            needs_image=False,
+        )
+        punctuation_exact_but_wrong_choices = dict(
+            target,
+            id=6728,
+            source_page_id=1024,
+            question_text="أي الآتي مختلف؟ الباقي ترادف",
+            options=[
+                {"label": "أ", "text": "تحديث"},
+                {"label": "ب", "text": "تجديد"},
+                {"label": "ج", "text": "تنويع"},
+                {"label": "د", "text": "تطوير"},
+            ],
+            stored_answer="ج",
+        )
+        pages = [
+            {
+                "id": 958,
+                "source_code": "ihab_verbal",
+                "scan_page": 636,
+                "printed_page_label": None,
+                "image_storage_path": None,
+                "audit_status": "pending",
+            },
+            {
+                "id": 1024,
+                "source_code": "ihab_verbal",
+                "scan_page": 702,
+                "printed_page_label": None,
+                "image_storage_path": None,
+                "audit_status": "pending",
+            },
+        ]
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={
+                "questions": [punctuation_exact_but_wrong_choices, target],
+                "source_pages": pages,
+            },
+        )
+
+        exact = search_exact_source_questions(client, query)
+
+        self.assertEqual({row["id"] for row in exact}, {6402, 6728})
+        matching_rows = [
+            row["id"] for row in exact if row["exact_option_set_match"]
+        ]
+        self.assertEqual(matching_rows, [6402])
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["record_ids"], [6402])
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "مال")
+
     def test_exact_answer_guard_maps_model_label_to_current_option_order(self):
         query = (
             "احسب قيمة ٢ + ٢\n"
