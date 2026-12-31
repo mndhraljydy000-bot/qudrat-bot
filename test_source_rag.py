@@ -2082,7 +2082,7 @@ class ExactSourceAnswerResolutionTests(unittest.TestCase):
 
 class IhabDuplicateAnswerTextAmbiguityTests(unittest.TestCase):
     def _query(self, stem, options):
-        return stem + "\\n" + "\\n".join(
+        return stem + "\n" + "\n".join(
             f"{label}) {option}"
             for label, option in zip(("أ", "ب", "ج", "د"), options)
         )
