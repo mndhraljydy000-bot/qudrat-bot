@@ -59,8 +59,8 @@ class QuestionRoutingTests(unittest.TestCase):
 
     def test_classifies_contextual_error_when_option_has_leading_waw(self):
         text = (
-            "يلقى الشاعر كلمته العصماء فتحرك النفوس وتطرب الأسماع.\\n"
-            "أ) كلمته\\nب) العصماء\\nج) النفوس\\nد) تطرب"
+            "يلقى الشاعر كلمته العصماء فتحرك النفوس وتطرب الأسماع.\n"
+            "أ) كلمته\nب) العصماء\nج) النفوس\nد) تطرب"
         )
         result = classify_question_kind(text)
         self.assertEqual(result["category"], "verbal")
