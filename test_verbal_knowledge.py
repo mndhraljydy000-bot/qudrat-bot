@@ -447,17 +447,6 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         exact = row(9100, "كان : صار", [], None, "العلاقة: فئة")
         exact["analogy_evidence"] = {"relation_hint": "فئة"}
-        resolved_answer = _resolved_stored_answer(source)
-        self.assertEqual(
-            [pair["display"] for pair in pairs],
-            ["شجر : صمغ", "حوت : عنبر", "كأس : ماء", "سيارة : وقود", "مطر : غيمة"],
-        )
-        self.assertEqual(resolved_answer, "أ) حوت : عنبر")
-        self.assertTrue(
-            _pair_matches_with_ocr_tolerance(
-                pairs[1], _parse_pair_line(resolved_answer)
-            )
-        )
         evidence = {
             "stem": pairs[0],
             "options": pairs[1:],
@@ -949,10 +938,10 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_direct_analogy_maps_unlabelled_source_answer_to_labelled_saved_option(self):
         query = (
-            "شجر : صمغ\\n"
-            "أ) حوت : عنبر\\n"
-            "ب) كأس : ماء\\n"
-            "ج) سيارة : وقود\\n"
+            "شجر : صمغ\n"
+            "أ) حوت : عنبر\n"
+            "ب) كأس : ماء\n"
+            "ج) سيارة : وقود\n"
             "د) مطر : غيمة"
         )
         pairs = parse_analogy_pairs(query)
@@ -968,6 +957,24 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "حوت : عنبر",
             "العلاقة: نستخرج منه",
         )
+        resolved_answer = _resolved_stored_answer(source)
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            ["شجر : صمغ", "حوت : عنبر", "كأس : ماء", "سيارة : وقود", "مطر : غيمة"],
+        )
+        self.assertEqual(resolved_answer, "أ) حوت : عنبر")
+        self.assertTrue(
+            _pair_matches_with_ocr_tolerance(
+                pairs[1], _parse_pair_line(resolved_answer)
+            )
+        )
+        match_indexes = [
+            index for index, option in enumerate(pairs[1:])
+            if _pair_matches_with_ocr_tolerance(
+                option, _parse_pair_line(resolved_answer)
+            )
+        ]
+        self.assertEqual(match_indexes, [0])
         evidence = {
             "stem": pairs[0],
             "options": pairs[1:],
