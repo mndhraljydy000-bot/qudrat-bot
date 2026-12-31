@@ -2351,10 +2351,10 @@ class FullCorpusExactLookupTests(unittest.TestCase):
             "audit_status": "pending",
         }
         query = (
-            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\\n"
-            "أ) يدرك طريقة عملها\\n"
-            "ب) يدرك عدم واقعيتها\\n"
-            "ج) غير واع بعدم واقعيتها\\n"
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\n"
+            "أ) يدرك طريقة عملها\n"
+            "ب) يدرك عدم واقعيتها\n"
+            "ج) غير واع بعدم واقعيتها\n"
             "د) غير مدرك لأبعاد جاذبيتها"
         )
         client = FakeTableSupabase(
@@ -2398,7 +2398,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertFalse(changed[0]["exact_option_set_match"])
         self.assertIsNone(resolve_exact_source_answer(changed_options, changed))
 
-        both_alternatives = saved_stem + "\\n" + "\\n".join(
+        both_alternatives = saved_stem + "\n" + "\n".join(
             f"{label}) {option}"
             for label, option in zip(("أ", "ب", "ج", "د"), options)
         )
