@@ -5107,3 +5107,202 @@ class IhabUnlinkedAdjacentPassageTests(unittest.TestCase):
         self.assertIn("قطعة البوتكس", context)
         self.assertIn("البوتوكس التجميلي", context)
         self.assertNotIn("القمر الصناعي :: المحطة الفضائية", context)
+
+
+class IhabNumberedParagraphScopeTests(unittest.TestCase):
+    def test_paragraph_markers_support_arabic_line_numbers_and_parentheses(self):
+        from source_rag import (
+            _extract_numbered_paragraph_excerpt,
+            _numbered_paragraph_markers,
+        )
+
+        text = (
+            "١. فقرة أولى لا ينبغي إرسالها.\\n"
+            "٢. فقرة ثانية مطلوبة تتحدث عن محاكي الطيران وتدريب الطيارين.\\n"
+            "٣. فقرة ثالثة لا ينبغي إرسالها.\\n"
+            "(٤) فقرة رابعة."
+        )
+        self.assertEqual(
+            [number for number, _, _ in _numbered_paragraph_markers(text)],
+            [1, 2, 3, 4],
+        )
+        excerpt = _extract_numbered_paragraph_excerpt(text, 2)
+        self.assertIsNotNone(excerpt)
+        self.assertIn("فقرة ثانية مطلوبة", excerpt)
+        self.assertNotIn("فقرة أولى", excerpt)
+        self.assertNotIn("فقرة ثالثة", excerpt)
+
+    def test_ihab_question_4224_saved_number_prefix_matches_incoming_stem(self):
+        from source_rag import (
+            _source_question_stems_match,
+            search_exact_source_questions,
+        )
+
+        saved_stem = "١٣. يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:"
+        incoming = (
+            "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:\\n"
+            "أ) الاستغناء عن الطيران\\n"
+            "ب) الاستغناء عن الطيارين\\n"
+            "ج) تكريس الطيران\\n"
+            "د) تدريب الطيارين"
+        )
+        self.assertTrue(_source_question_stems_match(saved_stem, "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:"))
+
+        source_row = {
+            "id": 4224,
+            "question_text": saved_stem,
+            "options": [
+                "الاستغناء عن الطيران",
+                "الاستغناء عن الطيارين",
+                "تكريس الطيران",
+                "تدريب الطيارين",
+            ],
+            "stored_answer": "تدريب الطيارين",
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "explanation": None,
+            "verified": False,
+            "needs_image": False,
+            "source_file": "ihab_verbal.pdf",
+            "source_page_id": 470,
+            "passage_id": None,
+            "section_id": 311,
+            "question_order": 2,
+            "item_kind": "practice_question",
+            "incomplete": False,
+            "incomplete_reason": None,
+            "answer_selection_method": None,
+        }
+        source_page = {
+            "id": 470,
+            "source_code": "ihab_verbal",
+            "scan_page": 148,
+            "printed_page_label": "148",
+            "image_storage_path": None,
+            "audit_status": "pending",
+            "raw_extraction": {},
+            "content_blocks": {},
+        }
+        section = {
+            "id": 311,
+            "name": "الأكسجين والواقع الافتراضي",
+            "number": 48,
+        }
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={
+                "questions": [source_row],
+                "source_pages": [source_page],
+                "sections": [section],
+                "passages": [],
+            },
+        )
+
+        rows = search_exact_source_questions(client, incoming)
+        self.assertEqual([row["id"] for row in rows], [4224])
+        self.assertTrue(rows[0]["exact_stem_match"])
+        self.assertTrue(rows[0]["exact_option_set_match"])
+
+    def test_ihab_question_4224_sends_only_requested_paragraph_two(self):
+        from source_rag import (
+            _attach_missing_verbal_section_passages,
+            build_source_context,
+        )
+
+        paragraph_one = "١. مقدمة_لا_ترسل: تعريف الواقع الافتراضي ومفهومه العام."
+        paragraph_two = (
+            "٢. فقرة_اثنان_المطلوبة: محاكي الطيران نظام أرضي شبيه بغرفة قيادة "
+            "الطائرة يستخدمه الطيارون الجدد ويحاكي ما يحدث أثناء الطيران."
+        )
+        paragraph_three = "٣. فقرة_ثلاثة_لا_ترسل: تفاصيل إضافية عن النوافذ الافتراضية."
+        full_passage = "\\n".join([paragraph_one, paragraph_two, paragraph_three])
+        query = (
+            "١٣. يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:\\n"
+            "أ) الاستغناء عن الطيران\\n"
+            "ب) الاستغناء عن الطيارين\\n"
+            "ج) تكريس الطيران\\n"
+            "د) تدريب الطيارين"
+        )
+        row = {
+            "id": 4224,
+            "source_code": "ihab_verbal",
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "question_text": "١٣. يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:",
+            "options": [
+                "الاستغناء عن الطيران",
+                "الاستغناء عن الطيارين",
+                "تكريس الطيران",
+                "تدريب الطيارين",
+            ],
+            "stored_answer": "تدريب الطيارين",
+            "source_page_id": 470,
+            "scan_page": 148,
+            "passage_id": None,
+            "passage_title": "العالم الافتراضي",
+            "passage_text": full_passage,
+            "section_id": 311,
+            "section_name": "الأكسجين والواقع الافتراضي",
+            "section_number": 48,
+            "passage_highlights": [paragraph_two, paragraph_one],
+            "incomplete": False,
+            "needs_image": False,
+        }
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]):
+            _attach_missing_verbal_section_passages(
+                object(), query, [row], 5
+            )
+
+        self.assertIsNone(row["passage_text"])
+        self.assertEqual(len(row["related_passage_segments"]), 1)
+        self.assertEqual(row["related_passage_segments"][0]["paragraph_number"], 2)
+        self.assertIn(
+            "فقرة_اثنان_المطلوبة",
+            row["related_passage_segments"][0]["passage_text"],
+        )
+        self.assertEqual(row["passage_highlights"], [paragraph_two])
+        self.assertNotIn("source_passage_context_warning", row)
+
+        context = build_source_context([row])
+        self.assertIn("الفقرة رقم 2", context)
+        self.assertIn("فقرة_اثنان_المطلوبة", context)
+        self.assertNotIn("مقدمة_لا_ترسل", context)
+        self.assertNotIn("فقرة_ثلاثة_لا_ترسل", context)
+
+    def test_missing_requested_paragraph_never_falls_back_to_other_paragraphs(self):
+        from source_rag import (
+            _attach_missing_verbal_section_passages,
+            build_source_context,
+        )
+
+        paragraph_one = "١. فقرة_واحد_غير_مطلوبة: معلومات عن مقدمة النص."
+        row = {
+            "id": 4224,
+            "source_code": "ihab_verbal",
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
+            "question_text": "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:",
+            "options": ["أ", "ب", "ج", "د"],
+            "stored_answer": "د",
+            "source_page_id": 470,
+            "scan_page": 148,
+            "passage_id": None,
+            "passage_title": "العالم الافتراضي",
+            "passage_text": paragraph_one,
+            "section_id": 311,
+            "section_name": "الأكسجين والواقع الافتراضي",
+            "section_number": 48,
+            "incomplete": False,
+            "needs_image": False,
+        }
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]):
+            _attach_missing_verbal_section_passages(
+                object(), "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:", [row], 5
+            )
+
+        self.assertIsNone(row["passage_text"])
+        self.assertEqual(row["related_passage_segments"], [])
+        self.assertIn("الفقرة/الفقرات المطلوبة", row["source_passage_context_warning"])
+        context = build_source_context([row])
+        self.assertIn("تحذير سياق الفقرة المطلوبة", context)
+        self.assertNotIn("فقرة_واحد_غير_مطلوبة", context)
