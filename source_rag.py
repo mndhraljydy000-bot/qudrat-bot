@@ -901,17 +901,42 @@ def _nearby_verbal_passage_candidates(
     """Load adjacent passage text only when its nearest section header matches the question."""
     if not callable(getattr(supabase_client, "table", None)):
         return []
+
+    current_page = None
     try:
-        current_page = int(question_row.get("scan_page"))
-        section_name = _normalize_arabic_search_text(question_row.get("section_name"))
-        section_number = question_row.get("section_number")
+        if question_row.get("scan_page") is not None:
+            current_page = int(question_row.get("scan_page"))
     except (TypeError, ValueError):
-        return []
-    if current_page < 1 or not section_name or section_number is None:
+        current_page = None
+
+    if not current_page or current_page < 1:
+        source_page_id = question_row.get("source_page_id")
+        if source_page_id is None:
+            return []
+        try:
+            page_response = (
+                supabase_client.table("source_pages")
+                .select("scan_page")
+                .eq("id", source_page_id)
+                .limit(1)
+                .execute()
+            )
+            page_data = getattr(page_response, "data", None) or []
+            if page_data and page_data[0].get("scan_page") is not None:
+                current_page = int(page_data[0]["scan_page"])
+                question_row["scan_page"] = current_page
+        except Exception as exc:
+            logger.warning(
+                "Question scan-page recovery failed (%s)",
+                type(exc).__name__,
+            )
+            return []
+    if not current_page or current_page < 1:
         return []
 
-    lower_page = max(1, current_page - max(1, min(page_radius, 5)))
-    upper_page = current_page + max(1, min(page_radius, 5))
+    radius = max(1, min(page_radius, 5))
+    lower_page = max(1, current_page - radius)
+    upper_page = current_page + radius
     page_numbers = list(range(lower_page, upper_page + 1))
     try:
         nearby_response = (
@@ -965,6 +990,47 @@ def _nearby_verbal_passage_candidates(
                 return name, number
         return None
 
+    section_name = _normalize_arabic_search_text(question_row.get("section_name"))
+    section_number = question_row.get("section_number")
+    if not section_name or section_number is None:
+        section_id = question_row.get("section_id")
+        if section_id is not None:
+            try:
+                section_response = (
+                    supabase_client.table("sections")
+                    .select("id,name,number")
+                    .eq("id", section_id)
+                    .limit(1)
+                    .execute()
+                )
+                section_rows = getattr(section_response, "data", None) or []
+                if section_rows and isinstance(section_rows[0], dict):
+                    section_record = section_rows[0]
+                    section_name = _normalize_arabic_search_text(section_record.get("name"))
+                    section_number = section_record.get("number")
+                    if section_name and section_number is not None:
+                        question_row["section_name"] = section_record.get("name")
+                        question_row["section_number"] = section_number
+            except Exception as exc:
+                logger.warning(
+                    "Question section metadata recovery failed (%s)",
+                    type(exc).__name__,
+                )
+
+    if not section_name or section_number is None:
+        inferred_section = section_for_page(current_page)
+        if inferred_section:
+            section_name, section_number = inferred_section
+            question_row["section_name"] = section_name
+            question_row["section_number"] = section_number
+
+    if not section_name or section_number is None:
+        logger.info(
+            "Referenced verbal paragraph lookup skipped: "
+            f"no section metadata for scan_page={current_page}."
+        )
+        return []
+
     matching_pages = []
     page_ids = []
     for page in nearby_pages:
@@ -987,6 +1053,10 @@ def _nearby_verbal_passage_candidates(
         page_ids.append(page["id"])
 
     if not page_ids:
+        logger.info(
+            "Referenced verbal paragraph lookup found no nearby pages in section "
+            f"{section_number} within scan pages {lower_page}-{upper_page}."
+        )
         return []
 
     passage_rows = []
@@ -1084,7 +1154,13 @@ def _nearby_verbal_passage_candidates(
                 "nearby_same_section_page_extraction",
             )
 
+    logger.info(
+        "Nearby verbal paragraph candidates loaded: "
+        f"section={section_number}, pages={len(matching_pages)}, "
+        f"passage_records={len(output)}, scan_window={lower_page}-{upper_page}."
+    )
     return output
+
 
 
 def _attach_referenced_verbal_paragraphs(
@@ -1098,35 +1174,32 @@ def _attach_referenced_verbal_paragraphs(
         if not isinstance(row, dict):
             continue
         requested = _question_referenced_paragraph_numbers(row.get("question_text"))
-        current_text = str(row.get("passage_text") or "")
-        if not requested or not current_text:
+        if not requested:
             continue
 
-        present = {number for number, _, _ in _numbered_paragraph_markers(current_text)}
-        missing = [number for number in requested if number not in present]
+        current_text = str(row.get("passage_text") or "")
+        present = {
+            number for number, _, _ in _numbered_paragraph_markers(current_text)
+        }
+        missing = requested if not current_text else [
+            number for number in requested if number not in present
+        ]
         if not missing:
             continue
 
-        group_key = _verbal_group_key(row)
-        if group_key is None:
-            continue
-
-        same_section = [
-            passage for passage in passage_candidates
-            if (
-                isinstance(passage, dict)
-                and _verbal_group_key(passage) == group_key
-                and passage.get("passage_text")
-            )
-        ]
         nearby_candidates = _nearby_verbal_passage_candidates(
             supabase_client,
             row,
             page_radius=3,
         )
-        for candidate in nearby_candidates:
-            if _verbal_group_key(candidate) == group_key:
-                same_section.append(candidate)
+        same_section = [
+            passage for passage in (passage_candidates or []) + nearby_candidates
+            if (
+                isinstance(passage, dict)
+                and passage.get("passage_text")
+                and _verbal_group_key(passage) == _verbal_group_key(row)
+            )
+        ]
 
         # Deduplicate by passage identity before paragraph matching.
         unique_same_section = []
@@ -1143,6 +1216,7 @@ def _attach_referenced_verbal_paragraphs(
             seen_passage_keys.add(key)
             unique_same_section.append(passage)
         same_section = unique_same_section
+
         try:
             current_scan_page = int(row.get("scan_page") or 0)
         except (TypeError, ValueError):
@@ -1165,6 +1239,10 @@ def _attach_referenced_verbal_paragraphs(
                 matches.append((passage, excerpt, candidate_page))
 
             if not matches:
+                logger.info(
+                    "Referenced verbal paragraph not found in nearby section records: "
+                    f"paragraph={paragraph_number}, section={row.get('section_number')}."
+                )
                 continue
             matches.sort(
                 key=lambda item: (
@@ -1220,6 +1298,13 @@ def _attach_referenced_verbal_paragraphs(
                 f"section={row.get('section_number')}, "
                 f"paragraphs=[{paragraph_list}], pages=[{page_list}]."
             )
+        else:
+            logger.info(
+                "Referenced verbal paragraph context unresolved: "
+                f"question_id={row.get('id')}, requested={requested}, "
+                f"current_text={bool(current_text)}, section={row.get('section_number')}."
+            )
+
 
 
 def _attach_missing_verbal_section_passages(
@@ -1249,7 +1334,6 @@ def _attach_missing_verbal_section_passages(
             isinstance(row, dict)
             and row.get("source_code") == "ihab_verbal"
             and row.get("subcategory") == "reading_comprehension"
-            and row.get("passage_text")
             and len(_question_referenced_paragraph_numbers(row.get("question_text"))) >= 2
         )
     ]
