@@ -3900,3 +3900,41 @@ class ExactVerbalSectionResolutionTests(unittest.TestCase):
         )
 
 
+
+
+class VerbalRemainderInferenceTests(unittest.TestCase):
+    def test_infers_remainder_synonym_and_group_stems_as_odd_one_out(self):
+        from source_rag import _infer_verbal_subcategory
+
+        examples = [
+            ("الباقي ترادف", ["حماقة", "فظاظة", "قسوة", "غلظة"]),
+            ("الباقي دول عربية", ["تركيا", "فلسطين", "العراق", "الأردن"]),
+            ("الباقي أعمال أدبية قصة", ["مقال", "صحيفة", "رواية"]),
+        ]
+        for stem, options in examples:
+            with self.subTest(stem=stem):
+                self.assertEqual(
+                    _infer_verbal_subcategory(stem, options),
+                    "odd_one_out",
+                )
+
+    def test_source_remainder_inference_keeps_reading_comprehension_priority(self):
+        from source_rag import _infer_verbal_subcategory
+
+        self.assertEqual(
+            _infer_verbal_subcategory(
+                "ما معنى نسبة ٣٠٪ الباقية في النص؟",
+                ["نسبة ذائبة", "نسبة سلبية", "نسبة مهمة"],
+            ),
+            "reading_comprehension",
+        )
+
+    def test_bare_remaining_percentage_is_not_odd_one_out(self):
+        from source_rag import _infer_verbal_subcategory
+
+        self.assertIsNone(
+            _infer_verbal_subcategory(
+                "نسبة ٣٠٪ الباقية",
+                ["ذائبة", "إيجابية", "سلبية"],
+            )
+        )
