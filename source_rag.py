@@ -2423,6 +2423,11 @@ def _normalize_source_option(value: Any) -> str:
     normalized = _normalize_arabic_search_text(normalized)
     return normalized
 
+def _normalize_source_question_stem(value: Any) -> str:
+    """Ignore a leading instruction verb when comparing a stem with a saved heading."""
+    normalized = _normalize_source_option(value)
+    return re.sub(r"^اختر\\s+", "", normalized).strip()
+
 
 def _strip_option_label(value: Any) -> str:
     text = str(value or "").strip()
@@ -2673,7 +2678,7 @@ def resolve_exact_verbal_section(
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
 ) -> Optional[Dict[str, Any]]:
     """Return a source section only when the current verbal stem and full options match."""
-    query_stem = _normalize_source_option(_source_query_stem(query_text))
+    query_stem = _normalize_source_question_stem(_source_query_stem(query_text))
     query_options = _parse_query_option_lines(query_text)
     if not query_stem or len(query_options) < 2:
         return None
@@ -2703,7 +2708,7 @@ def resolve_exact_verbal_section(
         ):
             continue
 
-        row_stem = _normalize_source_option(row.get("question_text"))
+        row_stem = _normalize_source_question_stem(row.get("question_text"))
         if not row_stem or row_stem != query_stem:
             continue
 
@@ -2795,8 +2800,8 @@ def search_exact_source_questions(
                     isinstance(row, dict)
                     and row.get("id") is not None
                     and row.get("source_page_id") is not None
-                    and _normalize_source_option(row.get("question_text"))
-                        == _normalize_source_option(stem)
+                    and _normalize_source_question_stem(row.get("question_text"))
+                        == _normalize_source_question_stem(stem)
                 )
             ] if isinstance(rows, list) else []
 
@@ -2943,7 +2948,7 @@ def resolve_exact_source_answer(
     path below. Similar records are never eligible for a database-direct answer.
     """
     query_stem = _source_query_stem(query_text)
-    normalized_stem = _normalize_source_option(query_stem)
+    normalized_stem = _normalize_source_question_stem(query_stem)
     if not normalized_stem:
         return None
 
@@ -2966,7 +2971,7 @@ def resolve_exact_source_answer(
         if row.get("record_type") == "passage" or row.get("item_kind") == "passage":
             continue
 
-        row_stem = _normalize_source_option(row.get("question_text"))
+        row_stem = _normalize_source_question_stem(row.get("question_text"))
         if not row_stem or row_stem != normalized_stem:
             continue
 
