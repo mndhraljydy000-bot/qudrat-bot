@@ -3138,6 +3138,132 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         search.assert_not_called()
         self.assertNotIn("related_passage_segments", row)
 
+    def test_unlabelled_analogy_with_relation_suffix_is_inferred(self):
+        from source_rag import _infer_verbal_subcategory
+
+        self.assertEqual(
+            _infer_verbal_subcategory(
+                "نحلة : حشرة العلاقة : من أنواع",
+                [
+                    {"text": "ببغاء : جوارح", "label": "أ"},
+                    {"text": "قط : قوارض", "label": "ب"},
+                    {"text": "مواصلات : حافلة", "label": "ج"},
+                    {"text": "نحاس : معدن", "label": "د"},
+                ],
+            ),
+            "analogy",
+        )
+        self.assertEqual(
+            _infer_verbal_subcategory(
+                "سنام : جمل (سنام: بعير) العلاقة : جزء من و هي أعلاه",
+                ["شعر : رأس", "ساق : ركبة", "لحية : وجه", "صلاة : عبادة"],
+            ),
+            "analogy",
+        )
+
+    def test_unlabelled_pronoun_reference_question_is_inferred_as_reading(self):
+        from source_rag import _infer_verbal_subcategory
+        from question_routing import classify_question_kind
+
+        stem = "الضمير في كلمة (قبلها) تعود على :"
+        options = ["السفينة", "المعركة", "البيزنطيين"]
+        self.assertEqual(
+            _infer_verbal_subcategory(stem, options),
+            "reading_comprehension",
+        )
+        self.assertEqual(
+            classify_question_kind(
+                stem + "\nأ) السفينة\nب) المعركة\nج) البيزنطيين"
+            )["subcategory"],
+            "reading_comprehension",
+        )
+
+    def test_unlabelled_contextual_error_with_explicit_correction_is_inferred(self):
+        from source_rag import _infer_verbal_subcategory
+
+        self.assertEqual(
+            _infer_verbal_subcategory(
+                "لا يزال المرء عالماً ما طلب العلم ، فإذا ظن أنه قد علم فقد تفوق. التصحيح : جهل",
+                ["يزال", "عالماً", "ظن", "تفوق"],
+            ),
+            "contextual_error",
+        )
+
+    def test_equivalent_raw_type_spellings_map_to_one_source_subcategory(self):
+        from source_rag import _attach_verbal_question_classification
+
+        stem = "يفهم من النص ما معنى كلمة هجير؟"
+        options = ["شدة البرودة", "شدة الحرارة", "الانتقال من مكان إلى مكان", "شدة الاعتراف"]
+        row = question(
+            "ihab_verbal",
+            id=93001,
+            source_page_id=9301,
+            question_text=stem,
+            options=options,
+            category=None,
+            subcategory=None,
+            needs_image=False,
+        )
+        raw_question_base = {
+            "question_text": stem,
+            "options": options,
+        }
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 9301,
+                    "raw_extraction": {
+                        "questions": [
+                            dict(raw_question_base, verbal_type="استيعاب المقروء"),
+                            dict(raw_question_base, verbal_type="استيعاب مقروء"),
+                        ],
+                    },
+                }],
+            },
+        )
+
+        classified = _attach_verbal_question_classification(client, [row])[0]
+
+        self.assertEqual(classified["category"], "verbal")
+        self.assertEqual(classified["subcategory"], "reading_comprehension")
+
+    def test_conflicting_raw_type_labels_remain_unclassified(self):
+        from source_rag import _attach_verbal_question_classification
+
+        stem = "سؤال يحتمل نوعين مختلفين"
+        options = ["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"]
+        row = question(
+            "ihab_verbal",
+            id=93002,
+            source_page_id=9302,
+            question_text=stem,
+            options=options,
+            category=None,
+            subcategory=None,
+            needs_image=False,
+        )
+        raw_question_base = {"question_text": stem, "options": options}
+        client = FakeTableSupabase(
+            [],
+            {
+                "source_pages": [{
+                    "id": 9302,
+                    "raw_extraction": {
+                        "questions": [
+                            dict(raw_question_base, verbal_type="استيعاب المقروء"),
+                            dict(raw_question_base, verbal_type="إكمال الجمل"),
+                        ],
+                    },
+                }],
+            },
+        )
+
+        classified = _attach_verbal_question_classification(client, [row])[0]
+
+        self.assertEqual(classified["category"], "verbal")
+        self.assertIsNone(classified.get("subcategory"))
+
     def test_question_review_note_marked_needs_review_blocks_direct_answer(self):
         stem = "العدل : الميزان العلاقة: يمثله"
         row = question(
