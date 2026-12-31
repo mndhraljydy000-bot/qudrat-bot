@@ -1154,33 +1154,130 @@ def _coerce_page_extraction(raw_extraction: Any) -> Optional[Dict[str, Any]]:
     return raw if isinstance(raw, dict) else None
 
 
-def _source_page_passage_records(raw_extraction: Any) -> List[Dict[str, Any]]:
-    """Return structured passage records, preserving highlighted source sentences."""
-    raw = _coerce_page_extraction(raw_extraction)
-    if not raw:
-        return []
+def _passage_records_match(left: Dict[str, Any], right: Dict[str, Any]) -> bool:
+    """Match duplicate passage representations without merging different passages."""
+    left_id = left.get("id")
+    right_id = right.get("id")
+    if left_id is not None and right_id is not None:
+        return str(left_id) == str(right_id)
 
-    passages = raw.get("passages")
-    if isinstance(passages, list) and passages:
-        records = []
-        for index, item in enumerate(passages, start=1):
+    def order_value(item: Dict[str, Any]) -> Optional[int]:
+        try:
+            value = item.get("source_order")
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    left_order = order_value(left)
+    right_order = order_value(right)
+    if left_order is not None and right_order is not None:
+        return left_order == right_order
+
+    left_text = _normalize_arabic_search_text(left.get("text"))
+    right_text = _normalize_arabic_search_text(right.get("text"))
+    if left_text and right_text:
+        return left_text == right_text
+
+    left_title = _normalize_arabic_search_text(left.get("title"))
+    right_title = _normalize_arabic_search_text(right.get("title"))
+    return bool(left_title and right_title and left_title == right_title)
+
+
+def _merge_passage_record(
+    original: Dict[str, Any],
+    additional: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Merge parallel page representations while retaining source values and all highlights."""
+    merged = dict(original)
+
+    original_highlights = original.get("highlighted_sentences")
+    additional_highlights = additional.get("highlighted_sentences")
+    highlights = []
+    for values in (original_highlights, additional_highlights):
+        if not isinstance(values, list):
+            continue
+        for value in values:
+            if isinstance(value, str) and value.strip() and value.strip() not in highlights:
+                highlights.append(value.strip())
+    if highlights:
+        merged["highlighted_sentences"] = highlights
+
+    original_note = str(original.get("review_note") or "").strip()
+    additional_note = str(additional.get("review_note") or "").strip()
+    notes = list(dict.fromkeys(
+        note for note in (original_note, additional_note) if note
+    ))
+    if notes:
+        merged["review_note"] = " | ".join(notes)
+
+    needs_review_values = (original.get("needs_review"), additional.get("needs_review"))
+    needs_review = any(
+        value is True or str(value or "").strip().casefold() in {"true", "1", "yes"}
+        for value in needs_review_values
+    )
+    if needs_review:
+        merged["needs_review"] = True
+
+    for key, value in additional.items():
+        if key in {"highlighted_sentences", "review_note", "needs_review"}:
+            continue
+        current = merged.get(key)
+        current_is_empty = (
+            current is None or current == "" or current == [] or current == {}
+        )
+        value_is_empty = (
+            value is None or value == "" or value == [] or value == {}
+        )
+        if current_is_empty and not value_is_empty:
+            merged[key] = value
+
+    return merged
+
+
+def _source_page_passage_records(
+    raw_extraction: Any,
+    content_blocks: Any = None,
+) -> List[Dict[str, Any]]:
+    """Combine raw and content-block passages without losing highlights or cross-linking."""
+    raw = _coerce_page_extraction(raw_extraction) or {}
+    blocks = _coerce_page_extraction(content_blocks) or {}
+    records: List[Dict[str, Any]] = []
+
+    def append_records(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+        passages = payload.get("passages")
+        if isinstance(passages, list) and passages:
+            items = passages
+        else:
+            passage = payload.get("passage")
+            items = [passage] if passage is not None else []
+
+        extracted = []
+        for index, item in enumerate(items, start=1):
             if isinstance(item, dict):
-                records.append(dict(item))
+                extracted.append(dict(item))
             elif isinstance(item, str) and item.strip():
-                records.append({
+                extracted.append({
                     "text": item.strip(),
                     "source_order": index,
                     "highlighted_sentences": [],
                 })
-        return records
+        return extracted
 
-    passage = raw.get("passage")
-    if isinstance(passage, dict):
-        return [dict(passage)]
-    if isinstance(passage, str) and passage.strip():
-        return [{"text": passage.strip(), "highlighted_sentences": []}]
-    return []
+    records.extend(append_records(raw))
+    for candidate in append_records(blocks):
+        matches = [
+            index for index, current in enumerate(records)
+            if _passage_records_match(current, candidate)
+        ]
+        if len(matches) == 1:
+            index = matches[0]
+            records[index] = _merge_passage_record(records[index], candidate)
+        else:
+            # Ambiguous or genuinely distinct records stay separate. The caller's
+            # unique-link checks will then abstain rather than mix passage evidence.
+            records.append(candidate)
 
+    return records
 
 def _extract_page_passage_text(raw_extraction: Any) -> Optional[str]:
     """Extract passage text from the page-level JSON when no passage row exists."""
@@ -1354,9 +1451,10 @@ def _passage_records_for_question(
     raw_extraction: Any,
     raw_question: Optional[Dict[str, Any]],
     passage_order: Any = None,
+    content_blocks: Any = None,
 ) -> List[Dict[str, Any]]:
     """Return only a uniquely linked passage, never every passage on a multi-passage page."""
-    records = _source_page_passage_records(raw_extraction)
+    records = _source_page_passage_records(raw_extraction, content_blocks=content_blocks)
     if not records:
         return []
 
@@ -1513,7 +1611,9 @@ def _attach_verbal_page_passages(
             ),
             None,
         )
-        raw_linked_passages = _passage_records_for_question(raw, raw_question)
+        raw_linked_passages = _passage_records_for_question(
+            raw, raw_question, content_blocks=content_blocks
+        )
         passage_order = (
             linked_passage.get("display_order")
             if linked_passage is not None
@@ -1540,6 +1640,7 @@ def _attach_verbal_page_passages(
             raw,
             raw_question,
             passage_order=passage_order,
+            content_blocks=content_blocks,
         )
         highlights = []
         evidence_records = []
