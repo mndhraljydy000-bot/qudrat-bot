@@ -1327,6 +1327,7 @@ def _attach_missing_verbal_section_passages(
             and row.get("source_code") == "ihab_verbal"
             and row.get("subcategory") == "reading_comprehension"
             and not row.get("passage_text")
+            and not row.get("source_passage_segment_ambiguous")
             and _verbal_group_key(row) is not None
         )
     }
@@ -2002,6 +2003,143 @@ def _merge_passage_evidence_records(
         # Multiple identical records are ambiguous; do not guess which one to merge.
     return merged
 
+def _split_aggregate_verbal_passage_segments(passage_text: Any) -> List[str]:
+    """Split a page-wide passage record only when embedded passage headings prove aggregation."""
+    text = str(passage_text or "").strip()
+    if not text:
+        return []
+
+    # Page-level OCR sometimes stores several independent reading pieces in one
+    # passage row. Require an explicit embedded heading/separator before treating
+    # blank-line chunks as separate pieces; ordinary multi-paragraph passages
+    # without such a marker remain untouched.
+    has_embedded_heading = bool(
+        re.search(
+            r"(?m)^\s*(?:قطعة\s+[^:\n]{2,}|[^:\n]{2,60})\s*:{2,}\s*$",
+            text,
+        )
+        or re.search(r"(?m)^\s*[ـ\-]{5,}\s*نص\s+آخر\s*[ـ\-]{5,}\s*$", text)
+    )
+    if not has_embedded_heading:
+        return []
+
+    segments = [
+        part.strip()
+        for part in re.split(r"\n\s*\n+", text)
+        if part and part.strip()
+    ]
+    return segments if len(segments) > 1 else []
+
+
+def _verbal_segment_token_variants(token: Any) -> set:
+    """Match common Arabic article/conjunction prefixes without stemming meanings."""
+    value = _normalize_arabic_search_text(token)
+    if not value:
+        return set()
+
+    variants = {value}
+    if len(value) > 4 and value.startswith("ال"):
+        variants.add(value[2:])
+    if len(value) > 4 and value[0] in "وفبكل":
+        without_prefix = value[1:]
+        variants.add(without_prefix)
+        if len(without_prefix) > 4 and without_prefix.startswith("ال"):
+            variants.add(without_prefix[2:])
+    return {item for item in variants if len(item) > 2}
+
+
+def _select_aggregate_verbal_passage_segment(
+    question_row: Dict[str, Any],
+    passage_text: Any,
+) -> Optional[Dict[str, Any]]:
+    """Select one uniquely relevant piece from a page-wide passage, otherwise fail closed."""
+    segments = _split_aggregate_verbal_passage_segments(passage_text)
+    if not segments:
+        return None
+
+    question_text = str(question_row.get("question_text") or "").strip()
+    # Saved rows may contain mutually exclusive alternatives. Without the active
+    # incoming prompt, never combine their references to select one page segment.
+    if "//" in question_text:
+        return {
+            "ambiguous": True,
+            "segment_count": len(segments),
+            "reason": "alternative_question_stem",
+        }
+
+    stem_tokens = list(dict.fromkeys(_informative_tokens(question_text)))
+    raw_options = question_row.get("options")
+    option_values = []
+    if isinstance(raw_options, list):
+        for option in raw_options:
+            value = (
+                option.get("text") or option.get("value") or option.get("label")
+                if isinstance(option, dict)
+                else option
+            )
+            if value is not None:
+                option_values.append(str(value))
+    elif raw_options is not None:
+        option_values.append(str(raw_options))
+    option_tokens = list(dict.fromkeys(_informative_tokens(" ".join(option_values))))
+
+    if not stem_tokens and not option_tokens:
+        return {
+            "ambiguous": True,
+            "segment_count": len(segments),
+            "reason": "no_informative_question_tokens",
+        }
+
+    scored = []
+    for index, segment in enumerate(segments):
+        segment_tokens = set()
+        for token in _informative_tokens(segment):
+            segment_tokens.update(_verbal_segment_token_variants(token))
+
+        stem_hits = sum(
+            1
+            for token in stem_tokens
+            if _verbal_segment_token_variants(token) & segment_tokens
+        )
+        option_hits = sum(
+            1
+            for token in option_tokens
+            if _verbal_segment_token_variants(token) & segment_tokens
+        )
+        denominator = 2.0 * len(stem_tokens) + 0.5 * len(option_tokens)
+        score = (
+            (2.0 * stem_hits + 0.5 * option_hits) / denominator
+            if denominator
+            else 0.0
+        )
+        scored.append((score, index, segment))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    best_score, best_index, best_segment = scored[0]
+    second_score = scored[1][0] if len(scored) > 1 else 0.0
+    margin = best_score - second_score
+
+    # A unique result needs both meaningful overlap and separation from the next
+    # candidate. Weak or tied matches must not inherit page-wide evidence.
+    if best_score < 0.15 or margin < 0.07:
+        return {
+            "ambiguous": True,
+            "segment_count": len(segments),
+            "best_score": best_score,
+            "margin": margin,
+            "reason": "weak_or_tied_segment_match",
+        }
+
+    return {
+        "ambiguous": False,
+        "segment_count": len(segments),
+        "segment_index": best_index,
+        "text": best_segment,
+        "score": best_score,
+        "margin": margin,
+    }
+
+
 def _attach_verbal_page_passages(
     supabase_client: Any,
     rows: List[Dict[str, Any]],
@@ -2127,14 +2265,15 @@ def _attach_verbal_page_passages(
             None,
         )
         raw_linked_passages = _passage_records_for_question(raw, raw_question)
+        raw_passage_order = (
+            raw_linked_passages[0].get("source_order")
+            if len(raw_linked_passages) == 1
+            else None
+        )
         passage_order = (
             linked_passage.get("display_order")
             if linked_passage is not None
-            else (
-                raw_linked_passages[0].get("source_order")
-                if len(raw_linked_passages) == 1
-                else None
-            )
+            else raw_passage_order
         )
         if linked_passage is None and passage_order is not None:
             linked_passage = next(
@@ -2154,15 +2293,85 @@ def _attach_verbal_page_passages(
             raw_question,
             passage_order=passage_order,
         )
-        selected_content_passages = _content_block_passages_for_question(
-            content_blocks,
-            linked_passage,
-            selected_raw_passages,
+        aggregate_segment_selection = None
+        aggregate_segment_ambiguous = False
+        if (
+            linked_passage is not None
+            and row.get("passage_id") is None
+            and raw_passage_order is None
+        ):
+            aggregate_segment_selection = _select_aggregate_verbal_passage_segment(
+                row,
+                linked_passage.get("passage_text"),
+            )
+            if aggregate_segment_selection is not None:
+                if aggregate_segment_selection.get("ambiguous"):
+                    aggregate_segment_ambiguous = True
+                    row["source_passage_segment_ambiguous"] = True
+                    full_text = str(linked_passage.get("passage_text") or "").strip()
+                    if (
+                        _normalize_arabic_search_text(row.get("passage_text"))
+                        == _normalize_arabic_search_text(full_text)
+                    ):
+                        row.pop("passage_text", None)
+                    # A sole page-wide raw/content record is not a safe fallback
+                    # after unique segment selection has failed.
+                    selected_raw_passages = []
+                    linked_passage = None
+                    logger.info(
+                        "Verbal aggregate passage segment not attached: "
+                        "question_id=%s, page=%s, segments=%s, reason=%s, score=%s, margin=%s",
+                        row.get("id"),
+                        row.get("scan_page"),
+                        aggregate_segment_selection.get("segment_count"),
+                        aggregate_segment_selection.get("reason"),
+                        aggregate_segment_selection.get("best_score"),
+                        aggregate_segment_selection.get("margin"),
+                    )
+                else:
+                    logger.info(
+                        "Verbal aggregate passage segment selected: "
+                        "question_id=%s, page=%s, segment=%s/%s, score=%.3f, margin=%.3f",
+                        row.get("id"),
+                        row.get("scan_page"),
+                        aggregate_segment_selection.get("segment_index", 0) + 1,
+                        aggregate_segment_selection.get("segment_count", 0),
+                        aggregate_segment_selection.get("score", 0.0),
+                        aggregate_segment_selection.get("margin", 0.0),
+                    )
+
+        selected_content_passages = (
+            []
+            if aggregate_segment_ambiguous
+            else _content_block_passages_for_question(
+                content_blocks,
+                linked_passage,
+                selected_raw_passages,
+            )
         )
         selected_evidence_passages = _merge_passage_evidence_records(
             selected_raw_passages,
             selected_content_passages,
         )
+        if aggregate_segment_selection and not aggregate_segment_ambiguous:
+            selected_text = aggregate_segment_selection["text"]
+            normalized_segment = _normalize_arabic_search_text(selected_text)
+            for evidence_item in selected_evidence_passages:
+                item_text = str(
+                    evidence_item.get("text") or evidence_item.get("passage_text") or ""
+                ).strip()
+                if (
+                    _normalize_arabic_search_text(item_text)
+                    == _normalize_arabic_search_text(linked_passage.get("passage_text"))
+                ):
+                    evidence_item["text"] = selected_text
+                    evidence_item["highlighted_sentences"] = [
+                        value
+                        for value in (evidence_item.get("highlighted_sentences") or [])
+                        if isinstance(value, str)
+                        and value.strip()
+                        and _normalize_arabic_search_text(value) in normalized_segment
+                    ]
         highlights = []
         evidence_records = []
         for item in selected_evidence_passages:
@@ -2209,7 +2418,18 @@ def _attach_verbal_page_passages(
 
         # The passage table remains the preferred full-text source. Raw extraction
         # is still read above so its highlights are not lost when a passage row exists.
-        if linked_passage is not None and not row.get("passage_text"):
+        if aggregate_segment_selection and not aggregate_segment_ambiguous:
+            row["passage_text"] = aggregate_segment_selection["text"]
+            row.pop("passage_id", None)
+            row.pop("passage_ids", None)
+            row["passage_title"] = linked_passage.get("title") or row.get("passage_title")
+            row["match_origin"] = "same_source_page_passage_segment"
+            row["source_passage_segment_index"] = aggregate_segment_selection["segment_index"]
+            row["source_passage_segment_count"] = aggregate_segment_selection["segment_count"]
+        elif aggregate_segment_ambiguous:
+            row.pop("passage_id", None)
+            row.pop("passage_ids", None)
+        elif linked_passage is not None and not row.get("passage_text"):
             passage_text = str(linked_passage.get("passage_text") or "").strip()
             if passage_text:
                 row["passage_text"] = passage_text

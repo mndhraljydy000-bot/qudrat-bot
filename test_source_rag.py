@@ -3151,6 +3151,170 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertNotIn("related_passage_segments", row)
 
+    def test_page_wide_aggregate_passage_is_scoped_to_each_reading_question(self):
+        from source_rag import _attach_verbal_page_passages
+        questions = [
+            {
+                "question_text": "يفهم من الفقرتين (1) و (2) أن عدد ضحايا الزلزال يرتبط :",
+                "options": ["بقوة الزلزال", "بتاريخ وقوعه", "بنوع المكان", "بتعدد حدوثه"],
+                "stored_answer": "بنوع المكان",
+            },
+            {
+                "question_text": "تعد جملة «سيشعر المصاب بالسكري ...» في النص :",
+                "options": ["سبباً لما قبلها", "نتيجة لما قبلها", "تأكيداً لما بعدها", "تمهيدا لما بعدها"],
+                "stored_answer": "نتيجة لما قبلها",
+            },
+            {
+                "question_text": "نستنبط من النص أن تقنية «غمر الأرض» تؤدي إلى زيادة :",
+                "options": ["هطول الأمطار", "المياه الجوفية المستهلكة", "المياه المستفاد منها", "المياه السطحية الموفرة"],
+                "stored_answer": "المياه المستفاد منها",
+            },
+            {
+                "question_text": "يفهم من الفقرة السابقة أن :",
+                "options": [
+                    "مشكلات البيئة تواجه عقبات",
+                    "المطر له مخاطر 100%",
+                    "المطر جزء من مشكلات البيئة 100%",
+                    "البيئة تتأثر بالمطر 100%",
+                ],
+                "stored_answer": "البيئة تتأثر بالمطر 100%",
+            },
+        ]
+        earthquake = (
+            "(2) وزلزال جزر أندريانوف عام 1957م في ألاسكا أيضاً وبلغت قوته 9,1 درجات "
+            "وقد دمر جزيرة أدك بصورة كاملة، كما تسبب في تدمير حوض السفن في جزيرة إنماك "
+            "المجاورة، وخطوط النفط الضخمة في منطقة ساندباي. وزلزال كمتشكة عام 1952م "
+            "الذي بلغت قوته تسع درجات وضرب منطقة كمتشكة على الحدود بين اليابان وروسيا "
+            "وإن لم يسفر عن خسائر في الأرواح، واقتصرت أضراره على الماديات فقط."
+        )
+        diabetes = (
+            "قطعة مرض السكري::\n"
+            "يعد مرض السكري من الأمراض المنتشرة في هذا العصر، ولهذا المرض أعراض كثيرة، "
+            "ومنها الشعور بالعطش وجفاف الفم والحلق؛ وبالتالي سيشعر المصاب بالسكري بالحاجة "
+            "الدائمة إلى التبول."
+        )
+        grazing = (
+            "من سبل إدارة المراعي على نحو مثمر إنشاء سدود ترابية وعقوم وحواجز من أجل "
+            "توزيع مياه الأمطار والاستفادة من مياه الجريان السطحي. وقد تصل أحياناً كمية "
+            "المياه المستخدمة في غمر الأرض الرعوية بهذه الطريقة إلى 5 إلى 10 أمثال "
+            "الهطول المطري، مما يساعد على توفير كميات هائلة من مياه الآبار."
+        )
+        acid_rain = (
+            "يعتبر المطر الحمضي من أخطر مشكلات البيئة التي تواجهها، ويؤثر على قطاع كبير منها."
+        )
+        full_text = "\n\n".join([earthquake, diabetes, grazing, acid_rain])
+        highlights = [
+            "تسبب في تدمير حوض السفن في جزيرة إنماك المجاورة، وخطوط النفط الضخمة في منطقة ساندباي.",
+            "إن لم يسفر عن خسائر في الأرواح، واقتصرت أضراره على الماديات فقط.",
+            "سيشعر المصاب بالسكري بالحاجة الدائمة إلى التبول.",
+            "والاستفادة من مياه الجريان السطحي.",
+            "توفير كميات هائلة من مياه الآبار.",
+        ]
+        raw_passage = {"id": "P1", "text": full_text, "highlighted_sentences": highlights}
+        raw_questions = [dict(item) for item in questions]
+        page = {
+            "id": 328,
+            "raw_extraction": {"passage": raw_passage, "questions": raw_questions},
+            "content_blocks": {"passages": [{"text": full_text, "highlighted_sentences": highlights}]},
+        }
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 2,
+                    "title": None,
+                    "passage_text": full_text,
+                    "source_page_id": 328,
+                    "display_order": 1,
+                }],
+                "source_pages": [page],
+            },
+        )
+        rows = [
+            question(
+                "ihab_verbal",
+                id=3606 + index,
+                source_page_id=328,
+                scan_page=6,
+                question_text=item["question_text"],
+                options=item["options"],
+                stored_answer=item["stored_answer"],
+                question_order=index + 1,
+                category="verbal",
+                subcategory="reading_comprehension",
+                passage_id=None,
+                passage_text=None,
+                needs_image=False,
+            )
+            for index, item in enumerate(questions)
+        ]
+
+        attached = _attach_verbal_page_passages(client, rows)
+        expected = [
+            (earthquake, highlights[:2]),
+            (diabetes, [highlights[2]]),
+            (grazing, highlights[3:]),
+            (acid_rain, []),
+        ]
+        for row, (expected_text, expected_highlights) in zip(attached, expected):
+            with self.subTest(question_id=row["id"]):
+                self.assertEqual(row["passage_text"], expected_text)
+                self.assertEqual(row.get("passage_highlights", []), expected_highlights)
+                self.assertEqual(row["match_origin"], "same_source_page_passage_segment")
+                self.assertNotIn("passage_id", row)
+                for other_text in (diabetes, grazing, acid_rain, earthquake):
+                    if other_text != expected_text:
+                        self.assertNotIn(other_text, row["passage_text"])
+
+    def test_ambiguous_page_wide_passage_does_not_attach_full_page_or_highlights(self):
+        from source_rag import _attach_verbal_page_passages
+        full_text = (
+            "قطعة المرض الأول::\nمعلومات عن المرض الأول وأعراضه.\n\n"
+            "قطعة المرض الثاني::\nمعلومات عن المرض الثاني وأعراضه.\n\n"
+            "قطعة المرض الثالث::\nمعلومات عن المرض الثالث وأعراضه."
+        )
+        row = question(
+            "ihab_verbal",
+            id=9399,
+            source_page_id=939,
+            scan_page=939,
+            question_text="ما الفكرة العامة للنص؟",
+            options=["المرض", "العلاج", "المعلومات", "الأعراض"],
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=None,
+            passage_text=None,
+            needs_image=False,
+        )
+        client = FakeTableSupabase(
+            [],
+            {
+                "passages": [{
+                    "id": 939,
+                    "passage_text": full_text,
+                    "source_page_id": 939,
+                    "display_order": 1,
+                }],
+                "source_pages": [{
+                    "id": 939,
+                    "raw_extraction": {
+                        "passage": {"id": "P1", "text": full_text, "highlighted_sentences": ["معلومة مشتركة."]},
+                        "questions": [{"question_text": row["question_text"], "options": row["options"]}],
+                    },
+                    "content_blocks": {
+                        "passages": [{"text": full_text, "highlighted_sentences": ["معلومة مشتركة."]}]
+                    },
+                }],
+            },
+        )
+
+        attached = _attach_verbal_page_passages(client, [row])[0]
+
+        self.assertTrue(attached.get("source_passage_segment_ambiguous"))
+        self.assertIsNone(attached.get("passage_text"))
+        self.assertFalse(attached.get("passage_highlights"))
+        self.assertIsNone(attached.get("passage_id"))
+
     def test_explicit_two_paragraph_question_attaches_missing_prior_paragraph_from_same_section(self):
         from source_rag import _attach_missing_verbal_section_passages
 
