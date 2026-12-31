@@ -2655,7 +2655,7 @@ def _source_query_stem(query_text: str) -> str:
             # Remove it only for explicit word/odd-one-out prompts; the exact
             # option-set check below still has to match before a saved answer is used.
             line = re.sub(
-                r"^(?:اختر|حدد|حدّد)\\s+(?=(?:المفردة|الكلمة)\\b)",
+                r"^(?:اختر|حدد|حدّد)\s+(?=(?:المفردة|الكلمة)\b)",
                 "",
                 line,
                 count=1,
