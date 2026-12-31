@@ -3618,6 +3618,28 @@ def _is_option_only_incomplete_verbal_row(row: Dict[str, Any]) -> bool:
     return True
 
 
+def _is_complete_single_choice_verbal_row(row: Dict[str, Any]) -> bool:
+    """Recognize a non-incomplete Ihab row that preserves only its correct choice."""
+    if (
+        row.get("source_code") != "ihab_verbal"
+        or row.get("incomplete") is not False
+        or bool(row.get("needs_image"))
+        or not str(row.get("question_text") or "").strip()
+    ):
+        return False
+
+    source_options = _source_option_texts(row.get("options"), min_count=1)
+    if len(source_options) != 1:
+        return False
+
+    answer_text = _resolve_saved_option_answer(row, allow_partial=True)
+    return bool(
+        answer_text
+        and _normalize_source_option(answer_text)
+        == _normalize_source_option(source_options[0])
+    )
+
+
 def _match_partial_verbal_source_answer(
     row: Dict[str, Any],
     query_options: List[Tuple[str, str]],
@@ -3628,7 +3650,12 @@ def _match_partial_verbal_source_answer(
     the student's visible choice list, and the saved answer must map uniquely in
     both lists. Missing distractors are tolerated; changed or ambiguous choices are not.
     """
-    if not query_options or not _is_option_only_incomplete_verbal_row(row):
+    if not query_options or not (
+        _is_option_only_incomplete_verbal_row(row)
+        or _is_complete_single_choice_verbal_row(row)
+    ):
+        return None
+    if _is_complete_single_choice_verbal_row(row) and len(query_options) < 2:
         return None
 
     source_options = _source_option_texts(row.get("options"), min_count=1)
@@ -4295,9 +4322,25 @@ def resolve_exact_source_answer(
         # be answer-usable even when some distractors were not extracted, provided
         # its exact stem and every saved choice match the current question, and
         # its saved answer maps uniquely to one visible choice.
-        if bool(row.get("incomplete")) and _is_option_only_incomplete_verbal_row(row):
+        incomplete_option_subset = (
+            bool(row.get("incomplete"))
+            and _is_option_only_incomplete_verbal_row(row)
+        )
+        complete_single_choice_subset = _is_complete_single_choice_verbal_row(row)
+        if incomplete_option_subset or (
+            complete_single_choice_subset and len(query_options) > 1
+        ):
             if bool(row.get("needs_image")):
                 image_required_candidates.append(row)
+                continue
+            if (
+                complete_single_choice_subset
+                and row.get("subcategory") == "reading_comprehension"
+                and not str(row.get("explanation") or "").strip()
+                and (row.get("passage_text") or row.get("passage_highlights"))
+            ):
+                # Keep the established rule: RC answers with passage evidence
+                # but no explanation must reach Gemini with the passage context.
                 continue
             partial_match = _match_partial_verbal_source_answer(row, query_options)
             if partial_match is None:
