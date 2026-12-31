@@ -1173,6 +1173,30 @@ def _attach_referenced_verbal_paragraphs(
                     item[2] or 10**6,
                 )
             )
+            best_distance = (
+                abs(matches[0][2] - current_scan_page)
+                if current_scan_page and matches[0][2]
+                else 10**6
+            )
+            nearest = [
+                item for item in matches
+                if (
+                    abs(item[2] - current_scan_page)
+                    if current_scan_page and item[2]
+                    else 10**6
+                ) == best_distance
+            ]
+            nearest_texts = {
+                _normalize_arabic_search_text(item[1])
+                for item in nearest
+            }
+            if len(nearest_texts) > 1:
+                logger.info(
+                    "Referenced verbal paragraph not attached: "
+                    f"ambiguous_same_distance paragraph={paragraph_number}, "
+                    f"section={row.get('section_number')}."
+                )
+                continue
             passage, excerpt, candidate_page = matches[0]
             attached.append({
                 "paragraph_number": paragraph_number,
