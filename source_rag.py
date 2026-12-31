@@ -892,7 +892,203 @@ def _extract_numbered_paragraph_excerpt(text: Any, paragraph_number: int) -> Opt
     return excerpt or None
 
 
+def _nearby_verbal_passage_candidates(
+    supabase_client: Any,
+    question_row: Dict[str, Any],
+    *,
+    page_radius: int = 3,
+) -> List[Dict[str, Any]]:
+    """Load adjacent passage text only when its nearest section header matches the question."""
+    if not callable(getattr(supabase_client, "table", None)):
+        return []
+    try:
+        current_page = int(question_row.get("scan_page"))
+        section_name = _normalize_arabic_search_text(question_row.get("section_name"))
+        section_number = question_row.get("section_number")
+    except (TypeError, ValueError):
+        return []
+    if current_page < 1 or not section_name or section_number is None:
+        return []
+
+    lower_page = max(1, current_page - max(1, min(page_radius, 5)))
+    upper_page = current_page + max(1, min(page_radius, 5))
+    page_numbers = list(range(lower_page, upper_page + 1))
+    try:
+        nearby_response = (
+            supabase_client.table("source_pages")
+            .select("id,scan_page,page_type,raw_extraction,content_blocks")
+            .eq("source_code", "ihab_verbal")
+            .in_("scan_page", page_numbers)
+            .execute()
+        )
+        nearby_pages = [
+            item for item in (getattr(nearby_response, "data", None) or [])
+            if isinstance(item, dict) and item.get("id") is not None
+        ]
+
+        header_response = (
+            supabase_client.table("source_pages")
+            .select("scan_page,raw_extraction")
+            .eq("source_code", "ihab_verbal")
+            .eq("page_type", "section_header")
+            .lte("scan_page", upper_page)
+            .order("scan_page", desc=True)
+            .limit(1000)
+            .execute()
+        )
+        headers = [
+            item for item in (getattr(header_response, "data", None) or [])
+            if isinstance(item, dict)
+        ]
+    except Exception as exc:
+        logger.warning(
+            "Nearby verbal paragraph lookup failed (%s)",
+            type(exc).__name__,
+        )
+        return []
+
+    def section_for_page(scan_page: int) -> Optional[Tuple[str, Any]]:
+        for header in headers:
+            try:
+                header_page = int(header.get("scan_page") or 0)
+            except (TypeError, ValueError):
+                continue
+            if header_page > scan_page:
+                continue
+            extraction = _coerce_page_extraction(header.get("raw_extraction")) or {}
+            section = extraction.get("section") if isinstance(extraction, dict) else None
+            if not isinstance(section, dict):
+                continue
+            name = _normalize_arabic_search_text(section.get("name"))
+            number = section.get("number")
+            if name and number is not None:
+                return name, number
+        return None
+
+    matching_pages = []
+    page_ids = []
+    for page in nearby_pages:
+        if page.get("page_type") == "section_header":
+            continue
+        try:
+            scan_page = int(page.get("scan_page"))
+        except (TypeError, ValueError):
+            continue
+        candidate_section = section_for_page(scan_page)
+        if not candidate_section:
+            continue
+        candidate_name, candidate_number = candidate_section
+        if (
+            candidate_name != section_name
+            or str(candidate_number) != str(section_number)
+        ):
+            continue
+        matching_pages.append((page, scan_page))
+        page_ids.append(page["id"])
+
+    if not page_ids:
+        return []
+
+    passage_rows = []
+    try:
+        passage_response = (
+            supabase_client.table("passages")
+            .select("id,title,passage_text,source_page_id,display_order")
+            .in_("source_page_id", page_ids)
+            .order("display_order")
+            .execute()
+        )
+        passage_rows = [
+            item for item in (getattr(passage_response, "data", None) or [])
+            if isinstance(item, dict) and item.get("passage_text")
+        ]
+    except Exception as exc:
+        logger.warning(
+            "Nearby verbal passage-row lookup failed (%s)",
+            type(exc).__name__,
+        )
+
+    pages_by_id = {page.get("id"): (page, scan_page) for page, scan_page in matching_pages}
+    output = []
+    seen = set()
+
+    def add_candidate(
+        passage_id: Any,
+        title: Any,
+        text_value: Any,
+        page_id: Any,
+        scan_page: int,
+        match_origin: str,
+    ) -> None:
+        passage_text = str(text_value or "").strip()
+        if not passage_text:
+            return
+        key = (
+            passage_id if passage_id is not None
+            else (page_id, _normalize_arabic_search_text(passage_text))
+        )
+        if key in seen:
+            return
+        seen.add(key)
+        output.append({
+            "id": passage_id if passage_id is not None else page_id,
+            "passage_id": passage_id,
+            "source_code": "ihab_verbal",
+            "source_page_id": page_id,
+            "scan_page": scan_page,
+            "section_name": question_row.get("section_name"),
+            "section_number": question_row.get("section_number"),
+            "passage_title": title,
+            "passage_text": passage_text,
+            "passage_match_score": 1.0,
+            "match_origin": match_origin,
+        })
+
+    for passage in passage_rows:
+        page_data = pages_by_id.get(passage.get("source_page_id"))
+        if not page_data:
+            continue
+        _, scan_page = page_data
+        add_candidate(
+            passage.get("id"),
+            passage.get("title"),
+            passage.get("passage_text"),
+            passage.get("source_page_id"),
+            scan_page,
+            "nearby_same_section_passage_row",
+        )
+
+    # Keep page-extraction copies as a fallback when the passage table is absent
+    # or the structured passage text is incomplete.
+    for page, scan_page in matching_pages:
+        raw_records = _source_page_passage_records(page.get("raw_extraction"))
+        blocks = _coerce_page_extraction(page.get("content_blocks")) or {}
+        block_records = blocks.get("passages") if isinstance(blocks, dict) else []
+        candidates = list(raw_records)
+        if isinstance(block_records, list):
+            candidates.extend(item for item in block_records if isinstance(item, dict))
+        if not candidates:
+            raw = _coerce_page_extraction(page.get("raw_extraction")) or {}
+            page_text = raw.get("text") if isinstance(raw, dict) else None
+            if page_text:
+                candidates.append({"text": page_text})
+        for index, item in enumerate(candidates, start=1):
+            if not isinstance(item, dict):
+                continue
+            add_candidate(
+                item.get("id") or item.get("passage_id") or f"page-{page.get('id')}-{index}",
+                item.get("title") or item.get("name"),
+                item.get("text") or item.get("passage_text"),
+                page.get("id"),
+                scan_page,
+                "nearby_same_section_page_extraction",
+            )
+
+    return output
+
+
 def _attach_referenced_verbal_paragraphs(
+    supabase_client: Any,
     query_text: str,
     rows: List[Dict[str, Any]],
     passage_candidates: List[Dict[str, Any]],
@@ -923,6 +1119,30 @@ def _attach_referenced_verbal_paragraphs(
                 and passage.get("passage_text")
             )
         ]
+        nearby_candidates = _nearby_verbal_passage_candidates(
+            supabase_client,
+            row,
+            page_radius=3,
+        )
+        for candidate in nearby_candidates:
+            if _verbal_group_key(candidate) == group_key:
+                same_section.append(candidate)
+
+        # Deduplicate by passage identity before paragraph matching.
+        unique_same_section = []
+        seen_passage_keys = set()
+        for passage in same_section:
+            key = passage.get("passage_id") or passage.get("id")
+            if key is None:
+                key = (
+                    passage.get("source_page_id"),
+                    _normalize_arabic_search_text(passage.get("passage_text")),
+                )
+            if key in seen_passage_keys:
+                continue
+            seen_passage_keys.add(key)
+            unique_same_section.append(passage)
+        same_section = unique_same_section
         try:
             current_scan_page = int(row.get("scan_page") or 0)
         except (TypeError, ValueError):
@@ -953,6 +1173,30 @@ def _attach_referenced_verbal_paragraphs(
                     item[2] or 10**6,
                 )
             )
+            best_distance = (
+                abs(matches[0][2] - current_scan_page)
+                if current_scan_page and matches[0][2]
+                else 10**6
+            )
+            nearest = [
+                item for item in matches
+                if (
+                    abs(item[2] - current_scan_page)
+                    if current_scan_page and item[2]
+                    else 10**6
+                ) == best_distance
+            ]
+            nearest_texts = {
+                _normalize_arabic_search_text(item[1])
+                for item in nearest
+            }
+            if len(nearest_texts) > 1:
+                logger.info(
+                    "Referenced verbal paragraph not attached: "
+                    f"ambiguous_same_distance paragraph={paragraph_number}, "
+                    f"section={row.get('section_number')}."
+                )
+                continue
             passage, excerpt, candidate_page = matches[0]
             attached.append({
                 "paragraph_number": paragraph_number,
@@ -1026,6 +1270,7 @@ def _attach_missing_verbal_section_passages(
         return rows
 
     _attach_referenced_verbal_paragraphs(
+        supabase_client,
         query_text,
         referenced_paragraph_targets,
         passage_candidates,
