@@ -2276,6 +2276,89 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertNotIn("الإجابة: ب)", guarded)
         self.assertIn("سبب الاختيار", guarded)
 
+    def test_exact_lookup_ihab_choose_wrapper_uses_unique_full_option_set(self):
+        # Real Ihab source records 3800, 3825 and 3826 (scan pages 53 and 58).
+        # The incoming prompt includes "اختر", while record 3800 stores only
+        # the generic heading. Its full option set must identify that record.
+        source_3800 = {
+            "id": 3800,
+            "question_text": "المفردة الشاذة",
+            "options": ["أ) قتاد", "ب) نيص", "ج) قنفذ", "د) قطن"],
+            "stored_answer": "قطن",
+            "category": "verbal",
+            "subcategory": "odd_one_out",
+            "explanation": None,
+            "verified": False,
+            "needs_image": False,
+            "source_file": "ihab_verbal.pdf",
+            "source_page_id": 375,
+            "passage_id": None,
+            "section_id": 279,
+            "question_order": 1,
+            "item_kind": "practice_question",
+            "incomplete": False,
+            "incomplete_reason": None,
+            "answer_selection_method": None,
+        }
+        sibling_3825 = {
+            **source_3800,
+            "id": 3825,
+            "question_text": "اختر المفردة الشاذة:",
+            "options": ["حصى", "رمال", "تراب", "جبل"],
+            "stored_answer": "جبل",
+            "source_page_id": 380,
+            "section_id": 281,
+        }
+        sibling_3826 = {
+            **sibling_3825,
+            "id": 3826,
+            "options": ["رياضة", "سرعة", "رشاقة", "لياقة"],
+            "stored_answer": "رياضة",
+        }
+        pages = [
+            {
+                "id": 375,
+                "source_code": "ihab_verbal",
+                "scan_page": 53,
+                "printed_page_label": "53",
+                "image_storage_path": None,
+                "audit_status": "pending",
+            },
+            {
+                "id": 380,
+                "source_code": "ihab_verbal",
+                "scan_page": 58,
+                "printed_page_label": "58",
+                "image_storage_path": None,
+                "audit_status": "pending",
+            },
+        ]
+        query = (
+            "اختر المفردة الشاذة:\\n"
+            "أ) قتاد\\n"
+            "ب) نيص\\n"
+            "ج) قنفذ\\n"
+            "د) قطن"
+        )
+        client = FakeTableSupabase(
+            rpc_rows=[],
+            tables={
+                "questions": [source_3800, sibling_3825, sibling_3826],
+                "source_pages": pages,
+            },
+        )
+
+        exact = search_exact_source_questions(client, query)
+        self.assertEqual([row["id"] for row in exact], [3800])
+        self.assertTrue(exact[0]["exact_stem_match"])
+        self.assertTrue(exact[0]["exact_option_set_match"])
+
+        resolved = resolve_exact_source_answer(query, exact)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["record_ids"], [3800])
+        self.assertEqual(resolved["label"], "د")
+        self.assertEqual(resolved["option_text"], "قطن")
+
     def test_exact_lookup_handles_verbal_questions_as_well(self):
         verbal = dict(
             self.saved,
