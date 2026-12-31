@@ -4394,6 +4394,13 @@ def resolve_exact_source_answer(
             image_required_candidates.append(row)
             continue
 
+        # An exact saved answer that appears under multiple choices is ambiguous
+        # even when an RC passage is available. Do not let Gemini infer one of
+        # two identical positions from a source key that cannot distinguish them.
+        if query_options and _saved_answer_text_matches_multiple_options(row):
+            ambiguous_answer_candidates.append(row)
+            continue
+
         # Reading-comprehension answers without a saved explanation should reach
         # Gemini with the exact passage and its highlighted evidence, rather than
         # returning only a bare answer from the direct-answer shortcut.
@@ -4408,8 +4415,6 @@ def resolve_exact_source_answer(
         if query_options:
             answer_text = _resolve_saved_option_answer(row)
             if not answer_text:
-                if _saved_answer_text_matches_multiple_options(row):
-                    ambiguous_answer_candidates.append(row)
                 continue
             current_labels = [
                 label for label, option_text in query_options
