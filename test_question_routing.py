@@ -397,6 +397,34 @@ class QuestionRoutingTests(unittest.TestCase):
             )
         )
 
+    def test_classifies_question_wording_which_asks_what_is_different(self):
+        text = (
+            "أي الآتي مختلف ؟\n"
+            "أ) متجدد\nب) متطور\nج) مقلد\nد) مبدع"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "odd_one_out")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_classifies_explicit_remainder_special_wording_as_odd_one_out(self):
+        text = (
+            "الباقي خاص بالنساء ما عدا التاج للملوك، "
+            "الباقي ترتيب لوصف اليوم ما عدا الأربعاء يوم محدد.\n"
+            "أ) اليوم\nب) غداً\nج) الأربعاء"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "odd_one_out")
+        self.assertEqual(result["confidence"], "high")
+
+    def test_explicit_reading_context_keeps_exception_phrase_as_reading(self):
+        result = classify_question_kind(
+            "ما الذي يفهم من النص في الأمثلة الآتية ما عدا المثال الوارد في الفقرة؟\n"
+            "أ) الصبر\nب) العمل\nج) العلم"
+        )
+        self.assertEqual(result["subcategory"], "reading_comprehension")
+
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
         self.assertEqual(result["category"], "quantitative")
