@@ -3152,6 +3152,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertNotIn("related_passage_segments", row)
 
     def test_page_wide_aggregate_passage_is_scoped_to_each_reading_question(self):
+        from source_rag import _attach_verbal_page_passages
         questions = [
             {
                 "question_text": "يفهم من الفقرتين (1) و (2) أن عدد ضحايا الزلزال يرتبط :",
@@ -3266,6 +3267,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
                         self.assertNotIn(other_text, row["passage_text"])
 
     def test_ambiguous_page_wide_passage_does_not_attach_full_page_or_highlights(self):
+        from source_rag import _attach_verbal_page_passages
         full_text = (
             "قطعة المرض الأول::\nمعلومات عن المرض الأول وأعراضه.\n\n"
             "قطعة المرض الثاني::\nمعلومات عن المرض الثاني وأعراضه.\n\n"
