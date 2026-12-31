@@ -3203,7 +3203,10 @@ def _source_query_stem(query_text: str) -> str:
         if not line:
             continue
         if _OPTION_LINE_RE.match(line):
-            continue
+            # The stem ends when the first labelled choice begins. Continue
+            # parsing choices separately, but ignore trailing student instructions
+            # so they cannot poison exact source-stem matching.
+            break
         if re.fullmatch(
             r"(?:الخيارات|خيارات السؤال|الاختيارات|البدائل|options)\s*[:：]?",
             line,

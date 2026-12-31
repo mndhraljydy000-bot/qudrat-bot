@@ -1830,6 +1830,15 @@ def handle_text(message):
             search_text,
             resolver_rows if is_verbal_question else exact_source_rows,
         )
+        if is_verbal_question:
+            print(
+                "Text verbal source resolution: "
+                f"exact_rows={len(exact_source_rows)}, "
+                f"resolver_rows={len(resolver_rows)}, "
+                f"ids={[row.get('id') for row in resolver_rows[:10]]}, "
+                f"answer_status={exact_source_answer.get('status') if exact_source_answer else 'none'}, "
+                f"answer_label={exact_source_answer.get('label') if exact_source_answer else None}."
+            )
         if exact_source_answer and exact_source_answer.get("status") in {"conflict", "review_required"}:
             reply_safely(message, format_exact_source_answer(exact_source_answer))
             return
