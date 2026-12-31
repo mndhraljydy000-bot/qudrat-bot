@@ -5094,11 +5094,9 @@ class IhabUnlinkedAdjacentPassageTests(unittest.TestCase):
 
         _attach_verbal_page_passages(client, [row])
         self.assertIn("القمر الصناعي", row["passage_text"])
-        self.assertIsNone(row.get("passage_id"))
-        self.assertEqual(
-            row.get("match_origin"),
-            "same_source_page_unlinked_passage_candidate",
-        )
+        self.assertEqual(row.get("passage_id"), 298)
+        self.assertTrue(row.get("passage_link_inferred"))
+        self.assertEqual(row.get("match_origin"), "same_source_page_passage")
 
         _attach_unlinked_reading_passage_overrides(client, query, [row])
         override = row.get("source_passage_context_override")
