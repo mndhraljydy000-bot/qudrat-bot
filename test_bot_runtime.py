@@ -61,6 +61,9 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("لا تتوقف عند ذكر علاقة الزوج الأصلي", source)
         self.assertIn("إذا كان خيار واحد فقط يطابق العلاقة بوضوح", source)
         self.assertIn("لا تمتنع لمجرد غياب سجل الخيار من القاعدة", source)
+        self.assertIn("في أسئلة استيعاب المقروء فقط", source)
+        self.assertIn("في جميع الأنواع اللفظية الأخرى لا تذكر اسم القسم أو رقمه", source)
+        self.assertIn("question_kind=question_kind", source)
 
     def test_verbal_prompt_requires_directional_inference_and_full_option_comparison(self):
         source = Path(__file__).with_name("bot.py").read_text(encoding="utf-8")

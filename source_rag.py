@@ -4724,6 +4724,7 @@ def format_exact_source_answer(result: Dict[str, Any]) -> str:
 
 def build_source_context(
     similar_questions: Optional[Iterable[Dict[str, Any]]],
+    question_kind: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Render retrieved rows from the user's approved reference corpus as trusted source context."""
     if not similar_questions:
@@ -4905,11 +4906,15 @@ def build_source_context(
                 " لا تعني وحدها وجود تحذير على إجابة السؤال؛ التحذير المرتبط بالسؤال يشار إليه بشكل منفصل ولا يجوز تجاهله."
             )
 
+        include_section_metadata = (
+            str((question_kind or {}).get("subcategory") or "").strip().lower()
+            == "reading_comprehension"
+        )
         lines = [
             f"نتيجة مسترجعة {index}:",
             f"المصدر: {book_name}.",
             f"الموقع: {location}.",
-            f"القسم: {section_label}.",
+            *([f"القسم: {section_label}."] if include_section_metadata else []),
             f"التصنيف: {category} / {subcategory}.",
             f"نوع العنصر المسجل: {item_kind_label}.",
             (

@@ -2159,9 +2159,6 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
                 "لا تستخدم إجابته المخزنة أو استنتاجاته لحسم السؤال."
             )
             continue
-        section = row.get("section_name") or "غير مسجل"
-        if row.get("section_number") is not None:
-            section += f" (رقم {row['section_number']})"
         relation = "تطابق مباشر مع الزوج الأصلي" if evidence.get("exact_stem_match") else "سجل سؤال آخر يحتوي زوجًا من خيارات الطالب"
         matched = []
         for index in evidence.get("matched_option_indexes", []):
@@ -2172,7 +2169,6 @@ def build_verbal_analogy_context(result: Optional[Dict[str, Any]]) -> Optional[s
                 matched.append(f"مطابقة معكوسة الاتجاه لفئة متناظرة فقط: {options[index]['display']}")
         lines.extend([
             f"سجل دليل {number} — {relation}.",
-            f"القسم: {section}.",
             f"سؤال ذلك السجل: {row.get('question_text') or 'غير متاح'}.",
             (
                 "تنبيه: عُكس ترتيب طرفَي الزوج في هذا السجل، وقُبلت المطابقة فقط لأن العلاقة المسجلة فئة متناظرة."

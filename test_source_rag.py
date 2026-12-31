@@ -236,6 +236,42 @@ class SourceRagTests(unittest.TestCase):
     def setUp(self):
         clear_source_image_cache()
 
+    def test_source_context_exposes_section_metadata_only_for_reading_comprehension(self):
+        source_row = question(
+            "ihab_verbal",
+            id=5895,
+            category="verbal",
+            subcategory="vocabulary_candidate",
+            question_text="كل الكلمات الآتية نفس معنى سداد ما عدا",
+            options=["رشاد", "الذكاء", "الفطنة", "الفساد"],
+            stored_answer="د",
+            section_name="سرعة البديهة",
+            section_number=182,
+        )
+
+        vocabulary_context = build_source_context(
+            [source_row],
+            question_kind={"category": "verbal", "subcategory": "vocabulary_candidate"},
+        )
+        self.assertNotIn("القسم:", vocabulary_context)
+        self.assertNotIn("سرعة البديهة", vocabulary_context)
+        self.assertNotIn("رقم 182", vocabulary_context)
+
+        analogy_context = build_source_context(
+            [source_row],
+            question_kind={"category": "verbal", "subcategory": "analogy"},
+        )
+        self.assertNotIn("سرعة البديهة", analogy_context)
+
+        reading_context = build_source_context(
+            [source_row],
+            question_kind={"category": "verbal", "subcategory": "reading_comprehension"},
+        )
+        self.assertIn("القسم: سرعة البديهة (رقم 182).", reading_context)
+
+        unspecified_context = build_source_context([source_row])
+        self.assertNotIn("سرعة البديهة", unspecified_context)
+
     def test_exact_open_answer_math_lookup_recovers_short_equation_before_broad_search(self):
         question_row = {
             "id": 317,
@@ -1566,7 +1602,10 @@ class SourceRagTests(unittest.TestCase):
             passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء والألياف والعقاقير والأخشاب.",
             match_origin="page_passage",
         )
-        context = build_source_context([row])
+        context = build_source_context(
+            [row],
+            question_kind={"subcategory": "reading_comprehension"},
+        )
         self.assertIn("القسم: البرق و فوائد الشجر (رقم 5)", context)
         self.assertIn("فوائد الشجر: تمد الأشجار الناس", context)
         self.assertIn("سبب الاسترجاع: page_passage", context)
