@@ -3488,7 +3488,7 @@ def _source_query_stem(query_text: str) -> str:
 # Ihab can store mutually exclusive OCR question phrasings in one stem. Only
 # explicit double-slash separators are treated as alternatives; a single slash
 # remains ordinary question text. A query must match exactly one saved variant.
-_SOURCE_QUESTION_ALTERNATIVE_SEPARATOR = re.compile(r"\s+(?://|/\s+/)\s+")
+_SOURCE_QUESTION_ALTERNATIVE_SEPARATOR = re.compile(r"\s*(?://|/\s+/)\s*")
 
 
 def _normalized_source_question_stem_variants(value: Any) -> set[str]:
