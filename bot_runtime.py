@@ -16,6 +16,225 @@ _ALLOWED_TAGS = frozenset({
 _TRANSIENT_GEMINI_SERVER_CODES = frozenset({500, 502, 503, 504, 529})
 
 
+
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_QUESTION_CONTEXT_HEADINGS = (
+    "التناظر اللفظي",
+    "الخطأ السياقي",
+    "المفردة الشاذة",
+    "إكمال الجمل",
+    "اكمال الجمل",
+    "استيعاب المقروء",
+    "إكمال العبارة",
+    "اكمال العبارة",
+)
+
+
+def _normalize_question_digits(value: Any) -> str:
+    return str(value or "").translate(_ARABIC_DIGITS)
+
+
+def _question_marker(line: str) -> tuple[int, str] | None:
+    """Recognize a numbered-question heading without mistaking score decimals for numbers."""
+    value = _normalize_question_digits(line).strip()
+    if not value:
+        return None
+
+    explicit = re.match(
+        r"^(?:السؤال|سؤال|الفقرة|فقرة)\s*(?:رقم\s*)?(\d{1,3})\s*[:：.)\-–—]?\s*(.*)$",
+        value,
+        flags=re.IGNORECASE,
+    )
+    if explicit:
+        number = int(explicit.group(1))
+        if 1 <= number <= 200:
+            return number, explicit.group(2).strip()
+
+    bare = re.fullmatch(r"(\d{1,3})", value)
+    if bare:
+        number = int(bare.group(1))
+        if 1 <= number <= 200:
+            return number, ""
+
+    inline = re.match(r"^(\d{1,3})\s*[).:：\-–—]\s*(.+)$", value)
+    if inline:
+        number = int(inline.group(1))
+        remainder = inline.group(2).strip()
+        if 1 <= number <= 200 and not re.match(r"^[\d/]", remainder):
+            return number, remainder
+
+    spaced = re.match(r"^(\d{1,3})\s+(.+)$", value)
+    if spaced:
+        number = int(spaced.group(1))
+        remainder = spaced.group(2).strip()
+        if 1 <= number <= 200 and not re.match(r"^[\d/]", remainder):
+            return number, remainder
+    return None
+
+
+def split_numbered_question_blocks(value: Any) -> list[dict[str, Any]]:
+    """Split OCR into separately numbered questions while keeping their original order."""
+    lines = str(value or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    markers: list[tuple[int, int, str]] = []
+    for index, line in enumerate(lines):
+        marker = _question_marker(line)
+        if marker is not None:
+            number, inline_text = marker
+            markers.append((index, number, inline_text))
+
+    if not markers:
+        return []
+
+    blocks: list[dict[str, Any]] = []
+    for position, (line_index, number, inline_text) in enumerate(markers):
+        end = markers[position + 1][0] if position + 1 < len(markers) else len(lines)
+        body_lines = ([inline_text] if inline_text else []) + lines[line_index + 1:end]
+        blocks.append(
+            {
+                "number": number,
+                "text": "\n".join(body_lines).strip(),
+                "start_line": line_index,
+                "end_line": end,
+            }
+        )
+    return blocks
+
+
+def _requested_question_numbers(instruction: Any) -> list[int]:
+    value = _normalize_question_digits(instruction)
+    numbers: list[int] = []
+    pattern = re.compile(
+        r"(?:السؤال(?:ين)?|سؤال(?:ين)?|الأسئلة|أسئلة|الفقرة|فقرة)\s*(?:رقم\s*)?(\d{1,3})",
+        flags=re.IGNORECASE,
+    )
+    for match in pattern.finditer(value):
+        first = int(match.group(1))
+        if 1 <= first <= 200 and first not in numbers:
+            numbers.append(first)
+        tail = value[match.end():]
+        while True:
+            continuation = re.match(r"\s*(?:و|،|,)\s*(\d{1,3})", tail)
+            if not continuation:
+                break
+            extra = int(continuation.group(1))
+            if 1 <= extra <= 200 and extra not in numbers:
+                numbers.append(extra)
+            tail = tail[continuation.end():]
+    return numbers
+
+
+def _requests_all_questions(instruction: Any) -> bool:
+    value = re.sub(r"\s+", " ", _normalize_question_digits(instruction)).strip().lower()
+    return bool(
+        re.search(
+            r"(?:كل|جميع)\s+(?:الأسئلة|الاسئلة|الاسئله|الأسئله)|"
+            r"(?:حلها|حلهم|اشرحها|اشرحهم)\s+(?:كلها|كلهم)|"
+            r"(?:كل|جميع)\s+ما\s+(?:في|ظهر\s+في)\s+الصورة|"
+            r"الأسئلة\s+الواضحة\s+كلها|الأسئلة\s+كلها|الاسئلة\s+كلها",
+            value,
+        )
+    )
+
+
+def _numbered_question_context(lines: list[str], first_question_line: int) -> str:
+    prefix = "\n".join(lines[:first_question_line]).strip()
+    if not prefix:
+        return ""
+    lowered = prefix.casefold()
+    last_heading = max(
+        (lowered.rfind(heading.casefold()) for heading in _QUESTION_CONTEXT_HEADINGS),
+        default=-1,
+    )
+    if last_heading >= 0:
+        return prefix[last_heading:].strip()
+    return prefix
+
+
+def select_photo_question_text(ocr_text: Any, instruction: Any = "") -> dict[str, Any]:
+    """
+    Select the requested numbered question from photo OCR.
+    Multiple numbered questions are never silently combined into one question.
+    """
+    original = str(ocr_text or "").strip()
+    lines = original.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    blocks = split_numbered_question_blocks(original)
+    visible_numbers = [block["number"] for block in blocks]
+    requested = _requested_question_numbers(instruction)
+
+    if not blocks:
+        return {
+            "status": "single",
+            "text": original,
+            "visible_numbers": [],
+            "selected_numbers": [],
+            "missing_numbers": [],
+        }
+
+    if _requests_all_questions(instruction):
+        context = "\n".join(lines[:blocks[0]["start_line"]]).strip()
+        formatted_blocks = [
+            f"السؤال رقم {block['number']}:\n{block['text']}".strip()
+            for block in blocks
+        ]
+        return {
+            "status": "all",
+            "text": "\n\n--- سؤال مستقل ---\n\n".join(
+                part for part in [context, *formatted_blocks] if part
+            ),
+            "visible_numbers": visible_numbers,
+            "selected_numbers": visible_numbers,
+            "missing_numbers": [],
+            "question_blocks": [{"number": block["number"], "text": block["text"]} for block in blocks],
+        }
+
+    if requested:
+        by_number = {block["number"]: block for block in blocks}
+        missing = [number for number in requested if number not in by_number]
+        if missing:
+            return {
+                "status": "not_found",
+                "text": "",
+                "visible_numbers": visible_numbers,
+                "selected_numbers": [],
+                "missing_numbers": missing,
+            }
+        selected_blocks = [by_number[number] for number in requested]
+        context = _numbered_question_context(lines, selected_blocks[0]["start_line"])
+        formatted_blocks = [
+            f"السؤال رقم {block['number']}:\n{block['text']}".strip()
+            for block in selected_blocks
+        ]
+        return {
+            "status": "selected",
+            "text": "\n\n".join(
+                part for part in [context, *formatted_blocks] if part
+            ),
+            "visible_numbers": visible_numbers,
+            "selected_numbers": requested,
+            "missing_numbers": [],
+            "question_blocks": [{"number": block["number"], "text": block["text"]} for block in selected_blocks],
+        }
+
+    if len(blocks) > 1:
+        return {
+            "status": "ambiguous",
+            "text": "",
+            "visible_numbers": visible_numbers,
+            "selected_numbers": [],
+            "missing_numbers": [],
+            "question_blocks": [{"number": block["number"], "text": block["text"]} for block in blocks],
+        }
+
+    return {
+        "status": "single",
+        "text": original,
+        "visible_numbers": visible_numbers,
+        "selected_numbers": visible_numbers,
+        "missing_numbers": [],
+        "question_blocks": [{"number": block["number"], "text": block["text"]} for block in blocks],
+    }
+
+
 def build_question_ocr_prompt(caption: str = "") -> str:
     """Create a transcription prompt that preserves explicit geometry-diagram facts."""
     prompt = (
@@ -36,7 +255,11 @@ def build_question_ocr_prompt(caption: str = "") -> str:
         "مع حرفه وترتيبه كما في الصورة. لا تجمع خيارين في سطر واحد، ولا تحذف خيارًا أو تعِد صياغته، "
         "ولا تضف علاقة أو إجابة من عندك. إذا تعذر قراءة خيار، احتفظ بحرفه واكتب بعده [غير واضح] "
         "بدل إسقاطه. استخدم التنسيق: الزوج الأصلي ثم (أ) ... ثم (ب) ... ثم (ج) ... ثم (د) ... "
-        "متى كانت هذه الخيارات ظاهرة. أعد النص ووصف المعطيات فقط دون حل."
+        "متى كانت هذه الخيارات ظاهرة. أعد النص ووصف المعطيات فقط دون حل.\n"
+        "مهم عند احتواء الصورة على عدة أسئلة مرقمة: افصل كل سؤال في كتلة مستقلة، واكتب رقم السؤال "
+        "في عنوان واضح مثل (السؤال رقم 10)، ثم نصه وخياراته فقط حتى بداية رقم السؤال التالي. "
+        "لا تضع نص السؤال التالي ضمن خيارات السؤال السابق، ولا تحوّل رقم السؤال أو عنوان القسم "
+        "أو عبارة الدرجات إلى خيار. حافظ على الترتيب، ولا تدمج خيارات سؤالين حتى لو كانا من النوع نفسه."
     )
     if caption:
         prompt += f"\nتعليق الطالب: {caption}"

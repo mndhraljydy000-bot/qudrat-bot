@@ -16,6 +16,8 @@ from bot_runtime import (
     telegram_error_summary,
     build_question_ocr_prompt,
     build_quantitative_focus_ocr_prompt,
+    select_photo_question_text,
+    split_numbered_question_blocks,
 )
 
 ALLOWED = ("gadrat_990", "m0m0mpoq")
@@ -80,6 +82,64 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("كل خيار في سطر مستقل", prompt)
         self.assertIn("احتفظ بحرفه واكتب بعده [غير واضح]", prompt)
         self.assertIn("لا تحذف خيارًا", prompt)
+
+    def test_question_ocr_prompt_separates_numbered_questions(self):
+        prompt = build_question_ocr_prompt()
+        self.assertIn("كتلة مستقلة", prompt)
+        self.assertIn("السؤال رقم 10", prompt)
+        self.assertIn("لا تضع نص السؤال التالي ضمن خيارات السؤال السابق", prompt)
+
+    def test_photo_question_selection_keeps_question_ten_separate_from_eleven(self):
+        ocr = (
+            "القلوب .... السرائر\n"
+            "اختر إجابة واحدة\n"
+            "التناظر اللفظي\n"
+            "تعليمات القسم\n"
+            "10\nنوم : راحة\nأ) تعب : مدرسة\nب) اختبار : فشل\nج) صوم : جوع\nد) حرب : جيش\n"
+            "11\nريال : دينار\nأ) سفينة : مسافر\nب) باب : مفتاح"
+        )
+        selected = select_photo_question_text(ocr, "حل السؤال رقم 10 فقط")
+        self.assertEqual(selected["status"], "selected")
+        self.assertEqual(selected["selected_numbers"], [10])
+        self.assertIn("نوم : راحة", selected["text"])
+        self.assertIn("التناظر اللفظي", selected["text"])
+        self.assertNotIn("ريال : دينار", selected["text"])
+        self.assertNotIn("القلوب", selected["text"])
+
+    def test_photo_question_selection_asks_when_multiple_questions_are_unspecified(self):
+        ocr = "التناظر اللفظي\n10\nنوم : راحة\nأ) خيار\n11\nريال : دينار\nأ) خيار"
+        selected = select_photo_question_text(ocr, "وش الإجابة؟")
+        self.assertEqual(selected["status"], "ambiguous")
+        self.assertEqual(selected["visible_numbers"], [10, 11])
+
+    def test_photo_question_selection_keeps_all_numbered_questions_separate(self):
+        ocr = "التناظر اللفظي\n10\nنوم : راحة\nأ) خيار 1\n11\nريال : دينار\nأ) خيار 2"
+        selected = select_photo_question_text(ocr, "حل جميع الأسئلة الواضحة في الصورة")
+        self.assertEqual(selected["status"], "all")
+        self.assertIn("السؤال رقم 10", selected["text"])
+        self.assertIn("السؤال رقم 11", selected["text"])
+        self.assertLess(selected["text"].index("السؤال رقم 10"), selected["text"].index("السؤال رقم 11"))
+
+    def test_photo_question_selection_supports_arabic_digits_and_multiple_targets(self):
+        ocr = "التناظر اللفظي\n١٠\nنوم : راحة\nأ) خيار\n١١\nريال : دينار\nأ) خيار"
+        selected = select_photo_question_text(ocr, "حل السؤالين ١٠ و ١١")
+        self.assertEqual(selected["status"], "selected")
+        self.assertEqual(selected["selected_numbers"], [10, 11])
+        self.assertIn("نوم : راحة", selected["text"])
+        self.assertIn("ريال : دينار", selected["text"])
+
+    def test_photo_question_selection_reports_a_missing_requested_number(self):
+        ocr = "التناظر اللفظي\n10\nنوم : راحة\nأ) خيار\n11\nريال : دينار\nأ) خيار"
+        selected = select_photo_question_text(ocr, "اشرح السؤال رقم 12")
+        self.assertEqual(selected["status"], "not_found")
+        self.assertEqual(selected["missing_numbers"], [12])
+
+    def test_photo_question_split_does_not_treat_score_decimals_as_question_numbers(self):
+        ocr = "الدرجات: 1.00/--\n10\nنوم : راحة\nالدرجات: 1.00/--\n11\nريال : دينار"
+        self.assertEqual(
+            [item["number"] for item in split_numbered_question_blocks(ocr)],
+            [10, 11],
+        )
 
     def test_question_ocr_prompt_includes_caption(self):
         self.assertIn("تعليق الطالب: اشرح", build_question_ocr_prompt("اشرح"))
