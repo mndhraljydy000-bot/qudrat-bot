@@ -174,6 +174,10 @@ def refine_question_kind_from_source_rows(
         # Exact duplicates with conflicting source labels are not safe to
         # collapse into a passage-based or lexical guess.
         return current
+    if current.get("subcategory") not in {None, "", "unknown"}:
+        # The source did not provide a subtype, so keep a clear question-shape
+        # classification instead of replacing it with a passage-link guess.
+        return current
 
     # A passage link alone is not a universal reading-comprehension label:
     # Ihab also stores some vocabulary and other verbal items beside passages.
