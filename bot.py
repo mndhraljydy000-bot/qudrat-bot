@@ -78,6 +78,7 @@ from quantitative_verifier import (
 from question_routing import (
     classify_question_kind,
     filter_similar_question_examples,
+    refine_question_kind_from_source_rows,
 )
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -870,6 +871,10 @@ def answer_multiple_photo_questions(
         try:
             question_kind = classify_question_kind(block_text)
             exact_source_rows = search_exact_source_questions(supabase, block_text) or []
+            question_kind = refine_question_kind_from_source_rows(
+                question_kind,
+                exact_source_rows,
+            )
             similar = search_similar_questions(
                 block_text,
                 question_kind=question_kind,
@@ -1331,6 +1336,11 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             f"rows={len(exact_source_rows)}, "
             f"ids={[row.get('id') for row in exact_source_rows[:12]]}."
         )
+        if not photo_multi_question_request:
+            question_kind = refine_question_kind_from_source_rows(
+                question_kind,
+                exact_source_rows,
+            )
         similar = (
             search_similar_questions(
                 search_text,
@@ -1716,6 +1726,10 @@ def handle_text(message):
         question_kind = classify_question_kind(search_text)
         # Independent exact question lookup across the full saved corpus.
         exact_source_rows = search_exact_source_questions(supabase, search_text)
+        question_kind = refine_question_kind_from_source_rows(
+            question_kind,
+            exact_source_rows,
+        )
         section_lookup = is_section_lookup_request(current_instruction)
         similar = search_similar_questions(
             search_text,
