@@ -2426,7 +2426,7 @@ def _normalize_source_option(value: Any) -> str:
 def _normalize_source_question_stem(value: Any) -> str:
     """Ignore a leading instruction verb when comparing a stem with a saved heading."""
     normalized = _normalize_source_option(value)
-    return re.sub(r"^اختر\\s+", "", normalized).strip()
+    return re.sub(r"^اختر\s+", "", normalized).strip()
 
 
 def _strip_option_label(value: Any) -> str:
