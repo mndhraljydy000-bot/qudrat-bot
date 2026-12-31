@@ -2476,9 +2476,9 @@ class FullCorpusExactLookupTests(unittest.TestCase):
     def test_exact_lookup_retries_when_first_stem_match_has_different_options(self):
         query = (
             "أي الآتي مختلف؟ الباقي ترادف\n"
-            "أ) مال\\n"
-            "ب) قرض\\n"
-            "ج) دين\\n"
+            "أ) مال\n"
+            "ب) قرض\n"
+            "ج) دين\n"
             "د) سلف"
         )
         target = dict(
