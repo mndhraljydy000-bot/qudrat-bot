@@ -62,6 +62,7 @@ from verbal_knowledge import (
     should_use_direct_analogy_answer,
     guard_verbal_answer_consistency,
     verbal_answer_consistency_diagnostics,
+    build_verbal_option_recheck_prompt,
     format_verbal_answer_with_database_relations,
     is_verbal_analogy_question,
 )
@@ -631,6 +632,87 @@ def ask_gemini(
                 answer_text,
                 options=current_options,
             )
+            if (
+                isinstance(current_options, list)
+                and len(current_options) >= 2
+                and guard_diagnostics.get("unique_analysis_index") is None
+                and (
+                    guard_diagnostics.get("analysis_count") != len(current_options)
+                    or any(
+                        status not in {"يطابق", "لا يطابق"}
+                        for status in guard_diagnostics.get("analysis_statuses", {}).values()
+                    )
+                )
+            ):
+                # A single targeted retry repairs missing option-by-option judgments;
+                # it never bypasses the same strict consistency guard.
+                retry_prompt = build_verbal_option_recheck_prompt(
+                    classification_text,
+                    verbal_evidence_context,
+                    answer_text,
+                )
+                retry_contents = [retry_prompt]
+                if image_bytes:
+                    retry_contents.extend([
+                        "صورة السؤال الأصلية للمراجعة:",
+                        types.Part.from_bytes(data=image_bytes, mime_type=image_mime_type),
+                    ])
+                elif image_b64:
+                    retry_contents.extend([
+                        "صورة السؤال الأصلية للمراجعة:",
+                        types.Part.from_bytes(
+                            data=base64.b64decode(image_b64),
+                            mime_type=image_mime_type,
+                        ),
+                    ])
+                for index, source_image in enumerate(source_images or [], start=1):
+                    retry_contents.extend([
+                        f"صورة المصدر المرجعية رقم {index}:",
+                        types.Part.from_bytes(
+                            data=source_image["image_bytes"],
+                            mime_type=source_image.get("mime_type", "image/png"),
+                        ),
+                    ])
+                try:
+                    retry_response = generate_gemini_content(
+                        retry_contents,
+                        thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
+                    )
+                    retry_text = fix_bidi(
+                        retry_response.text or ""
+                    )
+                    retry_diagnostics = verbal_answer_consistency_diagnostics(
+                        retry_text,
+                        options=current_options,
+                    )
+                    retry_is_complete = (
+                        retry_diagnostics.get("unique_analysis_index") is not None
+                        and (
+                            not retry_diagnostics.get("has_final_answer_label")
+                            or retry_diagnostics.get("selected_option_index")
+                            == retry_diagnostics.get("unique_analysis_index")
+                        )
+                    )
+                    if retry_is_complete:
+                        answer_text = retry_text
+                        guard_diagnostics = retry_diagnostics
+                        print(
+                            "Verbal option recheck: accepted complete unique analysis "
+                            f"(option_index={retry_diagnostics.get('unique_analysis_index')}, "
+                            f"options={len(current_options)})."
+                        )
+                    else:
+                        print(
+                            "Verbal option recheck: did not establish one unique match "
+                            f"(analysis_count={retry_diagnostics.get('analysis_count')}, "
+                            f"statuses={retry_diagnostics.get('analysis_statuses')})."
+                        )
+                except Exception as retry_exc:
+                    print(
+                        "Verbal option recheck unavailable:",
+                        type(retry_exc).__name__,
+                    )
+
             guarded_text = guard_verbal_answer_consistency(
                 answer_text,
                 options=current_options,

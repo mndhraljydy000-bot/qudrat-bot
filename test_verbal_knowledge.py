@@ -1507,6 +1507,74 @@ class VerbalKnowledgeTests(unittest.TestCase):
         guarded = guard_verbal_answer_consistency(response)
         self.assertIn("لا أستطيع اعتماد الخيار أ", guarded)
 
+    def test_option_recheck_prompt_requires_complete_labelled_option_audit(self):
+        from verbal_knowledge import build_verbal_option_recheck_prompt
+
+        prompt = build_verbal_option_recheck_prompt(
+            "ريال : دينار\nأ) سفينة : مسافر\nب) باب : مفتاح\nج) ساعة : حائط\nد) سوار : عقد",
+            "لا يوجد سجل مباشر لكل الخيارات.",
+            "العلاقة: فئة\nالإجابة: د) سوار : عقد",
+        )
+        self.assertIn("تحليل الخيارات للتحقق", prompt)
+        self.assertIn("[الحكم: يطابق]", prompt)
+        self.assertIn("[الحكم: لا يطابق]", prompt)
+        self.assertIn("ريال : دينار", prompt)
+        self.assertIn("لا تتمسك بإجابتك السابقة", prompt)
+
+    def test_complete_recheck_analysis_accepts_the_unique_matching_current_option(self):
+        from verbal_knowledge import (
+            parse_analogy_pairs,
+            verbal_answer_consistency_diagnostics,
+        )
+
+        pairs = parse_analogy_pairs(
+            "ريال : دينار\n"
+            "أ) سفينة : مسافر\n"
+            "ب) باب : مفتاح\n"
+            "ج) ساعة : حائط\n"
+            "د) سوار : عقد"
+        )
+        response = (
+            "العلاقة: كلاهما عنصر من فئة نقدية واحدة\n"
+            "تحليل الخيارات للتحقق:\n"
+            "أ) [الحكم: لا يطابق] علاقة وسيلة نقل بالراكب\n"
+            "ب) [الحكم: لا يطابق] علاقة مدخل بأداة فتح\n"
+            "ج) [الحكم: لا يطابق] علاقة ساعة بمكان تعليقها\n"
+            "د) [الحكم: يطابق] كلاهما نوع من الحلي والزينة\n"
+            "الإجابة الصحيحة: د) سوار : عقد\n"
+            "سبب الاختيار: كلاهما اسمان لنوعين من الحلي، مثل كون الريال والدينار نوعين من العملة."
+        )
+        diagnostics = verbal_answer_consistency_diagnostics(response, options=pairs[1:])
+        self.assertTrue(diagnostics["accepted"])
+        self.assertEqual(diagnostics["selected_option_index"], 3)
+        self.assertEqual(diagnostics["unique_analysis_index"], 3)
+
+    def test_recheck_analysis_cannot_accept_multiple_matching_options(self):
+        from verbal_knowledge import (
+            parse_analogy_pairs,
+            verbal_answer_consistency_diagnostics,
+        )
+
+        pairs = parse_analogy_pairs(
+            "ريال : دينار\n"
+            "أ) سفينة : مسافر\n"
+            "ب) باب : مفتاح\n"
+            "ج) ساعة : حائط\n"
+            "د) سوار : عقد"
+        )
+        response = (
+            "العلاقة: فئتان من أشياء مرتبطة\n"
+            "تحليل الخيارات للتحقق:\n"
+            "أ) [الحكم: لا يطابق] علاقة وسيلة نقل بالراكب\n"
+            "ب) [الحكم: لا يطابق] علاقة مدخل بأداة فتح\n"
+            "ج) [الحكم: يطابق] كلاهما مما يرتبط بالوقت\n"
+            "د) [الحكم: يطابق] كلاهما من الحلي\n"
+            "الإجابة الصحيحة: د) سوار : عقد"
+        )
+        diagnostics = verbal_answer_consistency_diagnostics(response, options=pairs[1:])
+        self.assertFalse(diagnostics["accepted"])
+        self.assertIsNone(diagnostics["unique_analysis_index"])
+
     def test_guard_rejects_answer_when_no_unique_matching_option_is_explained(self):
         from verbal_knowledge import guard_verbal_answer_consistency
 
