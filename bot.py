@@ -79,6 +79,7 @@ from question_routing import (
     classify_question_kind,
     filter_similar_question_examples,
     refine_question_kind_from_source_rows,
+    should_use_exact_source_key_without_invented_reason,
 )
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -1847,6 +1848,32 @@ def handle_text(message):
             search_text,
             resolver_rows if is_verbal_question else exact_source_rows,
         )
+        if should_use_exact_source_key_without_invented_reason(
+            question_kind,
+            search_text,
+            exact_source_answer,
+        ):
+            response_text = format_exact_source_answer(exact_source_answer)
+            response_text += (
+                "\n\nتنبيه: نص السؤال المستخرج قصير ولا يوضح نوع العلاقة أو وجه المطلوب؛ "
+                "لذلك أعرض المفتاح المحفوظ في سجل إيهاب المطابق دون اختراع تعليل غير مثبت."
+            )
+            print(
+                "Exact verbal source key shown without invented reasoning: "
+                f"ids={exact_source_answer.get('record_ids')}, "
+                f"label={exact_source_answer.get('label')}."
+            )
+            sent_message = reply_safely(message, response_text)
+            answer_id = persist_answer_message(
+                message,
+                sent_message,
+                search_text,
+                response_text,
+                resolver_rows,
+                model_used="database-direct-under-specified-stem",
+            )
+            attach_answer_feedback(sent_message, answer_id)
+            return
         if is_verbal_question:
             print(
                 "Text verbal source resolution: "

@@ -200,6 +200,42 @@ def refine_question_kind_from_source_rows(
 
 
 
+
+def should_use_exact_source_key_without_invented_reason(
+    question_kind: Optional[Dict[str, Any]],
+    question_text: Any,
+    exact_source_answer: Optional[Dict[str, Any]],
+) -> bool:
+    """Avoid invented reasoning when an exact source stem is too short to state the task."""
+    kind = question_kind or {}
+    result = exact_source_answer or {}
+    if kind.get("category") != "verbal":
+        return False
+    if kind.get("subcategory") not in {None, "", "unknown"}:
+        return False
+    if result.get("status") != "supported":
+        return False
+    if result.get("answer_kind") != "multiple_choice":
+        return False
+    if not result.get("label") or not result.get("option_text"):
+        return False
+
+    stem_lines = []
+    for line in str(question_text or "").replace("\r", "\n").splitlines():
+        if _OPTION_LINE_RE.match(line.strip()):
+            break
+        if line.strip():
+            stem_lines.append(line.strip())
+    stem = _normalize(" ".join(stem_lines))
+    tokens = re.findall(r"[\u0621-\u064A0-9a-z]+", stem)
+    option_count = sum(
+        1 for line in str(question_text or "").replace("\r", "\n").splitlines()
+        if _OPTION_LINE_RE.match(line.strip())
+    )
+    return bool(stem and len(tokens) <= 2 and option_count >= 3)
+
+
+
 def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
     """Classify a question into the database's category/subcategory vocabulary."""
     raw = str(text or "").strip()
