@@ -3405,26 +3405,37 @@ def search_exact_source_questions(
         if not has_matching_option_set(exact_rows):
             # Use the source-option normalizer here because it also removes
             # Arabic punctuation (including ؟) before tokenizing the phrase.
-            normalized_tokens = [
-                re.sub(r"[%_]", "", token)
-                for token in _normalize_source_option(stem).split()
-                if re.sub(r"[%_]", "", token)
+            # Keep search patterns in both the source spelling and the folded
+            # comparison spelling. Postgres ILIKE evaluates stored text as-is, so
+            # a folded "ه" token alone would not retrieve a stored "ة" spelling.
+            folded_tokens = _normalize_source_option(stem).split()
+            raw_tokens = _normalize_arabic_search_text(stem).split()
+            ta_marbuta_variants = [
+                token[:-1] + "ة" if token.endswith("ه") else token
+                for token in folded_tokens
             ]
-            informative_tokens = [
-                token for token in normalized_tokens
-                if len(token) > 2 and token not in _RELATION_STOP_WORDS
-            ]
-            # Keep each token sequence internally ordered. Do not concatenate
-            # filtered and unfiltered token lists: that can reorder the phrase.
+            token_sequences = [folded_tokens, raw_tokens, ta_marbuta_variants]
             patterns = []
-            if len(informative_tokens) >= 2:
-                patterns.append("%" + "%".join(informative_tokens[-2:]) + "%")
-            if len(normalized_tokens) >= 2:
-                patterns.append("%" + "%".join(normalized_tokens[-2:]) + "%")
-            if len(normalized_tokens) >= 3:
-                patterns.append("%" + "%".join(normalized_tokens[-3:]) + "%")
-            if not patterns and normalized_tokens:
-                patterns.append("%" + normalized_tokens[-1] + "%")
+            for token_sequence in token_sequences:
+                normalized_tokens = [
+                    re.sub(r"[%_]", "", token)
+                    for token in token_sequence
+                    if re.sub(r"[%_]", "", token)
+                ]
+                informative_tokens = [
+                    token for token in normalized_tokens
+                    if len(token) > 2 and token not in _RELATION_STOP_WORDS
+                ]
+                # Keep each token sequence internally ordered. Do not concatenate
+                # filtered and unfiltered token lists: that can reorder the phrase.
+                if len(informative_tokens) >= 2:
+                    patterns.append("%" + "%".join(informative_tokens[-2:]) + "%")
+                if len(normalized_tokens) >= 2:
+                    patterns.append("%" + "%".join(normalized_tokens[-2:]) + "%")
+                if len(normalized_tokens) >= 3:
+                    patterns.append("%" + "%".join(normalized_tokens[-3:]) + "%")
+                if not patterns and normalized_tokens:
+                    patterns.append("%" + normalized_tokens[-1] + "%")
 
             select_fields = (
                 "id,question_text,options,stored_answer,category,subcategory,"
