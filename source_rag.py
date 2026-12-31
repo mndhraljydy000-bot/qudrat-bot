@@ -3671,11 +3671,26 @@ def search_exact_source_questions(
             # a folded "ه" token alone would not retrieve a stored "ة" spelling.
             folded_tokens = _normalize_source_option(stem).split()
             raw_tokens = _normalize_arabic_search_text(stem).split()
+            # Keep one surface-form sequence as well. The folded normalizer
+            # changes hamza and strips tashkeel, while Postgres ILIKE compares
+            # the stored string literally; an exact source variant such as
+            # "النص أن" or "خَلَصَتْ أمن" otherwise cannot be fetched.
+            surface_text = re.sub(
+                r"[^\\u0600-\\u06FF0-9a-z]+",
+                " ",
+                str(stem or "").casefold(),
+            )
+            surface_tokens = re.sub(r"\\s+", " ", surface_text).strip().split()
             ta_marbuta_variants = [
                 token[:-1] + "ة" if token.endswith("ه") else token
                 for token in folded_tokens
             ]
-            token_sequences = [folded_tokens, raw_tokens, ta_marbuta_variants]
+            token_sequences = [
+                folded_tokens,
+                raw_tokens,
+                ta_marbuta_variants,
+                surface_tokens,
+            ]
             patterns = []
             for token_sequence in token_sequences:
                 normalized_tokens = [
