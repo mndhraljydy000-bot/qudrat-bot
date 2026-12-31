@@ -33,6 +33,20 @@ class QuestionRoutingTests(unittest.TestCase):
         result = classify_question_kind("ماذا نستنتج من النص؟\nأ) الصبر\nب) العلم\nج) العمل")
         self.assertEqual(result["subcategory"], "reading_comprehension")
 
+    def test_classifies_ihab_inference_from_numbered_paragraph_as_reading(self):
+        # Actual Ihab verbal question 4224 on scan page 148.
+        text = (
+            "١٣. يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:\n"
+            "أ) الاستغناء عن الطيران\n"
+            "ب) الاستغناء عن الطيارين\n"
+            "ج) تكريس الطيران\n"
+            "د) تدريب الطيارين"
+        )
+        result = classify_question_kind(text)
+        self.assertEqual(result["category"], "verbal")
+        self.assertEqual(result["subcategory"], "reading_comprehension")
+        self.assertEqual(result["confidence"], "high")
+
     def test_classifies_relationship_phrase_as_reading_comprehension(self):
         text = (
             "في المدرسة نتعلم ثم نواجه الامتحانات، أما في الحياة فإننا "
