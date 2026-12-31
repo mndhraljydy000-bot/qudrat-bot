@@ -174,6 +174,87 @@ class QuestionRoutingTests(unittest.TestCase):
             "",
         )
 
+    def test_exact_ihab_question_linked_to_passage_refines_unknown_type_to_reading(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        refined = refine_question_kind_from_source_rows(
+            {"category": "verbal", "subcategory": "unknown", "confidence": "low"},
+            [{
+                "source_code": "ihab_verbal",
+                "id": 5476,
+                "passage_id": 259,
+                "exact_stem_match": True,
+            }],
+        )
+
+        self.assertEqual(refined["category"], "verbal")
+        self.assertEqual(refined["subcategory"], "reading_comprehension")
+        self.assertEqual(refined["confidence"], "high")
+        self.assertEqual(
+            refined["reason"],
+            "exact_source_question_linked_to_passage",
+        )
+
+    def test_similar_passage_example_does_not_refine_unknown_question_type(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        original = {
+            "category": "verbal",
+            "subcategory": "unknown",
+            "confidence": "low",
+        }
+        refined = refine_question_kind_from_source_rows(
+            original,
+            [{
+                "source_code": "ihab_verbal",
+                "id": 5476,
+                "passage_id": 259,
+                "exact_stem_match": False,
+            }],
+        )
+
+        self.assertEqual(refined, original)
+
+    def test_exact_passage_link_does_not_override_an_explicit_verbal_subtype(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        original = {
+            "category": "verbal",
+            "subcategory": "analogy",
+            "confidence": "high",
+        }
+        refined = refine_question_kind_from_source_rows(
+            original,
+            [{
+                "source_code": "ihab_verbal",
+                "id": 5467,
+                "passage_id": 259,
+                "exact_stem_match": True,
+            }],
+        )
+
+        self.assertEqual(refined, original)
+
+    def test_passageless_exact_ihab_question_does_not_become_reading(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        original = {
+            "category": "verbal",
+            "subcategory": "unknown",
+            "confidence": "low",
+        }
+        refined = refine_question_kind_from_source_rows(
+            original,
+            [{
+                "source_code": "ihab_verbal",
+                "id": 5470,
+                "passage_id": None,
+                "exact_stem_match": True,
+            }],
+        )
+
+        self.assertEqual(refined, original)
+
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
         self.assertEqual(result["category"], "quantitative")
