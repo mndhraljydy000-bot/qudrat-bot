@@ -437,8 +437,8 @@ def ask_gemini(
     # Use the original question/OCR text for classification and deterministic
     # solving. A follow-up instruction wrapper must not hide the actual exercise.
     classification_text = str(question_text_for_classification or user_text or "")
+    from question_routing import classify_question_kind, temporal_decade_guidance
     if question_kind is None:
-        from question_routing import classify_question_kind, temporal_decade_guidance
         question_kind = classify_question_kind(classification_text)
 
     # Fully textual two-value arithmetic comparisons can be evaluated exactly
