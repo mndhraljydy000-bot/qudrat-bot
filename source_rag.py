@@ -830,7 +830,7 @@ def _question_referenced_paragraph_numbers(question_text: Any) -> List[int]:
         return []
     numbers = []
     for match in re.finditer(
-        r"[\\(（\\[【]\\s*([0-9٠-٩۰-۹]{1,2})\\s*[\\)）\\]】]",
+        r"[\(（\[【]\s*([0-9٠-٩۰-۹]{1,2})\s*[\)）\]】]",
         text,
     ):
         try:
@@ -847,7 +847,7 @@ def _numbered_paragraph_markers(text: Any) -> List[Tuple[int, int, int]]:
     value = str(text or "")
     markers = []
     for match in re.finditer(
-        r"(?<!\\S)[\\(（\\[【]\\s*([0-9٠-٩۰-۹]{1,2})\\s*[\\)）\\]】]",
+        r"(?<!\S)[\(（\[【]\s*([0-9٠-٩۰-۹]{1,2})\s*[\)）\]】]",
         value,
     ):
         try:
@@ -882,7 +882,7 @@ def _extract_numbered_paragraph_excerpt(text: Any, paragraph_number: int) -> Opt
 
     tail = value[start:end]
     heading = re.search(
-        r"\\n\\s*(?:قطعة|القطعة|نص\\s+آخر|نص\\s+اخر)\\s*[^:\\n]{0,80}::",
+        r"\n\s*(?:قطعة|القطعة|نص\s+آخر|نص\s+اخر)\s*[^:\n]{0,80}::",
         tail,
     )
     if heading:
