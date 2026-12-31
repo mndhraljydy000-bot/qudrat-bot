@@ -2348,7 +2348,6 @@ def _attach_verbal_page_passages(
                     # after unique segment selection has failed.
                     selected_raw_passages = []
                     linked_passage = None
-                else:
 
         selected_content_passages = (
             []
