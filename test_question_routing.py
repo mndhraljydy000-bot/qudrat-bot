@@ -337,6 +337,66 @@ class QuestionRoutingTests(unittest.TestCase):
 
         self.assertEqual(refined, original)
 
+    def test_exact_supported_source_key_is_shown_with_caveat_for_short_unknown_stem(self):
+        from question_routing import should_use_exact_source_key_without_invented_reason
+
+        self.assertTrue(
+            should_use_exact_source_key_without_invented_reason(
+                {"category": "verbal", "subcategory": "unknown"},
+                "مشرط\nأ) مشرط\nب) مقص\nج) سماعة\nد) مقعد",
+                {
+                    "status": "supported",
+                    "answer_kind": "multiple_choice",
+                    "label": "د",
+                    "option_text": "مقعد",
+                },
+            )
+        )
+
+    def test_exact_short_stem_guard_does_not_override_known_vocabulary_type(self):
+        from question_routing import should_use_exact_source_key_without_invented_reason
+
+        self.assertFalse(
+            should_use_exact_source_key_without_invented_reason(
+                {"category": "verbal", "subcategory": "vocabulary_candidate"},
+                "يتوضأ\nأ) يغتسل\nب) يتيمم\nج) يتطهر",
+                {
+                    "status": "supported",
+                    "answer_kind": "multiple_choice",
+                    "label": "ج",
+                    "option_text": "يتطهر",
+                },
+            )
+        )
+
+    def test_exact_short_stem_guard_does_not_activate_without_supported_exact_answer(self):
+        from question_routing import should_use_exact_source_key_without_invented_reason
+
+        self.assertFalse(
+            should_use_exact_source_key_without_invented_reason(
+                {"category": "verbal", "subcategory": "unknown"},
+                "دراجة\nأ) دراجة\nب) محرك\nج) عجلة\nد) نور",
+                {"status": "conflict", "answer_kind": "multiple_choice"},
+            )
+        )
+
+    def test_exact_short_stem_guard_does_not_activate_for_longer_instructional_stem(self):
+        from question_routing import should_use_exact_source_key_without_invented_reason
+
+        self.assertFalse(
+            should_use_exact_source_key_without_invented_reason(
+                {"category": "verbal", "subcategory": "unknown"},
+                "اختر الكلمة التي لا تنتمي للمجموعة التالية:\n"
+                "أ) سيارة\nب) حافلة\nج) قطار\nد) تفاحة",
+                {
+                    "status": "supported",
+                    "answer_kind": "multiple_choice",
+                    "label": "د",
+                    "option_text": "تفاحة",
+                },
+            )
+        )
+
     def test_classifies_quantitative_geometry(self):
         result = classify_question_kind("احسب مساحة المثلث إذا كان طول القاعدة 8 والارتفاع 5.")
         self.assertEqual(result["category"], "quantitative")
