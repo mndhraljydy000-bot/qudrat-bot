@@ -636,9 +636,12 @@ def ask_gemini(
                 isinstance(current_options, list)
                 and len(current_options) >= 2
                 and guard_diagnostics.get("unique_analysis_index") is None
-                and any(
-                    status not in {"يطابق", "لا يطابق"}
-                    for status in guard_diagnostics.get("analysis_statuses", {}).values()
+                and (
+                    guard_diagnostics.get("analysis_count") != len(current_options)
+                    or any(
+                        status not in {"يطابق", "لا يطابق"}
+                        for status in guard_diagnostics.get("analysis_statuses", {}).values()
+                    )
                 )
             ):
                 # A single targeted retry repairs missing option-by-option judgments;
