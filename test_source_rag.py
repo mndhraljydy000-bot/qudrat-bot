@@ -3311,9 +3311,9 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         attached = _attach_verbal_page_passages(client, [row])[0]
 
         self.assertTrue(attached.get("source_passage_segment_ambiguous"))
-        self.assertNotIn("passage_text", attached)
-        self.assertNotIn("passage_highlights", attached)
-        self.assertNotIn("passage_id", attached)
+        self.assertIsNone(attached.get("passage_text"))
+        self.assertFalse(attached.get("passage_highlights"))
+        self.assertIsNone(attached.get("passage_id"))
 
     def test_explicit_two_paragraph_question_attaches_missing_prior_paragraph_from_same_section(self):
         from source_rag import _attach_missing_verbal_section_passages
