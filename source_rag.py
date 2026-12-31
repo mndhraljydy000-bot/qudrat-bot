@@ -2240,7 +2240,7 @@ def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
         return "reading_comprehension"
     if normalized in {
         "تناظرللفظي", "تناظري", "تناظريلفظي", "تناظلفظي", "تناظلفكري",
-        "ارتباطدلالي", "ترادف", "مرادفات", "analogy",
+        "ارتباطدلالي", "analogy",
     } or "تناظر" in normalized or "ارتباطدلالي" in normalized:
         return "analogy"
     if normalized in {
@@ -2259,7 +2259,8 @@ def _verbal_subcategory_from_type(value: Any) -> Optional[str]:
     } or any(marker in normalized for marker in ("مفردةشاذة", "اختلاففرد", "اختلافلفظي")):
         return "odd_one_out"
     if normalized in {
-        "معانيالكلمات", "معانيالمفردات", "معانيمفردات", "معانيالمفردات",
+        "معانيالكلمات", "معانيالمفردات", "معانيمفردات",
+        "مرادفات", "ترادف",
     }:
         return "vocabulary_candidate"
     return None
