@@ -1602,7 +1602,10 @@ class SourceRagTests(unittest.TestCase):
             passage_text="فوائد الشجر: تمد الأشجار الناس بالغذاء والألياف والعقاقير والأخشاب.",
             match_origin="page_passage",
         )
-        context = build_source_context([row])
+        context = build_source_context(
+            [row],
+            question_kind={"subcategory": "reading_comprehension"},
+        )
         self.assertIn("القسم: البرق و فوائد الشجر (رقم 5)", context)
         self.assertIn("فوائد الشجر: تمد الأشجار الناس", context)
         self.assertIn("سبب الاسترجاع: page_passage", context)
