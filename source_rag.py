@@ -2265,14 +2265,15 @@ def _attach_verbal_page_passages(
             None,
         )
         raw_linked_passages = _passage_records_for_question(raw, raw_question)
+        raw_passage_order = (
+            raw_linked_passages[0].get("source_order")
+            if len(raw_linked_passages) == 1
+            else None
+        )
         passage_order = (
             linked_passage.get("display_order")
             if linked_passage is not None
-            else (
-                raw_linked_passages[0].get("source_order")
-                if len(raw_linked_passages) == 1
-                else None
-            )
+            else raw_passage_order
         )
         if linked_passage is None and passage_order is not None:
             linked_passage = next(
@@ -2297,7 +2298,7 @@ def _attach_verbal_page_passages(
         if (
             linked_passage is not None
             and row.get("passage_id") is None
-            and passage_order is None
+            and raw_passage_order is None
         ):
             aggregate_segment_selection = _select_aggregate_verbal_passage_segment(
                 row,
