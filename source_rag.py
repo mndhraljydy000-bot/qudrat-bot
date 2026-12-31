@@ -2328,13 +2328,15 @@ def _attach_verbal_page_passages(
             linked_passage is None
             and row.get("passage_id") is None
             and raw_passage_order is None
-            and row.get("section_id") is not None
-            and row.get("scan_page") is not None
             and len(page_passages) == 1
         )
         if inferred_unlinked_page_passage:
             linked_passage = page_passages[0]
             passage_order = linked_passage.get("display_order")
+            # Keep the candidate's evidence identity for normal same-page
+            # handling, but mark that the question-to-passage association was
+            # inferred from page cardinality, not explicitly recorded.
+            row["passage_link_inferred"] = True
 
         selected_raw_passages = _passage_records_for_question(
             raw,
@@ -2490,19 +2492,14 @@ def _attach_verbal_page_passages(
             passage_text = str(linked_passage.get("passage_text") or "").strip()
             if passage_text:
                 row["passage_text"] = passage_text
-                if not inferred_unlinked_page_passage:
-                    row["passage_id"] = linked_passage.get("id")
-                    row["passage_ids"] = (
-                        [linked_passage.get("id")]
-                        if linked_passage.get("id") is not None
-                        else []
-                    )
-                    row["match_origin"] = "same_source_page_passage"
-                else:
-                    row.pop("passage_id", None)
-                    row.pop("passage_ids", None)
-                    row["match_origin"] = "same_source_page_unlinked_passage_candidate"
+                row["passage_id"] = linked_passage.get("id")
+                row["passage_ids"] = (
+                    [linked_passage.get("id")]
+                    if linked_passage.get("id") is not None
+                    else []
+                )
                 row["passage_title"] = linked_passage.get("title") or row.get("passage_title")
+                row["match_origin"] = "same_source_page_passage"
         elif not row.get("passage_text") and len(selected_evidence_passages) == 1:
             fallback_text = str(selected_evidence_passages[0].get("text") or "").strip()
             if fallback_text:
@@ -3682,7 +3679,10 @@ def _attach_unlinked_reading_passage_overrides(
         # must never cause a passage to be substituted.
         if row.get("exact_option_set_match") is not True:
             continue
-        if row.get("passage_id") is not None:
+        if (
+            row.get("passage_id") is not None
+            and not bool(row.get("passage_link_inferred"))
+        ):
             continue
         current_text = str(row.get("passage_text") or "").strip()
         if not current_text or row.get("passage_highlights"):
