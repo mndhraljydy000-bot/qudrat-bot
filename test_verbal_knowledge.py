@@ -15,6 +15,9 @@ from verbal_knowledge import (
     direct_analogy_unresolved_reason,
     direct_analogy_source_diagnostics,
     verbal_answer_consistency_diagnostics,
+    _resolved_stored_answer,
+    _parse_pair_line,
+    _pair_matches_with_ocr_tolerance,
 )
 
 
@@ -444,6 +447,17 @@ class VerbalKnowledgeTests(unittest.TestCase):
         )
         exact = row(9100, "كان : صار", [], None, "العلاقة: فئة")
         exact["analogy_evidence"] = {"relation_hint": "فئة"}
+        resolved_answer = _resolved_stored_answer(source)
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            ["شجر : صمغ", "حوت : عنبر", "كأس : ماء", "سيارة : وقود", "مطر : غيمة"],
+        )
+        self.assertEqual(resolved_answer, "أ) حوت : عنبر")
+        self.assertTrue(
+            _pair_matches_with_ocr_tolerance(
+                pairs[1], _parse_pair_line(resolved_answer)
+            )
+        )
         evidence = {
             "stem": pairs[0],
             "options": pairs[1:],
