@@ -2842,6 +2842,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
                 "source_pages": [
                     {
                         "id": 326,
+                        "source_code": "ihab_verbal",
                         "scan_page": 4,
                         "page_type": "section_header",
                         "raw_extraction": {
@@ -2850,6 +2851,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
                     },
                     {
                         "id": 327,
+                        "source_code": "ihab_verbal",
                         "scan_page": 5,
                         "page_type": "questions",
                         "raw_extraction": {"passages": [{"id": "raw-p1", "text": page_five_text}]},
@@ -2857,6 +2859,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
                     },
                     {
                         "id": 328,
+                        "source_code": "ihab_verbal",
                         "scan_page": 6,
                         "page_type": "questions",
                         "raw_extraction": {},
