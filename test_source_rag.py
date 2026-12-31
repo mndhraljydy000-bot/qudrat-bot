@@ -2415,6 +2415,124 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         ambiguous = search_exact_source_questions(client, both_alternatives)
         self.assertEqual(ambiguous, [])
 
+    def test_exact_lookup_matches_real_ihab_alternatives_with_partial_delimiter_spacing(self):
+        cases = [
+            {
+                "id": 5732,
+                "page_id": 824,
+                "scan_page": 502,
+                "stored_stem": "١١. أي الآتي صحيح وفقا للنص ؟ / /يفهم من النص أن :",
+                "query_stem": "يفهم من النص أن :",
+                "options": [
+                    "البوتوكس التجميلي أقدم من البوتوكس العلاجي",
+                    "البوتوكس العلاجي أقدم من البوتوكس التجميلي",
+                    "البوتوكس العادي لا يستخدم إلا في علاج العين",
+                    "بوتوكس التجميل يقلل من التجاعيد (البوتكس التجميلي يستخدم في علاج التجاعيد (البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)",
+                ],
+                "answer": "بوتوكس التجميل يقلل من التجاعيد (البوتكس التجميلي يستخدم في علاج التجاعيد (البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)",
+                "section_id": 432,
+                "subcategory": "reading_comprehension",
+            },
+            {
+                "id": 6483,
+                "page_id": 973,
+                "scan_page": 651,
+                "stored_stem": "من خَلَصَتْ ........... أمن (أمنت) .........// من خَلَصَتْ ...... أمن ......",
+                "query_stem": "من خَلَصَتْ ...... أمن ......",
+                "options": [
+                    {"label": "أ", "text": "صحبته - إحسانه (صداقته - إحسانه)"},
+                    {"label": "ب", "text": "مودته - جانبه ١٠٠٪"},
+                    {"label": "ج", "text": "حاجته - شره"},
+                    {"label": "د", "text": "عداونه - ظلمه ١٠٠٪"},
+                ],
+                "answer": "ب",
+                "section_id": 499,
+                "subcategory": None,
+            },
+            {
+                "id": 6885,
+                "page_id": 1063,
+                "scan_page": 741,
+                "stored_stem": "حسب النص فإن الكتابة في المواضيع المطروقة://للذين يكتبون في المواضيع المعروفة تكون كتابتهم:",
+                "query_stem": "للذين يكتبون في المواضيع المعروفة تكون كتابتهم:",
+                "options": [
+                    {"label": "أ", "text": "يسيرة"},
+                    {"label": "ب", "text": "متعبة (شاقة وعسيرة) (مشقة وعسيرة)"},
+                ],
+                "answer": "أ",
+                "section_id": 563,
+                "subcategory": None,
+            },
+        ]
+
+        for case in cases:
+            with self.subTest(question_id=case["id"]):
+                source_row = dict(
+                    self.saved,
+                    id=case["id"],
+                    source_page_id=case["page_id"],
+                    question_text=case["stored_stem"],
+                    options=case["options"],
+                    stored_answer=case["answer"],
+                    category=None,
+                    subcategory=case["subcategory"],
+                    explanation=None,
+                    source_file="ihab_verbal.pdf",
+                    passage_id=None,
+                    section_id=case["section_id"],
+                    question_order=1,
+                    item_kind="unknown",
+                    incomplete=False,
+                    incomplete_reason=None,
+                    needs_image=False,
+                )
+                page = {
+                    "id": case["page_id"],
+                    "source_code": "ihab_verbal",
+                    "scan_page": case["scan_page"],
+                    "printed_page_label": None,
+                    "image_storage_path": None,
+                    "audit_status": "pending",
+                }
+                query = case["query_stem"] + "\n" + "\n".join(
+                    f'{label}) {text}'
+                    for label, text in (
+                        [(option["label"], option["text"]) for option in case["options"]]
+                        if isinstance(case["options"][0], dict)
+                        else list(zip(("أ", "ب", "ج", "د"), case["options"]))
+                    )
+                )
+                client = FakeTableSupabase(
+                    rpc_rows=[],
+                    tables={
+                        "questions": [source_row],
+                        "source_pages": [page],
+                    },
+                )
+
+                exact = search_exact_source_questions(client, query)
+
+                self.assertEqual([row["id"] for row in exact], [case["id"]])
+                self.assertTrue(exact[0]["exact_stem_match"])
+                self.assertTrue(exact[0]["exact_option_set_match"])
+                # Keep this assertion focused on the source-answer matcher; the
+                # separate RC passage policy may still defer a direct answer.
+                direct_row = dict(exact[0])
+                direct_row.pop("passage_text", None)
+                direct_row.pop("passage_highlights", None)
+                resolved = resolve_exact_source_answer(query, [direct_row])
+                self.assertEqual(resolved["status"], "supported")
+                self.assertEqual(resolved["record_ids"], [case["id"]])
+                expected_option_text = (
+                    next(
+                        option["text"] for option in case["options"]
+                        if option["label"] == case["answer"]
+                    )
+                    if isinstance(case["options"][0], dict)
+                    else case["answer"]
+                )
+                self.assertEqual(resolved["option_text"], expected_option_text)
+
     def test_source_stem_variants_require_explicit_double_slash_delimiters(self):
         from source_rag import _source_question_stems_match
 
