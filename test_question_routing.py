@@ -174,7 +174,7 @@ class QuestionRoutingTests(unittest.TestCase):
             "",
         )
 
-    def test_exact_ihab_question_linked_to_passage_refines_unknown_type_to_reading(self):
+    def test_exact_passage_link_without_source_subtype_refines_unknown_type_to_reading(self):
         from question_routing import refine_question_kind_from_source_rows
 
         refined = refine_question_kind_from_source_rows(
@@ -184,6 +184,8 @@ class QuestionRoutingTests(unittest.TestCase):
                 "id": 5476,
                 "passage_id": 259,
                 "exact_stem_match": True,
+                "exact_option_set_match": True,
+                "subcategory": None,
             }],
         )
 
@@ -192,8 +194,62 @@ class QuestionRoutingTests(unittest.TestCase):
         self.assertEqual(refined["confidence"], "high")
         self.assertEqual(
             refined["reason"],
-            "exact_source_question_linked_to_passage",
+            "exact_source_question_linked_to_passage_without_subtype",
         )
+
+    def test_explicit_source_vocabulary_subtype_wins_even_when_linked_to_passage(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        refined = refine_question_kind_from_source_rows(
+            {"category": "verbal", "subcategory": "unknown", "confidence": "low"},
+            [{
+                "source_code": "ihab_verbal",
+                "id": 7001,
+                "passage_id": 300,
+                "exact_stem_match": True,
+                "exact_option_set_match": True,
+                "subcategory": "vocabulary_candidate",
+            }],
+        )
+
+        self.assertEqual(refined["subcategory"], "vocabulary_candidate")
+        self.assertEqual(refined["reason"], "exact_source_recorded_subcategory")
+
+    def test_explicit_source_analogy_subtype_wins_even_when_linked_to_passage(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        refined = refine_question_kind_from_source_rows(
+            {"category": "verbal", "subcategory": "unknown", "confidence": "low"},
+            [{
+                "source_code": "ihab_verbal",
+                "id": 7002,
+                "passage_id": 301,
+                "exact_stem_match": True,
+                "exact_option_set_match": True,
+                "subcategory": "analogy",
+            }],
+        )
+
+        self.assertEqual(refined["subcategory"], "analogy")
+        self.assertEqual(refined["reason"], "exact_source_recorded_subcategory")
+
+    def test_exact_source_subtype_overrides_a_conflicting_lexical_guess(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        refined = refine_question_kind_from_source_rows(
+            {"category": "verbal", "subcategory": "reading_comprehension", "confidence": "high"},
+            [{
+                "source_code": "ihab_verbal",
+                "id": 7003,
+                "passage_id": None,
+                "exact_stem_match": True,
+                "exact_option_set_match": True,
+                "subcategory": "contextual_error",
+            }],
+        )
+
+        self.assertEqual(refined["subcategory"], "contextual_error")
+        self.assertEqual(refined["reason"], "exact_source_recorded_subcategory")
 
     def test_similar_passage_example_does_not_refine_unknown_question_type(self):
         from question_routing import refine_question_kind_from_source_rows
@@ -210,12 +266,34 @@ class QuestionRoutingTests(unittest.TestCase):
                 "id": 5476,
                 "passage_id": 259,
                 "exact_stem_match": False,
+                "exact_option_set_match": False,
             }],
         )
 
         self.assertEqual(refined, original)
 
-    def test_exact_passage_link_does_not_override_an_explicit_verbal_subtype(self):
+    def test_passage_link_without_exact_option_match_does_not_become_reading(self):
+        from question_routing import refine_question_kind_from_source_rows
+
+        original = {
+            "category": "verbal",
+            "subcategory": "unknown",
+            "confidence": "low",
+        }
+        refined = refine_question_kind_from_source_rows(
+            original,
+            [{
+                "source_code": "ihab_verbal",
+                "id": 5476,
+                "passage_id": 259,
+                "exact_stem_match": True,
+                "exact_option_set_match": False,
+            }],
+        )
+
+        self.assertEqual(refined, original)
+
+    def test_explicit_question_subtype_is_not_changed_without_source_subtype(self):
         from question_routing import refine_question_kind_from_source_rows
 
         original = {
@@ -230,6 +308,8 @@ class QuestionRoutingTests(unittest.TestCase):
                 "id": 5467,
                 "passage_id": 259,
                 "exact_stem_match": True,
+                "exact_option_set_match": True,
+                "subcategory": None,
             }],
         )
 
@@ -250,6 +330,8 @@ class QuestionRoutingTests(unittest.TestCase):
                 "id": 5470,
                 "passage_id": None,
                 "exact_stem_match": True,
+                "exact_option_set_match": True,
+                "subcategory": None,
             }],
         )
 
