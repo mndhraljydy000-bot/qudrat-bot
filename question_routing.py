@@ -131,6 +131,42 @@ def _is_contextual_error_from_options(text: str) -> bool:
     )
 
 
+
+def refine_question_kind_from_source_rows(
+    question_kind: Optional[Dict[str, Any]],
+    exact_source_rows: Iterable[Dict[str, Any]],
+) -> Dict[str, Optional[str]]:
+    """Use an exact Ihab question-to-passage link to classify unknown verbal items."""
+    current = dict(question_kind or {})
+    current_category = current.get("category")
+    current_subcategory = current.get("subcategory")
+    if current_subcategory not in {None, "", "unknown"}:
+        return current
+
+    rows = [row for row in exact_source_rows or [] if isinstance(row, dict)]
+    for row in rows:
+        if (
+            row.get("source_code") == "ihab_verbal"
+            and row.get("passage_id") is not None
+            and row.get("exact_stem_match") is True
+        ):
+            return {
+                "category": "verbal",
+                "subcategory": "reading_comprehension",
+                "confidence": "high",
+                "reason": "exact_source_question_linked_to_passage",
+            }
+
+    if current_category is None and any(
+        row.get("source_code") == "ihab_verbal"
+        and row.get("exact_stem_match") is True
+        for row in rows
+    ):
+        current["category"] = "verbal"
+    return current
+
+
+
 def classify_question_kind(text: Any) -> Dict[str, Optional[str]]:
     """Classify a question into the database's category/subcategory vocabulary."""
     raw = str(text or "").strip()
