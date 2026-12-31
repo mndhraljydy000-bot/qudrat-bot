@@ -43,8 +43,8 @@ def row(row_id, question, options, answer=None, explanation=None,
 class VerbalKnowledgeTests(unittest.TestCase):
     def test_analogy_evidence_context_does_not_disclose_source_section(self):
         pairs = parse_analogy_pairs(
-            "كان : صار\\n"
-            "أ) سيارة : طيارة\\n"
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
             "ب) كتابة : نحو"
         )
         source = row(
