@@ -2123,8 +2123,8 @@ class IhabDuplicateAnswerTextAmbiguityTests(unittest.TestCase):
             options=["أصعب", "أسهل", "أقصى", "أقصى"],
             stored_answer="أقصى",
             explanation=None,
-            passage_text=None,
-            passage_highlights=[],
+            passage_text="القطعة المصدرية التي يحتوي سياقها على كلمة غاية.",
+            passage_highlights=["الكلمة التي تحل محل غاية هي أقصى."],
             incomplete=False,
             needs_image=False,
         )
