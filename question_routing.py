@@ -98,8 +98,15 @@ def _is_contextual_error_from_options(text: str) -> bool:
     normalized_options = [_normalize(option) for option in options]
     if not all(option and len(option.split()) <= 2 for option in normalized_options):
         return False
+    def token_appears_in_question(token: str) -> bool:
+        # A choice can appear in the sentence with a leading Arabic
+        # conjunction (for example, "تطرب" appears as "وتطرب").
+        return token in question_tokens or any(
+            prefix + token in question_tokens for prefix in ("و", "ف")
+        )
+
     return all(
-        all(token in question_tokens for token in option.split())
+        all(token_appears_in_question(token) for token in option.split())
         for option in normalized_options
     )
 
