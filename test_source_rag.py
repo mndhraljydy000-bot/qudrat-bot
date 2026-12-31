@@ -3178,6 +3178,17 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "reading_comprehension",
         )
 
+    def test_reading_question_with_exception_wording_is_not_misclassified_as_odd_one_out(self):
+        from source_rag import _infer_verbal_subcategory
+
+        self.assertEqual(
+            _infer_verbal_subcategory(
+                "أي الآتي لا ينطبق على النص ما عدا:",
+                ["خيار أول", "خيار ثان", "خيار ثالث", "خيار رابع"],
+            ),
+            "reading_comprehension",
+        )
+
     def test_unlabelled_contextual_error_with_explicit_correction_is_inferred(self):
         from source_rag import _infer_verbal_subcategory
 
