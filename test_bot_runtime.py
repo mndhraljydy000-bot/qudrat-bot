@@ -147,6 +147,29 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertEqual(_question_marker("(السؤال رقم 10)"), (10, ""))
         self.assertEqual(_question_marker("（السؤال رقم ١١）"), (11, ""))
 
+    def test_numbered_question_marker_accepts_markdown_bold_ocr_label(self):
+        self.assertEqual(_question_marker("**(السؤال رقم 10)**"), (10, ""))
+        self.assertEqual(_question_marker("**السؤال رقم ١١**"), (11, ""))
+
+    def test_photo_question_selection_collapses_repeated_bold_number_markers(self):
+        ocr = (
+            "**(السؤال رقم 1)**\n"
+            "**1. أسد: شبل**\n"
+            "أ) خروف: كبش\nب) دجاجة: كتكوت\n"
+            "**(السؤال رقم 2)**\n"
+            "**2. غني: فقر**\n"
+            "أ) كرم: جود\nب) ربح: خسارة"
+        )
+        selected = select_photo_question_text(ocr, "حل جميع الأسئلة الواضحة")
+        self.assertEqual(selected["status"], "all")
+        self.assertEqual(selected["visible_numbers"], [1, 2])
+        self.assertEqual(
+            [block["number"] for block in selected["question_blocks"]],
+            [1, 2],
+        )
+        self.assertIn("أسد: شبل", selected["question_blocks"][0]["text"])
+        self.assertIn("غني: فقر", selected["question_blocks"][1]["text"])
+
     def test_numbered_question_selection_ignores_negated_question_mentions(self):
         instruction = "حل السؤال رقم 10 فقط، لا تحل السؤال 11 حتى لو كان ظاهرًا"
         self.assertEqual(_requested_question_numbers(instruction), [10])
