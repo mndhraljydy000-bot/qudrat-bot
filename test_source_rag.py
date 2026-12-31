@@ -3402,7 +3402,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             )
 
         self.assertIs(result[0], row)
-        self.assertEqual(attach_referenced.call_args.args[2], [])
+        attach_referenced.assert_not_called()
 
     def test_referenced_paragraph_attachment_uses_current_query_not_saved_alternatives(self):
         from source_rag import _attach_referenced_verbal_paragraphs
@@ -5301,7 +5301,7 @@ class IhabNumberedParagraphScopeTests(unittest.TestCase):
             )
 
         self.assertIsNone(row["passage_text"])
-        self.assertEqual(row["related_passage_segments"], [])
+        self.assertNotIn("related_passage_segments", row)
         self.assertIn("الفقرة/الفقرات المطلوبة", row["source_passage_context_warning"])
         context = build_source_context([row])
         self.assertIn("تحذير سياق الفقرة المطلوبة", context)
