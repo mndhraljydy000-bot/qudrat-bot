@@ -6275,3 +6275,86 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
         self.assertIn("العالم الافتراضي", row["related_passage_segments"][0]["passage_text"])
         self.assertNotIn("إحراق الكتب", str(row.get("related_passage_segments")))
         self.assertNotIn("source_passage_context_warning", row)
+
+
+class IhabKnownRecordExactResolutionTests(unittest.TestCase):
+    def test_q6483_full_stem_and_four_options_resolve_saved_b_answer(self):
+        row = question(
+            "ihab_verbal",
+            id=6483,
+            source_page_id=976,
+            scan_page=651,
+            question_text=(
+                "من خَلَصَتْ ........... أمن (أمنت) ........."
+                "// من خَلَصَتْ ...... أمن ......"
+            ),
+            options=[
+                {"label": "أ", "text": "صحبته - إحسانه (صداقته - إحسانه)"},
+                {"label": "ب", "text": "مودته - جانبه ١٠٠٪"},
+                {"label": "ج", "text": "حاجته - شره"},
+                {"label": "د", "text": "عداونه - ظلمه ١٠٠٪"},
+            ],
+            stored_answer="ب",
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+            incomplete=False,
+        )
+        query = (
+            "من خَلَصَتْ ........... أمن (أمنت) .........\\n"
+            "أ) صحبته - إحسانه (صداقته - إحسانه)\\n"
+            "ب) مودته - جانبه ١٠٠٪\\n"
+            "ج) حاجته - شره\\n"
+            "د) عداونه - ظلمه ١٠٠٪"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["record_ids"], [6483])
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "مودته - جانبه ١٠٠٪")
+
+    def test_q6885_two_saved_choices_and_passage_resolve_saved_a_answer(self):
+        row = question(
+            "ihab_verbal",
+            id=6885,
+            source_page_id=1066,
+            scan_page=741,
+            passage_id=445,
+            question_text=(
+                "حسب النص فإن الكتابة في المواضيع المطروقة:"
+                "//للذين يكتبون في المواضيع المعروفة تكون كتابتهم:"
+            ),
+            options=[
+                {"label": "أ", "text": "يسيرة"},
+                {"label": "ب", "text": "متعبة (شاقة وعسيرة) (مشقة وعسيرة)"},
+            ],
+            stored_answer="أ",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_title="قطعة الإنصاف",
+            passage_text=(
+                "يُعد كتاب «الإنصاف» للمرداوي من الكتب التي سلك مؤلفها فيها "
+                "مسلكًا لم يسبق إليه؛ إذ إن سلوك طريق لم يسبق للمرء أن سلكه قبله "
+                "يكون شاقًا ومتعبًا، وإن كان ممتعًا وشيقًا؛ لأنه يفتقر إلى من يهديه "
+                "إلى معالم الطريق ويعينه على تجاوز صعوباته. أما من يسلك الطرق "
+                "المطروقة، ويؤلف كتابًا قد سبقه غيره إلى مثله، فإنه يجد الأمر أيسر "
+                "وأقل مشقة، ويستفيد من تجارب من سبقوه وما مهدوه له من سبيل."
+            ),
+            needs_image=False,
+            incomplete=False,
+        )
+        query = (
+            "حسب النص فإن الكتابة في المواضيع المطروقة:\\n"
+            "أ) يسيرة\\n"
+            "ب) متعبة (شاقة وعسيرة) (مشقة وعسيرة)"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["record_ids"], [6885])
+        self.assertEqual(result["label"], "أ")
+        self.assertEqual(result["option_text"], "يسيرة")
+        self.assertIn("الأمر أيسر وأقل مشقة", build_source_context([row]))
