@@ -29,6 +29,38 @@ class QuestionRoutingTests(unittest.TestCase):
         self.assertEqual(result["subcategory"], "analogy")
         self.assertEqual(result["confidence"], "high")
 
+    def test_classifies_telegram_poll_screenshots_as_verbal_analogies(self):
+        poll_result = (
+            "كان : صار ⭐️\\n"
+            "Anonymous Quiz\\n"
+            "58%\\n"
+            "1.3K سيارة : طيارة ✓\\n"
+            "6%\\n"
+            "✕ 146 طباعة : تأليف\\n"
+            "8%\\n"
+            "204 نحو : كتابة\\n"
+            "28%\\n"
+            "662 حدث : زمان\\n"
+            "2,410 answered\\n"
+            "O 4.3K 11:12 PM"
+        )
+        quiz_post = (
+            "ماء : ثلج 🟢\\n"
+            "اختبار سري\\n"
+            "فضة : ذهب\\n"
+            "خبز : دقيق\\n"
+            "تفاح : عصير\\n"
+            "مسمار : حديد\\n"
+            "أجاب 3,326 شخصًا\\n"
+            "5.1K 10:38 PM"
+        )
+        for text in (poll_result, quiz_post):
+            with self.subTest(text=text[:30]):
+                result = classify_question_kind(text)
+                self.assertEqual(result["category"], "verbal")
+                self.assertEqual(result["subcategory"], "analogy")
+                self.assertEqual(result["confidence"], "high")
+
     def test_classifies_reading_comprehension_before_generic_verbal(self):
         result = classify_question_kind("ماذا نستنتج من النص؟\nأ) الصبر\nب) العلم\nج) العمل")
         self.assertEqual(result["subcategory"], "reading_comprehension")
