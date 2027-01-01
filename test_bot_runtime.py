@@ -63,6 +63,8 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("لا تمتنع لمجرد غياب سجل الخيار من القاعدة", source)
         self.assertIn("source_material_to_product", source)
         self.assertIn("natural_maturation_or_dehydration", source)
+        self.assertIn("requesting one schema-correction retry", source)
+        self.assertIn("should_retry_structured_analogy_answer", source)
         self.assertIn("بلح : تمر وعنب : زبيب", source)
         self.assertIn("لا تعمم ذلك على كل تحول", source)
         self.assertIn("في أسئلة استيعاب المقروء فقط", source)
