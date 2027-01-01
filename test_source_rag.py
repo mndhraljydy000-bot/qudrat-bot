@@ -4445,6 +4445,13 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn("٨٦٪", attached["passage_text"])
         self.assertNotIn("قطعة الحج", attached["passage_text"])
         self.assertNotIn("المواليد والوفيات", attached["passage_text"])
+        self.assertIn("النسبة الباقية للسدود الطبيعية", attached["passage_text"])
+
+        resolved = resolve_exact_source_answer(query, [row])
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "٠,٥ ٪")
+        self.assertIn("الإجابة الصحيحة: أ) ٠,٥ ٪", format_exact_source_answer(resolved))
 
     def test_single_missing_paragraph_fails_closed_when_adjacent_aggregate_match_is_tied(self):
         from source_rag import _attach_missing_verbal_section_passages
@@ -5834,3 +5841,126 @@ class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
         result = resolve_exact_source_answer(query, [row])
 
         self.assertIsNone(result)
+
+
+
+class IhabParagraphProvenanceGuardTests(unittest.TestCase):
+    def test_matching_similar_search_row_with_unresolved_paragraph_still_triggers_guard(self):
+        from source_rag import has_unresolved_verbal_paragraph_context
+
+        stem = "تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :"
+        options = [
+            "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+            "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+            "الاقتصاد أهم عامل للانتقال",
+            "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+        ]
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            source_page_id=343,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=stem,
+            options=options,
+            source_passage_context_warning="تعذر استرجاع الفقرة المطلوبة رقم ٣ من مصدر إيهاب.",
+            exact_stem_match=False,
+            exact_option_set_match=False,
+        )
+        query = (
+            "تتكلم الفقرة (٣) عن :\\n"
+            "أ) الناحية الاقتصادية أكثر أهمية من الناحية النظامية\\n"
+            "ب) الناحية الاقتصادية أقل أهمية من الناحية النظامية\\n"
+            "ج) الاقتصاد أهم عامل للانتقال\\n"
+            "د) الثقافة في اليابان هي سبب عدم انتقال الناس لها"
+        )
+
+        self.assertTrue(has_unresolved_verbal_paragraph_context(query, [row]))
+
+    def test_unrelated_question_using_same_paragraph_number_does_not_trigger_guard(self):
+        from source_rag import has_unresolved_verbal_paragraph_context
+
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :",
+            options=[
+                "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+                "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+                "الاقتصاد أهم عامل للانتقال",
+                "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            ],
+            source_passage_context_warning="تعذر استرجاع الفقرة المطلوبة رقم ٣ من مصدر إيهاب.",
+        )
+        unrelated_query = (
+            "يفهم من الفقرة (٣) عن إدارة المدن :\\n"
+            "أ) توفير الخدمات\\nب) زيادة الضرائب\\nج) خفض السكان\\nد) توسيع الطرق"
+        )
+
+        self.assertFalse(
+            has_unresolved_verbal_paragraph_context(unrelated_query, [row])
+        )
+
+    def test_matching_stem_with_different_complete_options_does_not_trigger_guard(self):
+        from source_rag import has_unresolved_verbal_paragraph_context
+
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :",
+            options=[
+                "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+                "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+                "الاقتصاد أهم عامل للانتقال",
+                "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            ],
+            source_passage_context_warning="تعذر استرجاع الفقرة المطلوبة رقم ٣ من مصدر إيهاب.",
+        )
+        changed_options = (
+            "تتكلم الفقرة (٣) عن :\\n"
+            "أ) الاقتصاد الزراعي\\nب) السياحة\\nج) الصناعة\\nد) التجارة"
+        )
+
+        self.assertFalse(
+            has_unresolved_verbal_paragraph_context(changed_options, [row])
+        )
+
+    def test_q3740_alternative_stem_maps_the_saved_half_percent_key(self):
+        row = question(
+            "ihab_verbal",
+            id=3740,
+            source_page_id=361,
+            scan_page=39,
+            section_id=274,
+            section_name="الحج والمواليد",
+            section_number=11,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=(
+                "كم نسبة الأراضي المروية من مياه السدود ؟ "
+                "// وفقا لما ورد في الفقرة (٣) كم نسبة المياه التي توفرها السدود ؟"
+            ),
+            options=["٠,٥ ٪", "١ ٪", "٢ ٪", "٢,٥ ٪"],
+            stored_answer="٠,٥ ٪",
+            passage_text=None,
+            passage_highlights=[],
+            explanation=None,
+            incomplete=False,
+            needs_image=False,
+        )
+        query = (
+            "وفقا لما ورد في الفقرة (٣) كم نسبة المياه التي توفرها السدود ؟\\n"
+            "أ) ٠,٥ ٪\\nب) ١ ٪\\nج) ٢ ٪\\nد) ٢,٥ ٪"
+        )
+
+        resolved = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "٠,٥ ٪")
+
+
