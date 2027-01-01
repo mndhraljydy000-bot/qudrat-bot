@@ -1574,16 +1574,23 @@ def _attach_missing_verbal_section_passages(
             and bool(requested_paragraphs)
         )
     ]
+    def current_paragraph_matches(row: Dict[str, Any], paragraph_number: int) -> bool:
+        excerpt = _extract_numbered_paragraph_excerpt(
+            row.get("passage_text"),
+            paragraph_number,
+        )
+        return bool(
+            excerpt
+            and _verbal_paragraph_matches_question(query_text, row, excerpt)
+        )
+
     paragraph_needs_recovery = any(
         (
             len(requested_paragraphs) >= 2
             or bool(str(row.get("passage_text") or "").strip())
         )
         and any(
-            not _extract_numbered_paragraph_excerpt(
-                row.get("passage_text"),
-                paragraph_number,
-            )
+            not current_paragraph_matches(row, paragraph_number)
             for paragraph_number in requested_paragraphs
         )
         for row in referenced_paragraph_targets
@@ -1606,10 +1613,7 @@ def _attach_missing_verbal_section_passages(
                     "has_passage_text": bool(row.get("passage_text")),
                     "paragraphs": requested_paragraphs,
                     "needs_recovery": any(
-                        not _extract_numbered_paragraph_excerpt(
-                            row.get("passage_text"),
-                            number,
-                        )
+                        not current_paragraph_matches(row, number)
                         for number in requested_paragraphs
                     ),
                 }
@@ -3907,6 +3911,58 @@ def _source_question_stems_match(saved_stem: Any, query_stem: Any) -> bool:
     saved_variants = _normalized_source_question_stem_variants(saved_stem)
     query_variants = _normalized_source_question_stem_variants(query_text)
     return len(saved_variants.intersection(query_variants)) == 1
+
+
+def has_unresolved_verbal_paragraph_context(
+    query_text: str,
+    retrieved_rows: Optional[Iterable[Dict[str, Any]]],
+) -> bool:
+    """Return True when an exact Ihab RC question lacks verified requested-paragraph provenance."""
+    if not _question_referenced_paragraph_numbers(query_text):
+        return False
+
+    query_stem = _source_query_stem(query_text)
+    if not query_stem:
+        return False
+    query_options = _parse_query_option_lines(query_text)
+    query_option_keys = sorted(
+        _normalize_source_option(text) for _, text in query_options
+    )
+
+    for row in retrieved_rows or []:
+        if not isinstance(row, dict):
+            continue
+        if (
+            row.get("source_code") != "ihab_verbal"
+            or row.get("subcategory") != "reading_comprehension"
+            or not str(row.get("source_passage_context_warning") or "").strip()
+        ):
+            continue
+        saved_stem = str(row.get("question_text") or "").strip()
+        if not saved_stem or not _source_question_stems_match(saved_stem, query_stem):
+            continue
+
+        # When both sides expose choices, require the same complete set. An
+        # explicitly missing-distractor source row may still match as a subset;
+        # it must nevertheless abstain while its requested paragraph is unresolved.
+        if query_option_keys:
+            source_options = _source_option_texts(row.get("options"), min_count=1)
+            source_option_keys = sorted(
+                _normalize_source_option(text) for text in source_options
+            )
+            if source_option_keys and source_option_keys != query_option_keys:
+                partial_missing_distractors = (
+                    bool(row.get("incomplete"))
+                    and str(row.get("incomplete_reason") or "") == "missing_options"
+                    and all(
+                        source_option_keys.count(key) <= query_option_keys.count(key)
+                        for key in set(source_option_keys)
+                    )
+                )
+                if not partial_missing_distractors:
+                    continue
+        return True
+    return False
 
 
 def resolve_exact_verbal_section(
