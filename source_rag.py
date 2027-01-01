@@ -2333,7 +2333,7 @@ def _split_aggregate_verbal_passage_segments(passage_text: Any) -> List[str]:
     # without such a marker remain untouched.
     has_embedded_heading = bool(
         re.search(
-            r"(?m)^\s*(?:قطعة\s+[^:\n]{2,}(?:\s*:{2,})?|[^:\n]{2,60}\s*:{2,})\s*$",
+            r"(?m)^\s*(?:قطعة\s+[^:\n]{2,}(?:\s*:{1,})?|[^:\n]{2,60}\s*:{2,})\s*$",
             text,
         )
         or re.search(r"(?m)^\s*[ـ\-]{5,}\s*نص\s+آخر\s*[ـ\-]{5,}\s*$", text)
