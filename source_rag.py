@@ -1229,6 +1229,11 @@ def _attach_referenced_verbal_paragraphs(
             # A lone paragraph reference with no current passage is not enough
             # to justify broad retrieval from adjacent pages. Mark the evidence
             # gap so the bot can abstain instead of answering from guesses.
+            row["passage_text"] = None
+            row.pop("related_passage_segments", None)
+            row.pop("passage_evidence", None)
+            row.pop("passage_title", None)
+            row["passage_highlights"] = []
             row["source_passage_context_warning"] = (
                 "لا يوجد نص مصدر موثوق للفقرة المطلوبة رقم "
                 + str(requested[0])
@@ -1439,10 +1444,20 @@ def _attach_referenced_verbal_paragraphs(
                 )
             ]
 
+        if mismatched:
+            # If an externally recovered paragraph wins after the current-page
+            # paragraph failed the topic check, discard all metadata from the
+            # rejected current passage as well.
+            row.pop("passage_evidence", None)
+            row.pop("source_passage_notes", None)
+            row.pop("passage_title", None)
+            row.pop("passage_id", None)
+            row.pop("passage_ids", None)
+
         if unresolved:
             # Do not send partial or topic-mismatched answer context. Preserve
             # only requested excerpts that passed the question-topic check.
-            if current_has_unrequested_paragraphs or not current_attached:
+            if current_has_unrequested_paragraphs or not current_attached or mismatched:
                 row["passage_text"] = None
                 row.pop("related_passage_segments", None)
                 if isinstance(row.get("passage_highlights"), list):
@@ -1452,11 +1467,6 @@ def _attach_referenced_verbal_paragraphs(
                 keep_only_highlights(current_excerpt_texts)
 
             if mismatched:
-                row.pop("passage_evidence", None)
-                row.pop("source_passage_notes", None)
-                row.pop("passage_title", None)
-                row.pop("passage_id", None)
-                row.pop("passage_ids", None)
                 row["source_passage_context_warning"] = (
                     "تعذر التحقق من ارتباط الفقرة/الفقرات المطلوبة بموضوع السؤال في مصدر إيهاب: "
                     + "، ".join(str(number) for number in sorted(set(mismatched)))
@@ -1474,7 +1484,7 @@ def _attach_referenced_verbal_paragraphs(
             # If the current page contains other numbered paragraphs, or the
             # requested excerpts were recovered entirely from adjacent pages,
             # replace the full passage with the requested excerpts only.
-            if current_has_unrequested_paragraphs or not current_attached:
+            if current_has_unrequested_paragraphs or not current_attached or mismatched:
                 row["related_passage_segments"] = ordered_attached
                 row["passage_text"] = None
                 keep_only_highlights([
