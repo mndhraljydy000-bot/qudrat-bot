@@ -1230,10 +1230,20 @@ def _attach_referenced_verbal_paragraphs(
             continue
 
         current_text = str(row.get("passage_text") or "")
-        if len(requested) == 1 and not current_text.strip():
+        same_section_candidate_available = any(
+            isinstance(passage, dict)
+            and str(passage.get("passage_text") or "").strip()
+            and _verbal_group_key(passage) == _verbal_group_key(row)
+            for passage in (passage_candidates or [])
+        )
+        if (
+            len(requested) == 1
+            and not current_text.strip()
+            and not same_section_candidate_available
+        ):
             # A lone paragraph reference with no current passage is not enough
-            # to justify broad retrieval from adjacent pages. Mark the evidence
-            # gap so the bot can abstain instead of answering from guesses.
+            # to justify broad retrieval. Only an already-retrieved passage from
+            # the exact same source section can justify trying a scoped recovery.
             row["passage_text"] = None
             row.pop("related_passage_segments", None)
             row.pop("passage_evidence", None)
@@ -1588,6 +1598,7 @@ def _attach_missing_verbal_section_passages(
         (
             len(requested_paragraphs) >= 2
             or bool(str(row.get("passage_text") or "").strip())
+            or bool(row.get("source_passage_segment_ambiguous"))
         )
         and any(
             not current_paragraph_matches(row, paragraph_number)
@@ -2380,16 +2391,19 @@ def _select_aggregate_verbal_passage_segment(
         return None
 
     question_text = str(question_row.get("question_text") or "").strip()
-    # Saved rows may contain mutually exclusive alternatives. Without the active
-    # incoming prompt, never combine their references to select one page segment.
-    if "//" in question_text:
-        return {
-            "ambiguous": True,
-            "segment_count": len(segments),
-            "reason": "alternative_question_stem",
-        }
-
-    stem_tokens = list(dict.fromkeys(_informative_tokens(question_text)))
+    stem_text = _source_query_stem(question_text)
+    has_alternative_stems = (
+        "//" in stem_text
+        or bool(re.search(r"\\s+/\\s+", stem_text))
+    )
+    # When a source row stores several mutually exclusive wordings, do not
+    # combine their generic stem tokens. Let the complete saved choices select
+    # a unique segment instead. Weak or tied option evidence still fails closed.
+    stem_tokens = (
+        []
+        if has_alternative_stems
+        else list(dict.fromkeys(_informative_tokens(stem_text)))
+    )
     raw_options = question_row.get("options")
     option_values = []
     if isinstance(raw_options, list):
@@ -4587,15 +4601,10 @@ def resolve_exact_source_answer(
             if bool(row.get("needs_image")):
                 image_required_candidates.append(row)
                 continue
-            if (
-                complete_single_choice_subset
-                and row.get("subcategory") == "reading_comprehension"
-                and not str(row.get("explanation") or "").strip()
-                and (row.get("passage_text") or row.get("passage_highlights"))
-            ):
-                # Keep the established rule: RC answers with passage evidence
-                # but no explanation must reach Gemini with the passage context.
-                continue
+            # A uniquely matched saved key remains useful answer context even
+            # when no separate explanation was extracted. Reading comprehension
+            # still goes through Gemini with the verified passage; the consistency
+            # guard checks the final answer against this key.
             partial_match = _match_partial_verbal_source_answer(row, query_options)
             if partial_match is None:
                 incomplete_candidates.append(row)
