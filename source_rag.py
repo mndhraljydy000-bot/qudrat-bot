@@ -5074,6 +5074,10 @@ def build_source_context(
         answer = question.get("stored_answer")
         verified = bool(question.get("verified"))
         explanation = question.get("explanation")
+        source_review_warning = str(question.get("source_review_warning") or "").strip()
+        source_review_flagged = bool(question.get("source_review_needs_review")) or bool(
+            source_review_warning
+        )
         source_passage_context_warning = str(
             question.get("source_passage_context_warning") or ""
         ).strip()
@@ -5084,7 +5088,9 @@ def build_source_context(
         )
         relation_hint = (
             None
-            if bool(question.get("incomplete")) or paragraph_context_unresolved
+            if bool(question.get("incomplete"))
+            or paragraph_context_unresolved
+            or source_review_flagged
             else _source_relation_hint(
                 question.get("question_text"),
                 explanation,
@@ -5124,10 +5130,6 @@ def build_source_context(
             and options
             and question.get("exact_option_set_match") is not True
         )
-        source_review_warning = str(question.get("source_review_warning") or "").strip()
-        source_review_flagged = bool(question.get("source_review_needs_review")) or bool(
-            source_review_warning
-        )
         answer_line = (
             "لا تستخدم الإجابة المسجلة: هذا السجل معلّم بأنه غير مكتمل."
             if incomplete
@@ -5138,11 +5140,7 @@ def build_source_context(
                     "لا تعتمد حرف الإجابة المحفوظ: نص السؤال مطابق لكن تطابق الخيارات لم يثبت."
                     if exact_option_unconfirmed
                     else (
-                        (
-                            f"الإجابة المسجلة في المصدر (غير محسومة بسبب تحذير المراجعة): {answer_label}."
-                            if answer_label is not None
-                            else "الإجابة المسجلة غير محسومة بسبب تحذير المراجعة."
-                        )
+                        "لا تستخدم الإجابة المسجلة: يوجد تحذير مراجعة مرتبط بالسؤال، ولا يوجد مفتاح معتمد للاستخدام."
                         if source_review_flagged
                         else (
                             f"الإجابة المسجلة في المصدر: {answer_label}."
@@ -5221,7 +5219,11 @@ def build_source_context(
                 else (
                     "شرح المصدر المستخرج: غير مستخدم لأن ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق."
                     if paragraph_context_unresolved
-                    else f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}"
+                    else (
+                        "شرح المصدر المستخرج: غير مستخدم لأن السجل يحمل تحذير مراجعة مرتبطًا بالسؤال."
+                        if source_review_flagged
+                        else f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}"
+                    )
                 )
             ),
             (
@@ -5244,7 +5246,11 @@ def build_source_context(
                 + "."
             )
 
-        if question.get("source_review_note") and not question.get("incomplete"):
+        if (
+            question.get("source_review_note")
+            and not question.get("incomplete")
+            and not source_review_flagged
+        ):
             lines.append(
                 "ملاحظة توضيحية مرتبطة بهذا السؤال في المصدر (خارج حقل الشرح): "
                 + str(question.get("source_review_note"))
