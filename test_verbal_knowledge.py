@@ -1097,7 +1097,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_structured_formatter_rejects_direction_reversed_against_explicit_source(self):
         pairs = parse_analogy_pairs(
-            "صفحة : كتاب\\n"
+            "صفحة : كتاب\n"
             "أ) كتاب : صفحة"
         )
         evidence = {
