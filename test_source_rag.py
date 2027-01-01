@@ -5990,14 +5990,14 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
                 "غير مدرك لأبعاد جاذبيتها",
             ],
             passage_text=(
-                "قطعة التوحيدي\\n"
+                "قطعة التوحيدي\n"
                 "(٤) تتحدث هذه الفقرة عن إحراق الكتب في بيت التوحيدي."
             ),
             passage_title="قطعة التوحيدي",
             needs_image=False,
         )
         query = (
-            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\\n"
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\n"
             "أ) يدرك طريقة عملها"
         )
         correct_adjacent = {
@@ -6011,7 +6011,7 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
             "section_number": 76,
             "passage_title": "قطعة العالم الافتراضي",
             "passage_text": (
-                "قطعة العالم الافتراضي\\n"
+                "قطعة العالم الافتراضي\n"
                 "(٤) يعمل العالم الافتراضي والمحاكاة بطريقة تجعل الإنسان غير واع بعدم واقعيتها."
             ),
             "passage_match_score": 1.0,
