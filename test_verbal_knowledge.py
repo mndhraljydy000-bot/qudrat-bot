@@ -900,8 +900,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_explicit_contains_label_can_be_inverted_for_reversed_relation_only_row(self):
         query = (
-            "صفحة : كتاب\\n"
-            "أ) قرية : مدينة\\n"
+            "صفحة : كتاب\n"
+            "أ) قرية : مدينة\n"
             "ب) حديقة : زهور"
         )
         reverse_record = row(
