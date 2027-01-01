@@ -989,6 +989,78 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("(لا يطابق)", answer)
 
 
+
+    def test_structured_part_whole_profile_uses_ambiguous_incomplete_reverse_hint(self):
+        query = (
+            "صفحة : كتاب\\n"
+            "أ) قرية : مدينة\\n"
+            "ب) حديقة : زهور\\n"
+            "ج) انكسار : انعكاس\\n"
+            "د) شجاعة : قوة"
+        )
+        reverse_record = row(
+            4954,
+            "كتاب : صفحة",
+            ["مجلة : مقال", "غرفة : بيت"],
+            "مجلة : مقال",
+            "العلاقة: فيه",
+        )
+        reverse_record["incomplete"] = True
+
+        evidence = search_verbal_analogy_evidence(
+            FakeRpc({}), query, source_rows=[reverse_record]
+        )
+        self.assertEqual(evidence["exact_rows"], [])
+        self.assertEqual(evidence["stem_relation_evidence"]["relation"], "فيه")
+        self.assertTrue(evidence["stem_relation_only"])
+        self.assertNotIn("contains", evidence["stem_relation_evidence"]["semantic_keys"])
+
+        payload = {
+            "stem_relation": {
+                "description": "الطرف الأول جزء من الطرف الثاني",
+                "family": "part_whole",
+                "direction": "part_to_whole",
+                "mechanism": "part_of",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {
+                    "label": "أ", "pair": "قرية : مدينة",
+                    "description": "القرية جزء من المدينة",
+                    "family": "part_whole", "direction": "part_to_whole",
+                    "mechanism": "part_of", "intervention": "not_applicable",
+                    "matches": True, "reason": "جزء إلى كل.",
+                },
+                {
+                    "label": "ب", "pair": "حديقة : زهور",
+                    "description": "الحديقة تحتوي الزهور",
+                    "family": "container_contents", "direction": "whole_to_contents",
+                    "mechanism": "containment", "intervention": "not_applicable",
+                    "matches": False, "reason": "كل إلى محتويات.",
+                },
+                {
+                    "label": "ج", "pair": "انكسار : انعكاس",
+                    "description": "ظاهرتان مختلفتان",
+                    "family": "other_relation", "direction": "event_to_event",
+                    "mechanism": "distinct_phenomena", "intervention": "not_applicable",
+                    "matches": False, "reason": "لا توجد علاقة جزء وكل.",
+                },
+                {
+                    "label": "د", "pair": "شجاعة : قوة",
+                    "description": "صفة ودرجة",
+                    "family": "property_attribute", "direction": "attribute_to_degree",
+                    "mechanism": "quality", "intervention": "not_applicable",
+                    "matches": False, "reason": "صفة ودرجة.",
+                },
+            ],
+        }
+        answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), evidence
+        )
+        self.assertIn("العلاقة: الطرف الأول جزء من الطرف الثاني (استنتاج لغوي).", answer)
+        self.assertIn("الإجابة: أ) قرية : مدينة", answer)
+        self.assertNotIn("الإجابة: ب)", answer)
+
     def test_review_warning_on_unrelated_candidate_does_not_block_clean_exact_answer(self):
         query = (
             "كان : صار\n"
