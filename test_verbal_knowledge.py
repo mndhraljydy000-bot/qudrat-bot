@@ -751,7 +751,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
                 "description": "مادة أصلية تتحول إلى ناتج مشتق ذي صورة جديدة",
                 "family": "material_to_derived_result",
                 "direction": "source_to_result",
-                "mechanism": "material_conversion",
+                "mechanism": "source_material_to_product",
                 "intervention": "natural",
             },
             "options": [
@@ -774,7 +774,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
                     "description": "مادة أصلية تتحول إلى ناتج مشتق",
                     "family": "material_to_derived_result",
                     "direction": "source_to_result",
-                    "mechanism": "material_conversion",
+                    "mechanism": "source_material_to_product",
                     "intervention": "human_mediated",
                     "matches": True, "reason": "التفاح مادة أصلية والعصير ناتجها.",
                 },
@@ -792,6 +792,64 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("(يطابق)", answer)
         self.assertIn("الإجابة: ج) تفاح : عصير", answer)
         self.assertIn("تختلف وسيلة حدوثها", answer)
+
+
+    def test_structured_analogy_distinguishes_natural_fruit_transition_from_material_product(self):
+        pairs = parse_analogy_pairs(
+            "بلح : تمر\\n"
+            "أ) عنب : زبيب\\n"
+            "ب) تفاح : عصير"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+            ],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "ثمرة تتحول طبيعيًا بالنضج أو التجفيف إلى صورتها اللاحقة",
+                "family": "fruit_state_transition",
+                "direction": "raw_fruit_to_natural_state",
+                "mechanism": "natural_maturation_or_dehydration",
+                "intervention": "natural",
+            },
+            "options": [
+                {
+                    "label": "أ", "pair": "عنب : زبيب",
+                    "description": "العنب يتحول طبيعيًا إلى زبيب بالتجفيف",
+                    "family": "fruit_state_transition",
+                    "direction": "raw_fruit_to_natural_state",
+                    "mechanism": "natural_maturation_or_dehydration",
+                    "intervention": "natural",
+                    "matches": True, "reason": "تحول طبيعي في الثمرة.",
+                },
+                {
+                    "label": "ب", "pair": "تفاح : عصير",
+                    "description": "التفاح مادة تستخدم لصنع العصير",
+                    "family": "material_to_derived_result",
+                    "direction": "source_to_result",
+                    "mechanism": "source_material_to_product",
+                    "intervention": "human_mediated",
+                    "matches": False, "reason": "مادة خام إلى منتج يُصنع منها.",
+                },
+            ],
+        }
+        answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), evidence
+        )
+        self.assertIn("أ) عنب : زبيب — العلاقة:", answer)
+        self.assertIn("(يطابق)", answer)
+        self.assertIn("ب) تفاح : عصير — العلاقة:", answer)
+        self.assertIn("(لا يطابق)", answer)
+        self.assertIn("الإجابة: أ) عنب : زبيب", answer)
+        self.assertNotIn("الإجابة: ب)", answer)
 
 
     def test_structured_formatter_cannot_override_two_matching_saved_kan_sara_keys(self):
