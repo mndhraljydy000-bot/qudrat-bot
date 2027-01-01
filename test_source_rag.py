@@ -4301,6 +4301,81 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         search.assert_not_called()
         self.assertNotIn("related_passage_segments", row)
 
+    def test_japan_paragraph_recovers_unique_unumbered_section_piece(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        query = (
+            "تتكلم الفقرة ( ٣ ) عن / ماذا نستفيد من الفقرة ( ٣ ) :\n"
+            "أ) الناحية الاقتصادية أكثر أهمية من الناحية النظامية\n"
+            "ب) الناحية الاقتصادية أقل أهمية من الناحية النظامية\n"
+            "ج) الاقتصاد أهم عامل للانتقال\n"
+            "د) الثقافة في اليابان هي سبب عدم انتقال الناس لها"
+        )
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            source_page_id=343,
+            scan_page=21,
+            section_id=269,
+            section_name="ثقافة اليابان والفراغ",
+            section_number=6,
+            question_text="تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :",
+            options=[
+                "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+                "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+                "الاقتصاد أهم عامل للانتقال",
+                "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            ],
+            stored_answer="الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text=(
+                "قطعة الأكسجين:\\n"
+                "الأكسجين أكثر العناصر وفرة في الطبيعة، وهو غاز عديم اللون والطعم والرائحة."
+            ),
+            needs_image=False,
+        )
+        adjacent_aggregate = {
+            "id": 11,
+            "passage_id": 11,
+            "source_code": "ihab_verbal",
+            "source_page_id": 342,
+            "scan_page": 20,
+            "section_id": 269,
+            "section_name": "ثقافة اليابان والفراغ",
+            "section_number": 6,
+            "passage_text": (
+                "قطعة الفراغ:\\n"
+                "ما من شيء أثقل على الإنسان من الوقت الذي يقضيه بدون فعل شيء.\\n\\n"
+                "قطعة إيطاليا واليابان:\\n"
+                "تقوم الدول المتقدمة خاصة أمريكا بجذب المفكرين والعلماء من الدول النامية "
+                "وتوفير سبل الراحة والإمكانيات. العوامل الاقتصادية تجعل الناس ينتقلون، "
+                "إلا أن إيطاليا لم تستطع تحقيق ذلك بسبب مشاكل نظامية وقوانين صارمة. "
+                "العادات في اليابان غريبة، وكان العامل الثقافي في اليابان الأكبر تأثيراً "
+                "على العلماء؛ إذ يتجنبون الانتقال والعمل فيها بسبب اختلاف الثقافات."
+            ),
+            "passage_match_score": 1.0,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]), patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[adjacent_aggregate],
+        ):
+            _attach_missing_verbal_section_passages(
+                object(), query, [row], 8
+            )
+
+        self.assertIsNone(row.get("passage_text"))
+        self.assertEqual(len(row.get("related_passage_segments") or []), 1)
+        attached = row["related_passage_segments"][0]
+        self.assertEqual(attached["scan_page"], 20)
+        self.assertIn("قطعة إيطاليا واليابان", attached["passage_text"])
+        self.assertIn("العامل الثقافي في اليابان", attached["passage_text"])
+        self.assertNotIn("قطعة الفراغ", attached["passage_text"])
+        self.assertNotIn("قطعة الأكسجين", str(row.get("related_passage_segments")))
+
+
     def test_single_missing_paragraph_attaches_unique_same_section_aggregate_piece(self):
         from source_rag import _attach_missing_verbal_section_passages
 
