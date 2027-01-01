@@ -4499,42 +4499,55 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertNotIn("related_passage_segments", row)
 
-    def test_exact_option_match_selects_unique_relevant_adjacent_reading_passage(self):
-        from source_rag import _attach_unlinked_reading_passage_overrides, build_source_context
+    def test_exact_saved_q5732_options_select_bluetooth_adjacent_botox_passage(self):
+        from source_rag import (
+            _attach_unlinked_reading_passage_overrides,
+            build_source_context,
+            can_apply_exact_verbal_source_answer,
+            resolve_exact_source_answer,
+        )
 
+        saved_option = (
+            "بوتوكس التجميل يقلل من التجاعيد "
+            "(البوتكس التجميلي يستخدم في علاج التجاعيد "
+            "(البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)"
+        )
         query = (
             "يفهم من النص أن :\\n"
             "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\\n"
             "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\\n"
             "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\\n"
-            "د) بوتوكس التجميل يقلل من التجاعيد"
+            f"د) {saved_option}"
         )
         row = {
             "id": 5732,
             "source_code": "ihab_verbal",
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
             "source_page_id": 824,
             "scan_page": 502,
             "section_id": 432,
-            "section_name": "قسم اللفظي",
+            "section_name": "القمر الصناعي والبوتوكس",
             "section_number": 169,
-            "subcategory": "reading_comprehension",
             "question_text": "١١. أي الآتي صحيح وفقا للنص ؟ / /يفهم من النص أن :",
             "options": [
                 "البوتوكس التجميلي أقدم من البوتوكس العلاجي",
                 "البوتوكس العلاجي أقدم من البوتوكس التجميلي",
                 "البوتوكس العادي لا يستخدم إلا في علاج العين",
-                "بوتوكس التجميل يقلل من التجاعيد",
+                saved_option,
             ],
-            "stored_answer": "د",
+            "stored_answer": saved_option,
             "passage_id": None,
             "passage_text": (
-                "القمر الصناعي هو جهاز يدور حول الأرض، وتعمل المحطة الفضائية "
-                "على استقبال رواد الفضاء وإجراء التجارب العلمية."
+                "القمر الصناعي ::\\n"
+                "المحطة الفضائية عبارة عن قمر اصطناعي ضخم يدور حول الأرض مدة طويلة."
             ),
             "passage_title": None,
             "exact_stem_match": True,
             "exact_option_set_match": True,
             "incomplete": False,
+            "needs_image": False,
+            "explanation": None,
         }
         nearby = [{
             "id": 297,
@@ -4543,13 +4556,20 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "source_page_id": 823,
             "scan_page": 501,
             "section_id": 432,
-            "section_name": "قسم اللفظي",
+            "section_name": "القمر الصناعي والبوتوكس",
             "section_number": 169,
             "passage_title": "قطعة البوتكس ( نص مشابه )",
             "passage_text": (
-                "البوتوكس مادة تستخلص من بكتيريا، وتنقسم إلى البوتوكس العلاجي "
-                "والبوتوكس التجميلي. ويساعد البوتوكس التجميلي في شد تجاعيد الوجه "
-                "وتقليل ظهور التجاعيد حول العين."
+                "البوتوكس هي مادة مستخلصة من بكتيريا مطثية وشيقية، وتستخدم في "
+                "الاستخدامات الطبية وتنقسم الى قسمين، البوتوكس العلاجي، والبوتوكس "
+                "التجميلي. وكانت بداية استخدام البوتوكس في عام ١٩٧٣ حيث تم استخدامه "
+                "في معالجة تقلص العضلات وانقباض الأجفان، ومن أبرز المعضلات التي حلها "
+                "البوتوكس العلاجي علاج كسل العين: وهو مرض لا يمكن للشخص المصاب به "
+                "التحكم في الجفن.\\n"
+                "البوتوكس التجميلي يساعد في شد تجاعيد الوجه ورفعها وقلة ظهور التجاعيد "
+                "فيها ويساعد البوتوكس في علاج التجاعيد والتشنجات الحادثة في البشرة. "
+                "ويتم حقن إبر البوتوكس في جلسات من ١٠ إلى ١٥ دقيقة وتصبح نتيجة حقن "
+                "البوتوكس واضحة بعد حوالي من ٣ إلى ١٠ أيام من إجراء الحقن."
             ),
         }, {
             "id": 298,
@@ -4558,7 +4578,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "source_page_id": 824,
             "scan_page": 502,
             "section_id": 432,
-            "section_name": "قسم اللفظي",
+            "section_name": "القمر الصناعي والبوتوكس",
             "section_number": 169,
             "passage_title": None,
             "passage_text": row["passage_text"],
@@ -4575,6 +4595,15 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertEqual(override["passage_id"], 297)
         self.assertEqual(override["scan_page"], 501)
         self.assertIn("البوتوكس التجميلي", override["passage_text"])
+
+        resolved = resolve_exact_source_answer(query, [row])
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "د")
+        self.assertEqual(resolved["option_text"], saved_option)
+        self.assertTrue(
+            can_apply_exact_verbal_source_answer(query, resolved, [row])
+        )
+
         context = build_source_context([row])
         self.assertIn("قطعة البوتكس", context)
         self.assertIn("البوتوكس التجميلي", context)
