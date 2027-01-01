@@ -1519,9 +1519,17 @@ def format_structured_analogy_answer(
         ):
             return unresolved("تحليل أحد الخيارات استخدم علاقة عامة أو غير محددة.", stem_description)
 
+        # The analogy is defined by its semantic family, direction, and
+        # relation mechanism. Natural vs human-mediated production can differ
+        # while preserving the same source-to-result analogy (water -> ice,
+        # fruit -> juice); keep intervention as explanatory metadata only.
+        core_profile_fields = ("family", "direction", "mechanism")
         profile_matches = all(
             profile[field] == normalized_stem_profile[field]
-            for field in profile_fields
+            for field in core_profile_fields
+        )
+        intervention_differs = (
+            profile["intervention"] != normalized_stem_profile["intervention"]
         )
         model_matches = entry.get("matches")
         if not isinstance(model_matches, bool):
@@ -1546,7 +1554,7 @@ def format_structured_analogy_answer(
             status = "غير محسوم"
         else:
             # A broad model claim is rejected when the direction, mechanism,
-            # family, or human/natural intervention differs.
+            # or semantic family differs.
             status = "لا يطابق"
 
         description = str(entry.get("description") or "").strip()
@@ -1555,6 +1563,8 @@ def format_structured_analogy_answer(
             f"{profile['family']} / {profile['direction']} / {profile['mechanism']}"
         )
         line = f"{labels[index]}) {option['display']} — العلاقة: {relation_display} ({status})"
+        if intervention_differs and profile_matches:
+            line += " — تختلف وسيلة حدوثها عن الزوج الأصلي"
         if reason:
             line += f" — {reason[:240]}"
         rendered_options.append(line)
