@@ -883,15 +883,44 @@ class VerbalKnowledgeTests(unittest.TestCase):
             source_rows=[reverse_record],
         )
         self.assertEqual(result["exact_rows"], [])
-        self.assertEqual(result["stem_relation_evidence"]["relation"], "جزء من")
+        # "فيه" is ambiguous in Arabic; preserve the source wording as a clue,
+        # but do not silently convert it into a confirmed part-whole relation.
+        self.assertEqual(result["stem_relation_evidence"]["relation"], "فيه")
+        self.assertNotIn("contains", result["stem_relation_evidence"]["semantic_keys"])
         self.assertTrue(result["stem_relation_only"])
         self.assertIsNone(build_direct_analogy_decision(result))
         self.assertIsNone(format_direct_analogy_answer(result))
         context = build_verbal_analogy_context(result)
         self.assertIn("العلاقة المتاحة للزوج الأصلي", context)
-        self.assertIn("جزء من", context)
+        self.assertIn("فيه", context)
+        self.assertNotIn("جزء من", context)
         self.assertIn("لا تستخدم إجابته أو خياراته كمفتاح", context)
         self.assertNotIn("مجلة : مقال", context)
+
+
+    def test_explicit_contains_label_can_be_inverted_for_reversed_relation_only_row(self):
+        query = (
+            "صفحة : كتاب\\n"
+            "أ) قرية : مدينة\\n"
+            "ب) حديقة : زهور"
+        )
+        reverse_record = row(
+            4955,
+            "كتاب : صفحة",
+            ["مجلة : مقال", "غرفة : بيت"],
+            "مجلة : مقال",
+            "العلاقة: يحتوي على",
+        )
+        reverse_record["incomplete"] = True
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}), query, source_rows=[reverse_record]
+        )
+        self.assertEqual(result["exact_rows"], [])
+        self.assertEqual(result["stem_relation_evidence"]["relation"], "جزء من")
+        self.assertTrue(result["stem_relation_only"])
+        context = build_verbal_analogy_context(result)
+        self.assertIn("جزء من", context)
+        self.assertIn("لا تستخدم إجابته أو خياراته كمفتاح", context)
 
 
     def test_structured_part_whole_profile_selects_only_same_direction_option(self):
