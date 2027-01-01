@@ -3171,10 +3171,51 @@ class SourceContextMatchQualityTests(unittest.TestCase):
         context = build_source_context([row])
         result = resolve_exact_source_answer(query, [row])
 
-        self.assertIn("غير محسومة بسبب تحذير المراجعة", context)
+        self.assertIn("تحذير مراجعة مرتبطًا بالسؤال", context)
         self.assertIn("الإجابة غير محسومة في المصدر", context)
         self.assertIn("لا تعتمد الإجابة أو الشرح المحفوظين كحقيقة نهائية", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر (غير محسومة بسبب تحذير المراجعة): ب", context)
+        self.assertNotIn("شرح محفوظ لكنه يحتاج مراجعة.", context)
         self.assertEqual(result["status"], "review_required")
+
+    def test_q6320_manual_answer_conflict_hides_saved_key_and_requires_review(self):
+        row = question(
+            "ihab_verbal",
+            id=6320,
+            question_text="الباقي عمليات تحدث للماء",
+            options=[
+                {"label": "أ", "text": "فوران"},
+                {"label": "ب", "text": "غليان"},
+                {"label": "ج", "text": "فيضان"},
+                {"label": "د", "text": "انصهار"},
+            ],
+            stored_answer="ج",
+            explanation=None,
+            needs_image=False,
+            incomplete=False,
+            source_review_needs_review=True,
+            source_review_warning=(
+                "تعارض غير محسوم: تقرير الصورة يحدد الخيار د (انصهار)، "
+                "بينما JSON الحالي يسجل ج. لم يتم تغيير الإجابة دون تأكيد."
+            ),
+        )
+        query = (
+            "الباقي عمليات تحدث للماء\\n"
+            "أ) فوران\\n"
+            "ب) غليان\\n"
+            "ج) فيضان\\n"
+            "د) انصهار"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+        context = build_source_context([row])
+
+        self.assertEqual(result["status"], "review_required")
+        self.assertEqual(result["record_ids"], [6320])
+        self.assertIn("تقرير الصورة يحدد الخيار د", context)
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: ج", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر (غير محسومة", context)
 
     def test_ihab_open_answer_with_correction_note_conflict_requires_review(self):
         from source_rag import build_source_context
@@ -5805,6 +5846,10 @@ class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
         )
         result = resolve_exact_source_answer(query, [attached])
         self.assertEqual(result["status"], "review_required")
+        context = build_source_context([attached])
+        self.assertIn("أجزاء مفقودة", context)
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: أ", context)
 
 class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
     def _source_row(self, **extra):
