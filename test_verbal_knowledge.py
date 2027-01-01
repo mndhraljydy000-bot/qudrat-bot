@@ -796,8 +796,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_structured_analogy_distinguishes_natural_fruit_transition_from_material_product(self):
         pairs = parse_analogy_pairs(
-            "بلح : تمر\\n"
-            "أ) عنب : زبيب\\n"
+            "بلح : تمر\n"
+            "أ) عنب : زبيب\n"
             "ب) تفاح : عصير"
         )
         evidence = {
