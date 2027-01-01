@@ -4342,6 +4342,38 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         search.assert_not_called()
         self.assertNotIn("related_passage_segments", row)
 
+
+    def test_aggregate_page_with_alternative_stem_uses_options_to_select_japan_piece(self):
+        from source_rag import _select_aggregate_verbal_passage_segment
+
+        row = {
+            "question_text": "تتكلم الفقرة (٣) عن // ماذا نستفيد من الفقرة (٣) :",
+            "options": [
+                "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+                "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+                "الاقتصاد أهم عامل للانتقال",
+                "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            ],
+        }
+        aggregate = (
+            "قطعة الفراغ:\n"
+            "ما من شيء أثقل على الانسان من الوقت الذي يقضيه بدون فعل شيء.\n\n"
+            "قطعة إيطاليا واليابان:\n"
+            "تقوم الدول المتقدمة خاصة أمريكا بجذب المفكرين والعلماء من الدول النامية "
+            "وإغرائهم بالمال وتوفير كل سبل الراحة لهم. فالعوامل الاقتصادية أكثر ما يجعل "
+            "الناس ينتقلون من بلادهم، إلا أن إيطاليا لم تستطع تحقيق ذلك بسبب مشاكل نظامية. "
+            "العادات في اليابان غريبة، وكان العامل الثقافي في اليابان الأكبر تأثيراً على "
+            "العلماء، وأصبحوا يتجنبون الانتقال والعمل في اليابان بسبب اختلاف الثقافات."
+        )
+
+        selected = _select_aggregate_verbal_passage_segment(row, aggregate)
+
+        self.assertIsNotNone(selected)
+        self.assertFalse(selected.get("ambiguous"))
+        self.assertIn("قطعة إيطاليا واليابان", selected["text"])
+        self.assertIn("العامل الثقافي في اليابان", selected["text"])
+        self.assertNotIn("قطعة الفراغ", selected["text"])
+
     def test_japan_paragraph_recovers_unique_unumbered_section_piece(self):
         from source_rag import _attach_missing_verbal_section_passages
 
@@ -4370,10 +4402,8 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             stored_answer="الثقافة في اليابان هي سبب عدم انتقال الناس لها",
             category="verbal",
             subcategory="reading_comprehension",
-            passage_text=(
-                "قطعة الأكسجين:\n"
-                "الأكسجين أكثر العناصر وفرة في الطبيعة، وهو غاز عديم اللون والطعم والرائحة."
-            ),
+            passage_text=None,
+            source_passage_segment_ambiguous=True,
             needs_image=False,
         )
         adjacent_aggregate = {
@@ -6174,7 +6204,12 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
             ),
             options=["٠,٥ ٪", "١ ٪", "٢ ٪", "٢,٥ ٪"],
             stored_answer="٠,٥ ٪",
-            passage_text=None,
+            passage_text=(
+                "قطعة السدود\\n"
+                "يجب على البلدان أن يكون لها موارد مائية وفيرة وأن توفر موارد غذائية ومائية، "
+                "ويمكن أن توفر موارد مائية من خلال البحار بنسبة ٨٦٪، والمياه الجوفية بنسبة "
+                "١٣.٥٪، والنسبة الباقية للسدود الطبيعية."
+            ),
             passage_highlights=[],
             explanation=None,
             incomplete=False,
