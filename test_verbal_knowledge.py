@@ -943,6 +943,8 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("العلاقة: فئة", answer)
         self.assertIn("الإجابة: أ) سيارة : طيارة", answer)
         self.assertNotIn("الإجابة: ب)", answer)
+        self.assertNotIn("تطور", answer)
+        self.assertNotIn("مرحلة زمنية", answer)
 
 
     def test_structured_formatter_withholds_when_an_ocr_choice_is_missing(self):
