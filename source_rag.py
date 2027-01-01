@@ -858,6 +858,11 @@ def _numbered_paragraph_markers(text: Any) -> List[Tuple[int, int, int]]:
                 continue
             if 1 <= number <= 20:
                 markers.append((number, match.start(), match.end()))
+
+    # Some scanned Arabic verbal sources label the fifth paragraph with the
+    # traditional letter marker "هـ." instead of the digit 5 / ٥.
+    for match in re.finditer(r"(?m)^[ \\t]*(هـ|ه)[.)][ \\t]+", value):
+        markers.append((5, match.start(), match.end()))
     markers.sort(key=lambda item: (item[1], item[2]))
     unique = []
     seen_positions = set()
