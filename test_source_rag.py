@@ -3176,6 +3176,51 @@ class SourceContextMatchQualityTests(unittest.TestCase):
         self.assertIn("لا تعتمد الإجابة أو الشرح المحفوظين كحقيقة نهائية", context)
         self.assertEqual(result["status"], "review_required")
 
+    def test_ihab_open_answer_with_correction_note_conflict_requires_review(self):
+        row = question(
+            "ihab_verbal",
+            id=7177,
+            question_text="أشقى الناس من خالف هواه ، وابتعد عن الشهوات",
+            options=[],
+            stored_answer="أشقى",
+            explanation="التصحيح : أسعد",
+            category="verbal",
+            subcategory="error_correction",
+            needs_image=False,
+        )
+
+        result = resolve_exact_source_answer(
+            "أشقى الناس من خالف هواه ، وابتعد عن الشهوات",
+            [row],
+        )
+
+        self.assertEqual(result["status"], "review_required")
+        self.assertEqual(result["record_ids"], [7177])
+
+    def test_ihab_multiple_choice_error_correction_remains_eligible(self):
+        row = question(
+            "ihab_verbal",
+            id=7178,
+            question_text="لا يكون ترويج الباطل إلا في الأزمنة والأمكنة المتشبعة بالعلم",
+            options=["ترويج", "المتشبعة"],
+            stored_answer="ب",
+            explanation="التصحيح : الخالية",
+            category="verbal",
+            subcategory="error_correction",
+            needs_image=False,
+        )
+        query = (
+            "لا يكون ترويج الباطل إلا في الأزمنة والأمكنة المتشبعة بالعلم\n"
+            "أ) ترويج\n"
+            "ب) المتشبعة"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "المتشبعة")
+
     def test_warning_text_alone_blocks_direct_source_answer(self):
         row = question(
             "ihab_verbal",
