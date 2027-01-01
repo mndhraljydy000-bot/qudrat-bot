@@ -240,6 +240,15 @@ def parse_analogy_pairs(text: str) -> List[Dict[str, str]]:
             )
             pair["option_label"] = label
         used_labels.add(label)
+
+    # Multi-column scans may be OCR-read spatially (for example B, A, D, C).
+    # Once labels are known, canonicalize the choices by their actual labels,
+    # not their left/right position in the photographed layout.
+    label_order = {label: index for index, label in enumerate(_LETTERS)}
+    pairs = pairs[:1] + sorted(
+        pairs[1:],
+        key=lambda pair: label_order.get(pair.get("option_label"), len(_LETTERS)),
+    )
     return pairs
 
 
