@@ -55,10 +55,10 @@ class QuestionRoutingTests(unittest.TestCase):
             "5.1K 10:38 PM"
         )
         page_scan = (
-            "١٢ صفحة : كتاب\\n"
-            "أ) قرية : مدينة\\n"
-            "ب) حديقة : زهور\\n"
-            "ج) انكسار : انعكاس\\n"
+            "١٢ صفحة : كتاب\n"
+            "أ) قرية : مدينة\n"
+            "ب) حديقة : زهور\n"
+            "ج) انكسار : انعكاس\n"
             "د) شجاعة : قوة"
         )
         for text in (poll_result, quiz_post, page_scan):
