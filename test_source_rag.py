@@ -5568,7 +5568,7 @@ class IhabNumberedParagraphScopeTests(unittest.TestCase):
         # Even with the correct passage text/highlight attached and no separate
         # explanation field, the exact saved key remains a supported answer.
         rows[0]["passage_text"] = (
-            "١. تعريف الواقع الافتراضي.\\n"
+            "١. تعريف الواقع الافتراضي.\n"
             "٢. محاكي الطيران نظام أرضي يستخدمه الطيارون الجدد ويحاكي ظروف الطيران."
         )
         rows[0]["passage_highlights"] = [
@@ -5891,10 +5891,10 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
             ),
         )
         query = (
-            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\\n"
-            "أ) يدرك طريقة عملها\\n"
-            "ب) يدرك عدم واقعيتها\\n"
-            "ج) غير واع بعدم واقعيتها\\n"
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\n"
+            "أ) يدرك طريقة عملها\n"
+            "ب) يدرك عدم واقعيتها\n"
+            "ج) غير واع بعدم واقعيتها\n"
             "د) غير مدرك لأبعاد جاذبيتها"
         )
         resolved = {
@@ -5932,10 +5932,10 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
             ],
         )
         query = (
-            "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:\\n"
-            "أ) الاستغناء عن الطيران\\n"
-            "ب) الاستغناء عن الطيارين\\n"
-            "ج) تكريس الطيران\\n"
+            "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:\n"
+            "أ) الاستغناء عن الطيران\n"
+            "ب) الاستغناء عن الطيارين\n"
+            "ج) تكريس الطيران\n"
             "د) تدريب الطيارين"
         )
         resolved = {
