@@ -2515,7 +2515,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual(resolved["section_number"], 17)
 
     def test_exact_lookup_matches_one_ihab_alternative_stem_with_full_option_guard(self):
-        from source_rag import _source_question_stems_match
+        from source_rag import _source_question_stems_match, build_source_context
 
         saved_stem = (
             "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
@@ -2571,6 +2571,19 @@ class FullCorpusExactLookupTests(unittest.TestCase):
                     "name": "التوحيدي والعالم الافتراضي",
                     "number": 76,
                 }],
+                "passages": [{
+                    "id": 139,
+                    "title": "قطعة التوحيدي",
+                    "passage_text": (
+                        "قطعة التوحيدي::\\n"
+                        "(١) فقرة أولى عن أبي حيان التوحيدي.\\n"
+                        "(٢) فقرة ثانية عن حياته.\\n"
+                        "(٣) فقرة ثالثة عن شخصيته.\\n"
+                        "(٤) فقرة رابعة عن إحراق الكتب."
+                    ),
+                    "source_page_id": 552,
+                    "display_order": 1,
+                }],
             },
         )
 
@@ -2579,6 +2592,11 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in exact], [4584])
         self.assertTrue(exact[0]["exact_stem_match"])
         self.assertTrue(exact[0]["exact_option_set_match"])
+        self.assertIsNone(exact[0].get("passage_text"))
+        self.assertIn("source_passage_context_warning", exact[0])
+        context = build_source_context(exact)
+        self.assertIn("ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق", context)
+        self.assertNotIn("إحراق الكتب", context)
         section = resolve_exact_verbal_section(query, exact)
         self.assertEqual(section["section_name"], "التوحيدي والعالم الافتراضي")
         self.assertEqual(section["section_number"], 76)
@@ -3153,10 +3171,102 @@ class SourceContextMatchQualityTests(unittest.TestCase):
         context = build_source_context([row])
         result = resolve_exact_source_answer(query, [row])
 
-        self.assertIn("غير محسومة بسبب تحذير المراجعة", context)
+        self.assertIn("تحذير مراجعة مرتبطًا بالسؤال", context)
         self.assertIn("الإجابة غير محسومة في المصدر", context)
         self.assertIn("لا تعتمد الإجابة أو الشرح المحفوظين كحقيقة نهائية", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر (غير محسومة بسبب تحذير المراجعة): ب", context)
+        self.assertNotIn("شرح محفوظ لكنه يحتاج مراجعة.", context)
         self.assertEqual(result["status"], "review_required")
+
+    def test_q6320_manual_answer_conflict_hides_saved_key_and_requires_review(self):
+        row = question(
+            "ihab_verbal",
+            id=6320,
+            question_text="الباقي عمليات تحدث للماء",
+            options=[
+                {"label": "أ", "text": "فوران"},
+                {"label": "ب", "text": "غليان"},
+                {"label": "ج", "text": "فيضان"},
+                {"label": "د", "text": "انصهار"},
+            ],
+            stored_answer="ج",
+            explanation=None,
+            needs_image=False,
+            incomplete=False,
+            source_review_needs_review=True,
+            source_review_warning=(
+                "تعارض غير محسوم: تقرير الصورة يحدد الخيار د (انصهار)، "
+                "بينما JSON الحالي يسجل ج. لم يتم تغيير الإجابة دون تأكيد."
+            ),
+        )
+        query = (
+            "الباقي عمليات تحدث للماء\n"
+            "أ) فوران\n"
+            "ب) غليان\n"
+            "ج) فيضان\n"
+            "د) انصهار"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+        context = build_source_context([row])
+
+        self.assertEqual(result["status"], "review_required")
+        self.assertEqual(result["record_ids"], [6320])
+        self.assertIn("تقرير الصورة يحدد الخيار د", context)
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: ج", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر (غير محسومة", context)
+
+    def test_ihab_open_answer_with_correction_note_conflict_requires_review(self):
+        from source_rag import build_source_context
+
+        row = question(
+            "ihab_verbal",
+            id=7177,
+            question_text="أشقى الناس من خالف هواه ، وابتعد عن الشهوات",
+            options=[],
+            stored_answer="أشقى",
+            explanation="التصحيح : أسعد",
+            category="verbal",
+            subcategory="error_correction",
+            needs_image=False,
+        )
+
+        result = resolve_exact_source_answer(
+            "أشقى الناس من خالف هواه ، وابتعد عن الشهوات",
+            [row],
+        )
+
+        self.assertEqual(result["status"], "review_required")
+        self.assertEqual(result["record_ids"], [7177])
+        self.assertTrue(row["source_review_needs_review"])
+        context = build_source_context([row])
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: أشقى", context)
+
+    def test_ihab_multiple_choice_error_correction_remains_eligible(self):
+        row = question(
+            "ihab_verbal",
+            id=7178,
+            question_text="لا يكون ترويج الباطل إلا في الأزمنة والأمكنة المتشبعة بالعلم",
+            options=["ترويج", "المتشبعة"],
+            stored_answer="ب",
+            explanation="التصحيح : الخالية",
+            category="verbal",
+            subcategory="error_correction",
+            needs_image=False,
+        )
+        query = (
+            "لا يكون ترويج الباطل إلا في الأزمنة والأمكنة المتشبعة بالعلم\n"
+            "أ) ترويج\n"
+            "ب) المتشبعة"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "المتشبعة")
 
     def test_warning_text_alone_blocks_direct_source_answer(self):
         row = question(
@@ -3521,7 +3631,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             )
 
         self.assertIs(result[0], row)
-        attach_referenced.assert_not_called()
+        attach_referenced.assert_called_once()
 
     def test_referenced_paragraph_attachment_uses_current_query_not_saved_alternatives(self):
         from source_rag import _attach_referenced_verbal_paragraphs
@@ -3585,6 +3695,87 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             )
 
         self.assertNotIn("related_passage_segments", row)
+
+    def test_mozambique_paragraph_recovers_from_adjacent_page_and_discards_wrong_current_passage(self):
+        from source_rag import (
+            _attach_missing_verbal_section_passages,
+            build_source_context,
+        )
+
+        row = question(
+            "ihab_verbal",
+            id=5701,
+            source_page_id=815,
+            scan_page=493,
+            section_id=440,
+            section_name="السحب وموزمبيق",
+            section_number=166,
+            question_text="يفهم من الفقرة (١) أن :",
+            options=[
+                "البحر يحد موزمبيق من الغرب",
+                "تنزانيا تحد موزمبيق من الجنوب",
+                "البحر يحد موزمبيق من الشرق",
+                "جنوب أفريقيا تحد موزمبيق من الشمال",
+            ],
+            stored_answer="البحر يحد موزمبيق من الشرق",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=292,
+            passage_title="مرض الأمعاء",
+            passage_text=(
+                "مرض الأمعاء يصيب الأطفال الذين يتناولون الحليب الصناعي "
+                "٣ أضعاف الأطفال الذين يتناولون حليب الأم."
+            ),
+            needs_image=False,
+        )
+        correct_adjacent_passage = {
+            "id": 291,
+            "passage_id": 291,
+            "source_code": "ihab_verbal",
+            "source_page_id": 814,
+            "scan_page": 492,
+            "section_id": 440,
+            "section_name": "السحب وموزمبيق",
+            "section_number": 166,
+            "passage_title": None,
+            "passage_text": (
+                "بعض السحب ينتشر أفقياً على صورة طبقات رقيقة.\n"
+                "١. موزمبيق بلد أفريقي تقع على امتداد الساحل الشرقي لأفريقيا، "
+                "بين تنزانيا في الشمال وجنوب أفريقيا في الجنوب، والمرتفعات تحدها "
+                "من الغرب."
+            ),
+            "passage_match_score": 0.8,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+        query = (
+            "يفهم من الفقرة (١) أن :\n"
+            "أ) البحر يحد موزمبيق من الغرب\n"
+            "ب) تنزانيا تحد موزمبيق من الجنوب\n"
+            "ج) البحر يحد موزمبيق من الشرق\n"
+            "د) جنوب أفريقيا تحد موزمبيق من الشمال"
+        )
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[correct_adjacent_passage],
+        ):
+            result = _attach_missing_verbal_section_passages(
+                object(), query, [row], 8
+            )
+
+        self.assertIs(result[0], row)
+        self.assertIsNone(row.get("passage_text"))
+        self.assertNotIn("passage_id", row)
+        self.assertNotIn("passage_title", row)
+        self.assertEqual(len(row["related_passage_segments"]), 1)
+        self.assertEqual(row["related_passage_segments"][0]["scan_page"], 492)
+        self.assertIn("موزمبيق", row["related_passage_segments"][0]["passage_text"])
+        self.assertNotIn("source_passage_context_warning", row)
+
+        context = build_source_context([row])
+        self.assertIn("موزمبيق", context)
+        self.assertNotIn("مرض الأمعاء", context)
+
 
     def test_page_wide_aggregate_passage_is_scoped_to_each_reading_question(self):
         from source_rag import _attach_verbal_page_passages
@@ -4141,7 +4332,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             question_text="يفهم من الفقرة (2) أن عدد الضحايا يرتبط:",
             category="verbal",
             subcategory="reading_comprehension",
-            passage_text="(2) زلزال كمتشكة لم يسفر عن خسائر في الأرواح.",
+            passage_text="(2) يرتبط عدد الضحايا بنوع المكان الذي وقع فيه الزلزال.",
             needs_image=False,
         )
         with patch("source_rag.search_verbal_passage_sections") as search:
@@ -4150,6 +4341,81 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             )
         search.assert_not_called()
         self.assertNotIn("related_passage_segments", row)
+
+    def test_japan_paragraph_recovers_unique_unumbered_section_piece(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        query = (
+            "تتكلم الفقرة ( ٣ ) عن / ماذا نستفيد من الفقرة ( ٣ ) :\n"
+            "أ) الناحية الاقتصادية أكثر أهمية من الناحية النظامية\n"
+            "ب) الناحية الاقتصادية أقل أهمية من الناحية النظامية\n"
+            "ج) الاقتصاد أهم عامل للانتقال\n"
+            "د) الثقافة في اليابان هي سبب عدم انتقال الناس لها"
+        )
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            source_page_id=343,
+            scan_page=21,
+            section_id=269,
+            section_name="ثقافة اليابان والفراغ",
+            section_number=6,
+            question_text="تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :",
+            options=[
+                "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+                "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+                "الاقتصاد أهم عامل للانتقال",
+                "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            ],
+            stored_answer="الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_text=(
+                "قطعة الأكسجين:\n"
+                "الأكسجين أكثر العناصر وفرة في الطبيعة، وهو غاز عديم اللون والطعم والرائحة."
+            ),
+            needs_image=False,
+        )
+        adjacent_aggregate = {
+            "id": 11,
+            "passage_id": 11,
+            "source_code": "ihab_verbal",
+            "source_page_id": 342,
+            "scan_page": 20,
+            "section_id": 269,
+            "section_name": "ثقافة اليابان والفراغ",
+            "section_number": 6,
+            "passage_text": (
+                "قطعة الفراغ:\n"
+                "ما من شيء أثقل على الإنسان من الوقت الذي يقضيه بدون فعل شيء.\n\n"
+                "قطعة إيطاليا واليابان:\n"
+                "تقوم الدول المتقدمة خاصة أمريكا بجذب المفكرين والعلماء من الدول النامية "
+                "وتوفير سبل الراحة والإمكانيات. العوامل الاقتصادية تجعل الناس ينتقلون، "
+                "إلا أن إيطاليا لم تستطع تحقيق ذلك بسبب مشاكل نظامية وقوانين صارمة. "
+                "العادات في اليابان غريبة، وكان العامل الثقافي في اليابان الأكبر تأثيراً "
+                "على العلماء؛ إذ يتجنبون الانتقال والعمل فيها بسبب اختلاف الثقافات."
+            ),
+            "passage_match_score": 1.0,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+
+        with patch("source_rag.search_verbal_passage_sections", return_value=[]), patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[adjacent_aggregate],
+        ):
+            _attach_missing_verbal_section_passages(
+                object(), query, [row], 8
+            )
+
+        self.assertIsNone(row.get("passage_text"))
+        self.assertEqual(len(row.get("related_passage_segments") or []), 1)
+        attached = row["related_passage_segments"][0]
+        self.assertEqual(attached["scan_page"], 20)
+        self.assertIn("قطعة إيطاليا واليابان", attached["passage_text"])
+        self.assertIn("العامل الثقافي في اليابان", attached["passage_text"])
+        self.assertNotIn("قطعة الفراغ", attached["passage_text"])
+        self.assertNotIn("قطعة الأكسجين", str(row.get("related_passage_segments")))
+
 
     def test_single_missing_paragraph_attaches_unique_same_section_aggregate_piece(self):
         from source_rag import _attach_missing_verbal_section_passages
@@ -4220,6 +4486,13 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertIn("٨٦٪", attached["passage_text"])
         self.assertNotIn("قطعة الحج", attached["passage_text"])
         self.assertNotIn("المواليد والوفيات", attached["passage_text"])
+        self.assertIn("النسبة الباقية للسدود الطبيعية", attached["passage_text"])
+
+        resolved = resolve_exact_source_answer(query, [row])
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "٠,٥ ٪")
+        self.assertIn("الإجابة الصحيحة: أ) ٠,٥ ٪", format_exact_source_answer(resolved))
 
     def test_single_missing_paragraph_fails_closed_when_adjacent_aggregate_match_is_tied(self):
         from source_rag import _attach_missing_verbal_section_passages
@@ -4267,42 +4540,55 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertNotIn("related_passage_segments", row)
 
-    def test_exact_option_match_selects_unique_relevant_adjacent_reading_passage(self):
-        from source_rag import _attach_unlinked_reading_passage_overrides, build_source_context
+    def test_exact_saved_q5732_options_select_bluetooth_adjacent_botox_passage(self):
+        from source_rag import (
+            _attach_unlinked_reading_passage_overrides,
+            build_source_context,
+            can_apply_exact_verbal_source_answer,
+            resolve_exact_source_answer,
+        )
 
+        saved_option = (
+            "بوتوكس التجميل يقلل من التجاعيد "
+            "(البوتكس التجميلي يستخدم في علاج التجاعيد "
+            "(البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)"
+        )
         query = (
-            "يفهم من النص أن :\\n"
-            "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\\n"
-            "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\\n"
-            "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\\n"
-            "د) بوتوكس التجميل يقلل من التجاعيد"
+            "يفهم من النص أن :\n"
+            "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\n"
+            "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\n"
+            "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\n"
+            f"د) {saved_option}"
         )
         row = {
             "id": 5732,
             "source_code": "ihab_verbal",
+            "category": "verbal",
+            "subcategory": "reading_comprehension",
             "source_page_id": 824,
             "scan_page": 502,
             "section_id": 432,
-            "section_name": "قسم اللفظي",
+            "section_name": "القمر الصناعي والبوتوكس",
             "section_number": 169,
-            "subcategory": "reading_comprehension",
             "question_text": "١١. أي الآتي صحيح وفقا للنص ؟ / /يفهم من النص أن :",
             "options": [
                 "البوتوكس التجميلي أقدم من البوتوكس العلاجي",
                 "البوتوكس العلاجي أقدم من البوتوكس التجميلي",
                 "البوتوكس العادي لا يستخدم إلا في علاج العين",
-                "بوتوكس التجميل يقلل من التجاعيد",
+                saved_option,
             ],
-            "stored_answer": "د",
+            "stored_answer": saved_option,
             "passage_id": None,
             "passage_text": (
-                "القمر الصناعي هو جهاز يدور حول الأرض، وتعمل المحطة الفضائية "
-                "على استقبال رواد الفضاء وإجراء التجارب العلمية."
+                "القمر الصناعي ::\n"
+                "المحطة الفضائية عبارة عن قمر اصطناعي ضخم يدور حول الأرض مدة طويلة."
             ),
             "passage_title": None,
             "exact_stem_match": True,
             "exact_option_set_match": True,
             "incomplete": False,
+            "needs_image": False,
+            "explanation": None,
         }
         nearby = [{
             "id": 297,
@@ -4311,13 +4597,20 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "source_page_id": 823,
             "scan_page": 501,
             "section_id": 432,
-            "section_name": "قسم اللفظي",
+            "section_name": "القمر الصناعي والبوتوكس",
             "section_number": 169,
             "passage_title": "قطعة البوتكس ( نص مشابه )",
             "passage_text": (
-                "البوتوكس مادة تستخلص من بكتيريا، وتنقسم إلى البوتوكس العلاجي "
-                "والبوتوكس التجميلي. ويساعد البوتوكس التجميلي في شد تجاعيد الوجه "
-                "وتقليل ظهور التجاعيد حول العين."
+                "البوتوكس هي مادة مستخلصة من بكتيريا مطثية وشيقية، وتستخدم في "
+                "الاستخدامات الطبية وتنقسم الى قسمين، البوتوكس العلاجي، والبوتوكس "
+                "التجميلي. وكانت بداية استخدام البوتوكس في عام ١٩٧٣ حيث تم استخدامه "
+                "في معالجة تقلص العضلات وانقباض الأجفان، ومن أبرز المعضلات التي حلها "
+                "البوتوكس العلاجي علاج كسل العين: وهو مرض لا يمكن للشخص المصاب به "
+                "التحكم في الجفن.\n"
+                "البوتوكس التجميلي يساعد في شد تجاعيد الوجه ورفعها وقلة ظهور التجاعيد "
+                "فيها ويساعد البوتوكس في علاج التجاعيد والتشنجات الحادثة في البشرة. "
+                "ويتم حقن إبر البوتوكس في جلسات من ١٠ إلى ١٥ دقيقة وتصبح نتيجة حقن "
+                "البوتوكس واضحة بعد حوالي من ٣ إلى ١٠ أيام من إجراء الحقن."
             ),
         }, {
             "id": 298,
@@ -4326,7 +4619,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "source_page_id": 824,
             "scan_page": 502,
             "section_id": 432,
-            "section_name": "قسم اللفظي",
+            "section_name": "القمر الصناعي والبوتوكس",
             "section_number": 169,
             "passage_title": None,
             "passage_text": row["passage_text"],
@@ -4343,6 +4636,15 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
         self.assertEqual(override["passage_id"], 297)
         self.assertEqual(override["scan_page"], 501)
         self.assertIn("البوتوكس التجميلي", override["passage_text"])
+
+        resolved = resolve_exact_source_answer(query, [row])
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "د")
+        self.assertEqual(resolved["option_text"], saved_option)
+        self.assertTrue(
+            can_apply_exact_verbal_source_answer(query, resolved, [row])
+        )
+
         context = build_source_context([row])
         self.assertIn("قطعة البوتكس", context)
         self.assertIn("البوتوكس التجميلي", context)
@@ -4664,7 +4966,9 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertNotIn("source_page_notes", attached)
 
-    def test_reading_comprehension_without_saved_explanation_uses_passage_context(self):
+    def test_exact_reading_comprehension_key_is_supported_while_passage_reaches_gemini(self):
+        from source_rag import build_source_context
+
         stem = "ما الفكرة التي يؤكدها النص؟"
         row = question(
             "ihab_verbal",
@@ -4688,7 +4992,11 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "د) الإهمال"
         )
 
-        self.assertIsNone(resolve_exact_source_answer(query, [row]))
+        resolved = resolve_exact_source_answer(query, [row])
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "الرفق")
+        self.assertIn("يمكن تنمية الرفق بالتدريب", build_source_context([row]))
 
 
     def test_raw_question_needs_review_blocks_direct_answer_without_note_text(self):
@@ -5239,17 +5547,22 @@ class IhabNumberedParagraphScopeTests(unittest.TestCase):
             "١. فقرة أولى لا ينبغي إرسالها.\n"
             "٢. فقرة ثانية مطلوبة تتحدث عن محاكي الطيران وتدريب الطيارين.\n"
             "٣. فقرة ثالثة لا ينبغي إرسالها.\n"
-            "(٤) فقرة رابعة."
+            "(٤) فقرة رابعة.\n"
+            "هـ. فقرة خامسة عن الزلازل."
         )
         self.assertEqual(
             [number for number, _, _ in _numbered_paragraph_markers(text)],
-            [1, 2, 3, 4],
+            [1, 2, 3, 4, 5],
         )
         excerpt = _extract_numbered_paragraph_excerpt(text, 2)
         self.assertIsNotNone(excerpt)
         self.assertIn("فقرة ثانية مطلوبة", excerpt)
         self.assertNotIn("فقرة أولى", excerpt)
         self.assertNotIn("فقرة ثالثة", excerpt)
+        fifth_excerpt = _extract_numbered_paragraph_excerpt(text, 5)
+        self.assertIsNotNone(fifth_excerpt)
+        self.assertIn("فقرة خامسة عن الزلازل", fifth_excerpt)
+        self.assertNotIn("فقرة رابعة", fifth_excerpt)
 
     def test_ihab_question_4224_saved_number_prefix_matches_incoming_stem(self):
         from source_rag import (
@@ -5321,6 +5634,21 @@ class IhabNumberedParagraphScopeTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], [4224])
         self.assertTrue(rows[0]["exact_stem_match"])
         self.assertTrue(rows[0]["exact_option_set_match"])
+
+        # Even with the correct passage text/highlight attached and no separate
+        # explanation field, the exact saved key remains a supported answer.
+        rows[0]["passage_text"] = (
+            "١. تعريف الواقع الافتراضي.\n"
+            "٢. محاكي الطيران نظام أرضي يستخدمه الطيارون الجدد ويحاكي ظروف الطيران."
+        )
+        rows[0]["passage_highlights"] = [
+            "٢. محاكي الطيران نظام أرضي يستخدمه الطيارون الجدد ويحاكي ظروف الطيران."
+        ]
+        resolved = resolve_exact_source_answer(incoming, rows)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["record_ids"], [4224])
+        self.assertEqual(resolved["label"], "د")
+        self.assertEqual(resolved["option_text"], "تدريب الطيارين")
 
     def test_ihab_question_4224_sends_only_requested_paragraph_two(self):
         from source_rag import (
@@ -5431,6 +5759,7 @@ class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
     def test_page_597_duplicate_block_preserves_review_flag_and_highlights(self):
         from source_rag import (
             _attach_verbal_source_metadata,
+            build_source_context,
             resolve_exact_source_answer,
         )
 
@@ -5518,6 +5847,14 @@ class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
         )
         result = resolve_exact_source_answer(query, [attached])
         self.assertEqual(result["status"], "review_required")
+        context = build_source_context([attached])
+        self.assertIn("أجزاء مفقودة", context)
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: أ", context)
+        context = build_source_context([attached])
+        self.assertIn("أجزاء مفقودة", context)
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: أ", context)
 
 class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
     def _source_row(self, **extra):
@@ -5604,3 +5941,420 @@ class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
         result = resolve_exact_source_answer(query, [row])
 
         self.assertIsNone(result)
+
+
+
+class IhabParagraphProvenanceGuardTests(unittest.TestCase):
+    def test_unresolved_q4584_context_omits_saved_key_explanation_and_wrong_passages(self):
+        from source_rag import build_source_context
+
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان:",
+            options=[
+                "يدرك طريقة عملها",
+                "يدرك عدم واقعيتها",
+                "غير واع بعدم واقعيتها",
+                "غير مدرك لأبعاد جاذبيتها",
+            ],
+            stored_answer="ج",
+            explanation="شرح خاص بالقطعة القديمة لا يجوز استعماله.",
+            passage_text="(٤) تتحدث هذه الفقرة عن إحراق الكتب في بيت التوحيدي.",
+            passage_title="قطعة التوحيدي",
+            passage_highlights=["جملة مظللة من القطعة الخاطئة"],
+            source_passage_notes=["ملاحظة خاصة بالقطعة القديمة"],
+            related_passage_segments=[
+                {
+                    "paragraph_number": 4,
+                    "passage_text": "(٤) فقرة بديلة غير مؤكدة عن إحراق الكتب.",
+                    "scan_page": 230,
+                }
+            ],
+            source_passage_context_warning=(
+                "ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق؛ لا تستخدم المقطع المرتبط."
+            ),
+            needs_image=False,
+            incomplete=False,
+        )
+
+        context = build_source_context([row])
+
+        self.assertIn("ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق", context)
+        self.assertIn("لا تستخدم المفتاح أو الشرح", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: ج", context)
+        self.assertNotIn("شرح خاص بالقطعة القديمة", context)
+        self.assertNotIn("إحراق الكتب", context)
+        self.assertNotIn("جملة مظللة من القطعة الخاطئة", context)
+        self.assertNotIn("ملاحظة خاصة بالقطعة القديمة", context)
+        self.assertNotIn("فقرة بديلة غير مؤكدة", context)
+
+    def test_unresolved_q4584_paragraph_blocks_exact_key_from_context_and_guard(self):
+        from source_rag import can_apply_exact_verbal_source_answer
+
+        stem = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+            "// وفقاً لما جاء في الفقرة (٥) العالم الافتراضي والمحاكاة يعملان بطريقة تجعل الشخص :"
+        )
+        options = [
+            "يدرك طريقة عملها",
+            "يدرك عدم واقعيتها",
+            "غير واع بعدم واقعيتها",
+            "غير مدرك لأبعاد جاذبيتها",
+        ]
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=stem,
+            options=options,
+            source_passage_context_warning=(
+                "ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق؛ لا تعتمد المقطع المرتبط."
+            ),
+        )
+        query = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\n"
+            "أ) يدرك طريقة عملها\n"
+            "ب) يدرك عدم واقعيتها\n"
+            "ج) غير واع بعدم واقعيتها\n"
+            "د) غير مدرك لأبعاد جاذبيتها"
+        )
+        resolved = {
+            "status": "supported",
+            "label": "ج",
+            "option_text": "غير واع بعدم واقعيتها",
+        }
+
+        self.assertFalse(
+            can_apply_exact_verbal_source_answer(query, resolved, [row])
+        )
+
+    def test_resolved_q4224_paragraph_allows_exact_saved_key_guard(self):
+        from source_rag import can_apply_exact_verbal_source_answer
+
+        row = question(
+            "ihab_verbal",
+            id=4224,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="١٣. يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:",
+            options=[
+                "الاستغناء عن الطيران",
+                "الاستغناء عن الطيارين",
+                "تكريس الطيران",
+                "تدريب الطيارين",
+            ],
+            passage_text=None,
+            related_passage_segments=[
+                {
+                    "paragraph_number": 2,
+                    "passage_text": "(٢) محاكي الطيران يستخدمه الطيارون الجدد.",
+                    "scan_page": 148,
+                }
+            ],
+        )
+        query = (
+            "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:\n"
+            "أ) الاستغناء عن الطيران\n"
+            "ب) الاستغناء عن الطيارين\n"
+            "ج) تكريس الطيران\n"
+            "د) تدريب الطيارين"
+        )
+        resolved = {
+            "status": "supported",
+            "label": "د",
+            "option_text": "تدريب الطيارين",
+        }
+
+        self.assertTrue(
+            can_apply_exact_verbal_source_answer(query, resolved, [row])
+        )
+
+    def test_matching_similar_search_row_with_unresolved_paragraph_still_triggers_guard(self):
+        from source_rag import has_unresolved_verbal_paragraph_context
+
+        stem = "تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :"
+        options = [
+            "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+            "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+            "الاقتصاد أهم عامل للانتقال",
+            "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+        ]
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            source_page_id=343,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=stem,
+            options=options,
+            source_passage_context_warning="تعذر استرجاع الفقرة المطلوبة رقم ٣ من مصدر إيهاب.",
+            exact_stem_match=False,
+            exact_option_set_match=False,
+        )
+        query = (
+            "تتكلم الفقرة (٣) عن :\n"
+            "أ) الناحية الاقتصادية أكثر أهمية من الناحية النظامية\n"
+            "ب) الناحية الاقتصادية أقل أهمية من الناحية النظامية\n"
+            "ج) الاقتصاد أهم عامل للانتقال\n"
+            "د) الثقافة في اليابان هي سبب عدم انتقال الناس لها"
+        )
+
+        self.assertTrue(has_unresolved_verbal_paragraph_context(query, [row]))
+
+    def test_unrelated_question_using_same_paragraph_number_does_not_trigger_guard(self):
+        from source_rag import has_unresolved_verbal_paragraph_context
+
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :",
+            options=[
+                "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+                "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+                "الاقتصاد أهم عامل للانتقال",
+                "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            ],
+            source_passage_context_warning="تعذر استرجاع الفقرة المطلوبة رقم ٣ من مصدر إيهاب.",
+        )
+        unrelated_query = (
+            "يفهم من الفقرة (٣) عن إدارة المدن :\n"
+            "أ) توفير الخدمات\nب) زيادة الضرائب\nج) خفض السكان\nد) توسيع الطرق"
+        )
+
+        self.assertFalse(
+            has_unresolved_verbal_paragraph_context(unrelated_query, [row])
+        )
+
+    def test_matching_stem_with_different_complete_options_does_not_trigger_guard(self):
+        from source_rag import has_unresolved_verbal_paragraph_context
+
+        row = question(
+            "ihab_verbal",
+            id=3672,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="تتكلم الفقرة ( ٣ ) عن // ماذا نستفيد من الفقرة ( ٣ ) :",
+            options=[
+                "الناحية الاقتصادية أكثر أهمية من الناحية النظامية",
+                "الناحية الاقتصادية أقل أهمية من الناحية النظامية",
+                "الاقتصاد أهم عامل للانتقال",
+                "الثقافة في اليابان هي سبب عدم انتقال الناس لها",
+            ],
+            source_passage_context_warning="تعذر استرجاع الفقرة المطلوبة رقم ٣ من مصدر إيهاب.",
+        )
+        changed_options = (
+            "تتكلم الفقرة (٣) عن :\n"
+            "أ) الاقتصاد الزراعي\nب) السياحة\nج) الصناعة\nد) التجارة"
+        )
+
+        self.assertFalse(
+            has_unresolved_verbal_paragraph_context(changed_options, [row])
+        )
+
+    def test_q3740_alternative_stem_maps_the_saved_half_percent_key(self):
+        row = question(
+            "ihab_verbal",
+            id=3740,
+            source_page_id=361,
+            scan_page=39,
+            section_id=274,
+            section_name="الحج والمواليد",
+            section_number=11,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=(
+                "كم نسبة الأراضي المروية من مياه السدود ؟ "
+                "// وفقا لما ورد في الفقرة (٣) كم نسبة المياه التي توفرها السدود ؟"
+            ),
+            options=["٠,٥ ٪", "١ ٪", "٢ ٪", "٢,٥ ٪"],
+            stored_answer="٠,٥ ٪",
+            passage_text=None,
+            passage_highlights=[],
+            explanation=None,
+            incomplete=False,
+            needs_image=False,
+        )
+        query = (
+            "وفقا لما ورد في الفقرة (٣) كم نسبة المياه التي توفرها السدود ؟\n"
+            "أ) ٠,٥ ٪\nب) ١ ٪\nج) ٢ ٪\nد) ٢,٥ ٪"
+        )
+
+        resolved = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "٠,٥ ٪")
+
+
+
+
+    def test_same_number_wrong_topic_current_paragraph_triggers_section_recovery(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            source_page_id=552,
+            scan_page=230,
+            section_id=339,
+            section_name="التوحيدي والعالم الافتراضي",
+            section_number=76,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=(
+                "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+                "// وفقاً لما جاء في الفقرة (٥) العالم الافتراضي والمحاكاة يعملان بطريقة تجعل الشخص :"
+            ),
+            options=[
+                "يدرك طريقة عملها",
+                "يدرك عدم واقعيتها",
+                "غير واع بعدم واقعيتها",
+                "غير مدرك لأبعاد جاذبيتها",
+            ],
+            passage_text=(
+                "قطعة التوحيدي\n"
+                "(٤) تتحدث هذه الفقرة عن إحراق الكتب في بيت التوحيدي."
+            ),
+            passage_title="قطعة التوحيدي",
+            needs_image=False,
+        )
+        query = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\n"
+            "أ) يدرك طريقة عملها"
+        )
+        correct_adjacent = {
+            "id": 138,
+            "passage_id": 138,
+            "source_code": "ihab_verbal",
+            "source_page_id": 551,
+            "scan_page": 229,
+            "section_id": 339,
+            "section_name": "التوحيدي والعالم الافتراضي",
+            "section_number": 76,
+            "passage_title": "قطعة العالم الافتراضي",
+            "passage_text": (
+                "قطعة العالم الافتراضي\n"
+                "(٤) يعمل العالم الافتراضي والمحاكاة بطريقة تجعل الإنسان غير واع بعدم واقعيتها."
+            ),
+            "passage_match_score": 1.0,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+
+        from source_rag import (
+            _extract_numbered_paragraph_excerpt,
+            _verbal_group_key,
+            _verbal_paragraph_matches_question,
+        )
+        candidate_excerpt = _extract_numbered_paragraph_excerpt(
+            correct_adjacent["passage_text"],
+            4,
+        )
+        self.assertIsNotNone(candidate_excerpt)
+        self.assertTrue(_verbal_paragraph_matches_question(query, row, candidate_excerpt))
+        self.assertEqual(_verbal_group_key(row), _verbal_group_key(correct_adjacent))
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[correct_adjacent],
+        ) as section_search, patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[],
+        ):
+            _attach_missing_verbal_section_passages(object(), query, [row], 8)
+
+        section_search.assert_called_once()
+        self.assertIsNone(row.get("passage_text"))
+        self.assertEqual(len(row.get("related_passage_segments") or []), 1)
+        self.assertEqual(row["related_passage_segments"][0]["scan_page"], 229)
+        self.assertIn("العالم الافتراضي", row["related_passage_segments"][0]["passage_text"])
+        self.assertNotIn("إحراق الكتب", str(row.get("related_passage_segments")))
+        self.assertNotIn("source_passage_context_warning", row)
+
+
+class IhabKnownRecordExactResolutionTests(unittest.TestCase):
+    def test_q6483_full_stem_and_four_options_resolve_saved_b_answer(self):
+        row = question(
+            "ihab_verbal",
+            id=6483,
+            source_page_id=976,
+            scan_page=651,
+            question_text=(
+                "من خَلَصَتْ ........... أمن (أمنت) ........."
+                "// من خَلَصَتْ ...... أمن ......"
+            ),
+            options=[
+                {"label": "أ", "text": "صحبته - إحسانه (صداقته - إحسانه)"},
+                {"label": "ب", "text": "مودته - جانبه ١٠٠٪"},
+                {"label": "ج", "text": "حاجته - شره"},
+                {"label": "د", "text": "عداونه - ظلمه ١٠٠٪"},
+            ],
+            stored_answer="ب",
+            category="verbal",
+            subcategory="analogy",
+            needs_image=False,
+            incomplete=False,
+        )
+        query = (
+            "من خَلَصَتْ ........... أمن (أمنت) .........\n"
+            "أ) صحبته - إحسانه (صداقته - إحسانه)\n"
+            "ب) مودته - جانبه ١٠٠٪\n"
+            "ج) حاجته - شره\n"
+            "د) عداونه - ظلمه ١٠٠٪"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["record_ids"], [6483])
+        self.assertEqual(result["label"], "ب")
+        self.assertEqual(result["option_text"], "مودته - جانبه ١٠٠٪")
+
+    def test_q6885_two_saved_choices_and_passage_resolve_saved_a_answer(self):
+        row = question(
+            "ihab_verbal",
+            id=6885,
+            source_page_id=1066,
+            scan_page=741,
+            passage_id=445,
+            question_text=(
+                "حسب النص فإن الكتابة في المواضيع المطروقة:"
+                "//للذين يكتبون في المواضيع المعروفة تكون كتابتهم:"
+            ),
+            options=[
+                {"label": "أ", "text": "يسيرة"},
+                {"label": "ب", "text": "متعبة (شاقة وعسيرة) (مشقة وعسيرة)"},
+            ],
+            stored_answer="أ",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_title="قطعة الإنصاف",
+            passage_text=(
+                "يُعد كتاب «الإنصاف» للمرداوي من الكتب التي سلك مؤلفها فيها "
+                "مسلكًا لم يسبق إليه؛ إذ إن سلوك طريق لم يسبق للمرء أن سلكه قبله "
+                "يكون شاقًا ومتعبًا، وإن كان ممتعًا وشيقًا؛ لأنه يفتقر إلى من يهديه "
+                "إلى معالم الطريق ويعينه على تجاوز صعوباته. أما من يسلك الطرق "
+                "المطروقة، ويؤلف كتابًا قد سبقه غيره إلى مثله، فإنه يجد الأمر أيسر "
+                "وأقل مشقة، ويستفيد من تجارب من سبقوه وما مهدوه له من سبيل."
+            ),
+            needs_image=False,
+            incomplete=False,
+        )
+        query = (
+            "حسب النص فإن الكتابة في المواضيع المطروقة:\n"
+            "أ) يسيرة\n"
+            "ب) متعبة (شاقة وعسيرة) (مشقة وعسيرة)"
+        )
+
+        result = resolve_exact_source_answer(query, [row])
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["record_ids"], [6885])
+        self.assertEqual(result["label"], "أ")
+        self.assertEqual(result["option_text"], "يسيرة")
+        self.assertIn("الأمر أيسر وأقل مشقة", build_source_context([row]))

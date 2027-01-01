@@ -45,6 +45,8 @@ from source_rag import (
     search_exact_source_questions,
     resolve_exact_source_answer,
     resolve_exact_verbal_section,
+    has_unresolved_verbal_paragraph_context,
+    can_apply_exact_verbal_source_answer,
     format_exact_source_answer,
     guard_exact_source_answer_consistency,
     search_source_knowledge,
@@ -945,6 +947,10 @@ def answer_multiple_photo_questions(
                 block_text,
                 resolver_rows if is_verbal_question else exact_source_rows,
             )
+            unresolved_verbal_paragraph_context = has_unresolved_verbal_paragraph_context(
+                block_text,
+                resolver_rows,
+            )
             print(
                 f"Photo request [{photo_trace_id}] independent question {number}: "
                 f"category={question_kind.get('category')}, "
@@ -970,9 +976,12 @@ def answer_multiple_photo_questions(
             else:
                 exact_source_answer_context = (
                     format_exact_source_answer(exact_source_answer)
-                    if exact_source_answer
-                    and exact_source_answer.get("status") == "supported"
-                    and is_verbal_question
+                    if is_verbal_question
+                    and can_apply_exact_verbal_source_answer(
+                        block_text,
+                        exact_source_answer,
+                        resolver_rows,
+                    )
                     else None
                 )
                 exact_ids = {
@@ -1033,6 +1042,14 @@ def answer_multiple_photo_questions(
                     "استفد من بيانات المصدر المطابقة للتحقق، لكن استنتج العلاقة وفسّرها بدل نسخ "
                     "الإجابة دون شرح. لا تخمّن خيارًا غير مقروء."
                 )
+                if unresolved_verbal_paragraph_context:
+                    student_prompt += (
+                        "\n\nتحذير مصدر مهم: تعذر التحقق من أن الفقرة المرقمة المرتبطة "
+                        "بسجل المصدر تخص موضوع هذا السؤال. لا تستخدم مفتاح الإجابة أو أي "
+                        "قطعة مرتبطة بهذا السجل. اعتمد على الفقرة الظاهرة في الصورة الأصلية "
+                        "فقط إذا كانت موجودة وواضحة فعلًا؛ وإذا لم تظهر الفقرة المطلوبة كاملة "
+                        "أو تعذر قراءتها، فاذكر أن الدليل غير كافٍ ولا تخمّن."
+                    )
                 response_text = ask_gemini(
                     student_prompt,
                     similar_questions=source_context_rows,
@@ -1050,8 +1067,11 @@ def answer_multiple_photo_questions(
 
                 if (
                     is_verbal_question
-                    and exact_source_answer
-                    and exact_source_answer.get("status") == "supported"
+                    and can_apply_exact_verbal_source_answer(
+                        block_text,
+                        exact_source_answer,
+                        resolver_rows,
+                    )
                 ):
                     guarded_response = guard_exact_source_answer_consistency(
                         response_text,
@@ -1851,6 +1871,29 @@ def handle_text(message):
             search_text,
             resolver_rows if is_verbal_question else exact_source_rows,
         )
+        unresolved_verbal_paragraph_context = has_unresolved_verbal_paragraph_context(
+            search_text,
+            resolver_rows,
+        )
+        if (
+            unresolved_verbal_paragraph_context
+            and not (
+                exact_source_answer
+                and exact_source_answer.get("status") in {"conflict", "review_required"}
+            )
+        ):
+            print(
+                "Text verbal paragraph context guard: "
+                f"ids={[row.get('id') for row in resolver_rows if row.get('source_passage_context_warning')]}; "
+                "status=unverified_paragraph_provenance, action=abstain."
+            )
+            reply_safely(
+                message,
+                "لم أتمكن من التحقق من أن الفقرة المطلوبة مرتبطة بهذا السؤال في المصدر؛ "
+                "رقم الفقرة وحده لا يكفي للحسم. لن أخمّن الإجابة. أرسل صورة واضحة تشمل "
+                "الفقرة المذكورة مع السؤال حتى أتحقق منها.",
+            )
+            return
         if should_use_exact_source_key_without_invented_reason(
             question_kind,
             search_text,
@@ -1891,8 +1934,12 @@ def handle_text(message):
             return
         exact_source_answer_context = (
             format_exact_source_answer(exact_source_answer)
-            if exact_source_answer and exact_source_answer.get("status") == "supported"
-            and is_verbal_question
+            if is_verbal_question
+            and can_apply_exact_verbal_source_answer(
+                search_text,
+                exact_source_answer,
+                resolver_rows,
+            )
             else None
         )
         # Keep the old database-only shortcut for quantitative answers unchanged.
@@ -1962,9 +2009,10 @@ def handle_text(message):
             exact_source_answer_context=exact_source_answer_context,
         )
         if is_verbal_question:
-            if (
-                exact_source_answer
-                and exact_source_answer.get("status") == "supported"
+            if can_apply_exact_verbal_source_answer(
+                search_text,
+                exact_source_answer,
+                resolver_rows,
             ):
                 guarded_response = guard_exact_source_answer_consistency(
                     response_text,
