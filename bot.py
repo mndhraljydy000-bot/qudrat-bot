@@ -45,6 +45,7 @@ from source_rag import (
     search_exact_source_questions,
     resolve_exact_source_answer,
     resolve_exact_verbal_section,
+    has_unresolved_verbal_paragraph_context,
     format_exact_source_answer,
     guard_exact_source_answer_consistency,
     search_source_knowledge,
@@ -945,14 +946,9 @@ def answer_multiple_photo_questions(
                 block_text,
                 resolver_rows if is_verbal_question else exact_source_rows,
             )
-            unresolved_verbal_paragraph_context = any(
-                isinstance(row, dict)
-                and row.get("source_code") == "ihab_verbal"
-                and row.get("subcategory") == "reading_comprehension"
-                and row.get("exact_stem_match") is True
-                and row.get("exact_option_set_match") is True
-                and bool(str(row.get("source_passage_context_warning") or "").strip())
-                for row in exact_source_rows
+            unresolved_verbal_paragraph_context = has_unresolved_verbal_paragraph_context(
+                block_text,
+                resolver_rows,
             )
             print(
                 f"Photo request [{photo_trace_id}] independent question {number}: "
@@ -1870,14 +1866,9 @@ def handle_text(message):
             search_text,
             resolver_rows if is_verbal_question else exact_source_rows,
         )
-        unresolved_verbal_paragraph_context = any(
-            isinstance(row, dict)
-            and row.get("source_code") == "ihab_verbal"
-            and row.get("subcategory") == "reading_comprehension"
-            and row.get("exact_stem_match") is True
-            and row.get("exact_option_set_match") is True
-            and bool(str(row.get("source_passage_context_warning") or "").strip())
-            for row in resolver_rows
+        unresolved_verbal_paragraph_context = has_unresolved_verbal_paragraph_context(
+            search_text,
+            resolver_rows,
         )
         if (
             unresolved_verbal_paragraph_context
