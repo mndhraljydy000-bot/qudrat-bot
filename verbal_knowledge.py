@@ -78,6 +78,9 @@ def _clean_poll_noise_lines(text: Any) -> List[str]:
             continue
         if _POLL_PERCENT_LINE_RE.fullmatch(line) or _POLL_TIME_RE.search(line):
             continue
+        # Telegram poll correctness glyphs and decorative status dots are UI,
+        # not part of the word pair. OCR may attach them to either end of a line.
+        line = re.sub(r"[✓✔☑☒✕✖✗❌✅⭕🟢🔴]", " ", line)
         # Telegram poll results prepend vote counts to otherwise valid option text.
         # Strip the count only when the remainder contains a word pair delimiter.
         line = _POLL_COUNT_PREFIX_RE.sub("", line, count=1).strip()
@@ -1490,9 +1493,17 @@ def format_structured_analogy_answer(
         return unresolved("عدد أحكام الخيارات لا يطابق الخيارات الظاهرة.", stem_description)
 
     labels = [
+        _option_label_for_pair(option, index)
+        for index, option in enumerate(options)
+    ]
+    expected_labels = [
         _LETTERS[index] if index < len(_LETTERS) else str(index + 1)
         for index in range(len(options))
     ]
+    if labels != expected_labels:
+        return unresolved(
+            "لم تُقرأ جميع أحرف الخيارات بالتتابع؛ لا يمكن التأكد من أن الخيار المطابق وحيد."
+        )
     option_evidence = {
         int(item.get("option_index")): item
         for item in (result.get("option_relation_evidence") or [])
