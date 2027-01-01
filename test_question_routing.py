@@ -54,7 +54,14 @@ class QuestionRoutingTests(unittest.TestCase):
             "أجاب 3,326 شخصًا\n"
             "5.1K 10:38 PM"
         )
-        for text in (poll_result, quiz_post):
+        page_scan = (
+            "١٢ صفحة : كتاب\\n"
+            "أ) قرية : مدينة\\n"
+            "ب) حديقة : زهور\\n"
+            "ج) انكسار : انعكاس\\n"
+            "د) شجاعة : قوة"
+        )
+        for text in (poll_result, quiz_post, page_scan):
             with self.subTest(text=text[:30]):
                 result = classify_question_kind(text)
                 self.assertEqual(result["category"], "verbal")
