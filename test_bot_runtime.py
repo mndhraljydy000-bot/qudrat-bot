@@ -87,6 +87,9 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("كل خيار في سطر مستقل", prompt)
         self.assertIn("احتفظ بحرفه واكتب بعده [غير واضح]", prompt)
         self.assertIn("لا تحذف خيارًا", prompt)
+        self.assertIn("نسب التصويت", prompt)
+        self.assertIn("علامات الصح والخطأ", prompt)
+        self.assertIn("لا تلحقها بنص الزوج أو الخيار", prompt)
 
     def test_question_ocr_prompt_separates_numbered_questions(self):
         prompt = build_question_ocr_prompt()
