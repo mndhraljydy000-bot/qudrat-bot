@@ -1658,6 +1658,28 @@ def format_structured_analogy_answer(
     return "\n".join(lines)
 
 
+
+def should_retry_structured_analogy_answer(answer_text: Any) -> bool:
+    """Retry only recoverable model-output/schema failures, never real ambiguity."""
+    text = str(answer_text or "")
+    retryable_reasons = (
+        "تعذر التحقق من تحليل الخيارات المنظم",
+        "تحليل العلاقة أو قائمة الخيارات ناقصة",
+        "عدد أحكام الخيارات لا يطابق الخيارات الظاهرة",
+        "أحد أحكام الخيارات غير صالح",
+        "آلية علاقة أحد الخيارات أو اتجاهها غير محدد",
+        "تحليل أحد الخيارات استخدم علاقة عامة أو غير محددة",
+        "لم تُحدَّد آلية العلاقة واتجاهها بدقة",
+        "ترتيب أو أحرف الخيارات في التحليل لا تطابق الصورة",
+        "نص أحد الخيارات في التحليل لا يطابق نص السؤال",
+        "حكم المطابقة لأحد الخيارات غير صالح",
+        "التصنيف الذي استنتجه النموذج لا يتفق مع العلاقة المحددة في المصدر",
+        "تحليل النموذج لا يحافظ على اتجاه وآلية العلاقة المحددة صراحة في المصدر",
+    )
+    return any(reason in text for reason in retryable_reasons)
+
+
+
 def format_verbal_answer_with_database_relations(
     answer_text: Any, result: Optional[Dict[str, Any]]
 ) -> str:
