@@ -3965,6 +3965,23 @@ def has_unresolved_verbal_paragraph_context(
     return False
 
 
+def can_apply_exact_verbal_source_answer(
+    query_text: str,
+    exact_source_answer: Optional[Dict[str, Any]],
+    retrieved_rows: Optional[Iterable[Dict[str, Any]]],
+) -> bool:
+    """Allow the exact answer key only when its referenced Ihab paragraph is resolved."""
+    if (
+        not isinstance(exact_source_answer, dict)
+        or exact_source_answer.get("status") != "supported"
+    ):
+        return False
+    return not has_unresolved_verbal_paragraph_context(
+        query_text,
+        retrieved_rows,
+    )
+
+
 def resolve_exact_verbal_section(
     query_text: str,
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
@@ -4616,16 +4633,11 @@ def resolve_exact_source_answer(
             ambiguous_answer_candidates.append(row)
             continue
 
-        # Reading-comprehension answers without a saved explanation should reach
-        # Gemini with the exact passage and its highlighted evidence, rather than
-        # returning only a bare answer from the direct-answer shortcut.
-        if (
-            row.get("source_code") == "ihab_verbal"
-            and row.get("subcategory") == "reading_comprehension"
-            and not str(row.get("explanation") or "").strip()
-            and (row.get("passage_text") or row.get("passage_highlights"))
-        ):
-            continue
+        # Exact full-stem and full-option matches can anchor a saved RC answer
+        # even when the source has no separate explanation field. Verbal RC
+        # still goes through Gemini with passage context; the bot uses this key
+        # only as answer context and a consistency guard. Unresolved paragraph
+        # provenance is independently blocked before that key is used.
 
         if query_options:
             answer_text = _resolve_saved_option_answer(row)
