@@ -775,6 +775,90 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("الإجابة: ج)", answer)
 
 
+    def test_structured_formatter_cannot_override_two_matching_saved_kan_sara_keys(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        options = parse_analogy_pairs(query)[1:]
+        first = row(
+            5019,
+            "كان : صار",
+            ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            answer="سيارة : طيارة",
+            explanation=None,
+        )
+        second = row(
+            5045,
+            "كان : صار",
+            ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            answer="طيارة : سيارة",
+            explanation="العلاقة: فئة",
+        )
+        evidence = {
+            "stem": parse_analogy_pairs(query)[0],
+            "options": options,
+            "exact_rows": [first, second],
+            "stem_relation_evidence": {
+                "relation": "فئة", "relations": ["فئة"],
+                "semantic_keys": ["category"], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        contradictory_model = json.dumps({
+            "stem_relation": {
+                "description": "انتقال إلى مرحلة تالية",
+                "family": "chronological_sequence",
+                "direction": "before_to_after",
+                "mechanism": "temporal_progression",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {
+                    "label": label, "pair": pair["display"],
+                    "description": "علاقة مختلفة",
+                    "family": "other_relation", "direction": "other_direction",
+                    "mechanism": "other_mechanism", "intervention": "not_applicable",
+                    "matches": index == 1, "reason": "تخمين من النموذج.",
+                }
+                for index, (label, pair) in enumerate(zip(["أ", "ب", "ج", "د"], options))
+            ],
+        }, ensure_ascii=False)
+        answer = format_structured_analogy_answer(contradictory_model, evidence)
+        self.assertIn("العلاقة: فئة", answer)
+        self.assertIn("الإجابة: أ) سيارة : طيارة", answer)
+        self.assertNotIn("الإجابة: ب)", answer)
+
+
+    def test_structured_analogy_invalid_or_incomplete_json_never_guesses(self):
+        pairs = parse_analogy_pairs(
+            "ماء : ثلج\n"
+            "أ) فضة : ذهب\n"
+            "ب) خبز : دقيق\n"
+            "ج) تفاح : عصير\n"
+            "د) مسمار : حديد"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        answer = format_structured_analogy_answer(
+            '{"stem_relation":{"description":"تحول","family":"state_transition"},'
+            '"options":[]}',
+            evidence,
+        )
+        self.assertIn("الإجابة: غير محسومة", answer)
+        self.assertNotIn("الإجابة: ج)", answer)
+
+
     def test_incomplete_reversed_part_whole_record_supplies_relation_only(self):
         query = (
             "صفحة : كتاب\n"
