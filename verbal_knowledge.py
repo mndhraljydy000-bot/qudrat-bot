@@ -400,8 +400,8 @@ def _relation_semantic_key(value: Any) -> str:
     if _is_category_relation(value):
         return "category"
     if normalized in {
-        "فيه", "فيها", "يوجد فيه", "توجد فيه", "يحتوي على", "تحتوي على",
-        "يتضمن", "تتضمن", "محتو على", "محتوية على",
+        "يحتوي على", "تحتوي على", "يتضمن", "تتضمن",
+        "محتو على", "محتوية على",
     }:
         return "contains"
     if normalized == "جزء من" or normalized.startswith("جزء من "):
@@ -432,6 +432,13 @@ def _relation_semantic_key(value: Any) -> str:
     if normalized in {"ترادف", "مترادف", "مرادف", "مترادفان"}:
         return "synonym"
     return normalized
+
+
+def _is_ambiguous_contains_hint(value: Any) -> bool:
+    """Recognize vague 'has/there is in it' labels without assigning a part-whole relation."""
+    return normalize_phrase(value) in {
+        "فيه", "فيها", "يوجد فيه", "توجد فيه",
+    }
 
 
 def _inverse_relation(value: Any) -> Optional[str]:
@@ -2202,7 +2209,14 @@ def search_verbal_analogy_evidence(
             and question_pair["reverse_signature"] == stem["signature"]
             and _is_category_relation(source_relation)
         )
-        reversed_stem_match = bool(reversed_category_match or reverse_stem_relation)
+        ambiguous_reverse_relation = bool(
+            question_pair
+            and question_pair["reverse_signature"] == stem["signature"]
+            and _is_ambiguous_contains_hint(source_relation)
+        )
+        reversed_stem_match = bool(
+            reversed_category_match or reverse_stem_relation or ambiguous_reverse_relation
+        )
         exact_stem = bool(direct_stem_match or reversed_category_match)
         is_stem_relation = bool(direct_stem_match or reversed_stem_match)
 
@@ -2252,7 +2266,11 @@ def search_verbal_analogy_evidence(
             "exact_stem_match": exact_stem,
             "reversed_stem_match": reversed_stem_match,
             "is_stem_relation": is_stem_relation,
-            "relation_only": bool(row.get("incomplete")) or bool(reverse_stem_relation),
+            "relation_only": (
+                bool(row.get("incomplete"))
+                or bool(reverse_stem_relation)
+                or ambiguous_reverse_relation
+            ),
             "matched_option_indexes": matched_options,
             "reversed_option_indexes": reversed_options,
             "option_stem_match_indexes": option_stem_matches,
