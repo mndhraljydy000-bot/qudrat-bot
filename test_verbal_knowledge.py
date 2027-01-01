@@ -855,7 +855,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
                     "label": "ج", "pair": "انكسار : انعكاس",
                     "description": "ظاهرتان مختلفتان",
                     "family": "other_relation", "direction": "event_to_event",
-                    "mechanism": "association", "intervention": "not_applicable",
+                    "mechanism": "distinct_phenomena", "intervention": "not_applicable",
                     "matches": False, "reason": "لا توجد علاقة جزء وكل.",
                 },
                 {
