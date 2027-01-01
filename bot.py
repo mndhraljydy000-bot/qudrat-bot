@@ -945,6 +945,15 @@ def answer_multiple_photo_questions(
                 block_text,
                 resolver_rows if is_verbal_question else exact_source_rows,
             )
+            unresolved_verbal_paragraph_context = any(
+                isinstance(row, dict)
+                and row.get("source_code") == "ihab_verbal"
+                and row.get("subcategory") == "reading_comprehension"
+                and row.get("exact_stem_match") is True
+                and row.get("exact_option_set_match") is True
+                and bool(str(row.get("source_passage_context_warning") or "").strip())
+                for row in exact_source_rows
+            )
             print(
                 f"Photo request [{photo_trace_id}] independent question {number}: "
                 f"category={question_kind.get('category')}, "
@@ -973,6 +982,7 @@ def answer_multiple_photo_questions(
                     if exact_source_answer
                     and exact_source_answer.get("status") == "supported"
                     and is_verbal_question
+                    and not unresolved_verbal_paragraph_context
                     else None
                 )
                 exact_ids = {
@@ -1033,6 +1043,14 @@ def answer_multiple_photo_questions(
                     "استفد من بيانات المصدر المطابقة للتحقق، لكن استنتج العلاقة وفسّرها بدل نسخ "
                     "الإجابة دون شرح. لا تخمّن خيارًا غير مقروء."
                 )
+                if unresolved_verbal_paragraph_context:
+                    student_prompt += (
+                        "\n\nتحذير مصدر مهم: تعذر التحقق من أن الفقرة المرقمة المرتبطة "
+                        "بسجل المصدر تخص موضوع هذا السؤال. لا تستخدم مفتاح الإجابة أو أي "
+                        "قطعة مرتبطة بهذا السجل. اعتمد على الفقرة الظاهرة في الصورة الأصلية "
+                        "فقط إذا كانت موجودة وواضحة فعلًا؛ وإذا لم تظهر الفقرة المطلوبة كاملة "
+                        "أو تعذر قراءتها، فاذكر أن الدليل غير كافٍ ولا تخمّن."
+                    )
                 response_text = ask_gemini(
                     student_prompt,
                     similar_questions=source_context_rows,
@@ -1052,6 +1070,7 @@ def answer_multiple_photo_questions(
                     is_verbal_question
                     and exact_source_answer
                     and exact_source_answer.get("status") == "supported"
+                    and not unresolved_verbal_paragraph_context
                 ):
                     guarded_response = guard_exact_source_answer_consistency(
                         response_text,
@@ -1851,6 +1870,34 @@ def handle_text(message):
             search_text,
             resolver_rows if is_verbal_question else exact_source_rows,
         )
+        unresolved_verbal_paragraph_context = any(
+            isinstance(row, dict)
+            and row.get("source_code") == "ihab_verbal"
+            and row.get("subcategory") == "reading_comprehension"
+            and row.get("exact_stem_match") is True
+            and row.get("exact_option_set_match") is True
+            and bool(str(row.get("source_passage_context_warning") or "").strip())
+            for row in resolver_rows
+        )
+        if (
+            unresolved_verbal_paragraph_context
+            and not (
+                exact_source_answer
+                and exact_source_answer.get("status") in {"conflict", "review_required"}
+            )
+        ):
+            print(
+                "Text verbal paragraph context guard: "
+                f"ids={[row.get('id') for row in resolver_rows if row.get('source_passage_context_warning')]}; "
+                "status=unverified_paragraph_provenance, action=abstain."
+            )
+            reply_safely(
+                message,
+                "لم أتمكن من التحقق من أن الفقرة المطلوبة مرتبطة بهذا السؤال في المصدر؛ "
+                "رقم الفقرة وحده لا يكفي للحسم. لن أخمّن الإجابة. أرسل صورة واضحة تشمل "
+                "الفقرة المذكورة مع السؤال حتى أتحقق منها.",
+            )
+            return
         if should_use_exact_source_key_without_invented_reason(
             question_kind,
             search_text,
@@ -1893,6 +1940,7 @@ def handle_text(message):
             format_exact_source_answer(exact_source_answer)
             if exact_source_answer and exact_source_answer.get("status") == "supported"
             and is_verbal_question
+            and not unresolved_verbal_paragraph_context
             else None
         )
         # Keep the old database-only shortcut for quantitative answers unchanged.
