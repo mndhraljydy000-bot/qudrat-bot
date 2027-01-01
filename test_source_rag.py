@@ -2515,7 +2515,7 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual(resolved["section_number"], 17)
 
     def test_exact_lookup_matches_one_ihab_alternative_stem_with_full_option_guard(self):
-        from source_rag import _source_question_stems_match
+        from source_rag import _source_question_stems_match, build_source_context
 
         saved_stem = (
             "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
@@ -2571,6 +2571,19 @@ class FullCorpusExactLookupTests(unittest.TestCase):
                     "name": "التوحيدي والعالم الافتراضي",
                     "number": 76,
                 }],
+                "passages": [{
+                    "id": 139,
+                    "title": "قطعة التوحيدي",
+                    "passage_text": (
+                        "قطعة التوحيدي::\\n"
+                        "(١) فقرة أولى عن أبي حيان التوحيدي.\\n"
+                        "(٢) فقرة ثانية عن حياته.\\n"
+                        "(٣) فقرة ثالثة عن شخصيته.\\n"
+                        "(٤) فقرة رابعة عن إحراق الكتب."
+                    ),
+                    "source_page_id": 552,
+                    "display_order": 1,
+                }],
             },
         )
 
@@ -2579,6 +2592,11 @@ class FullCorpusExactLookupTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in exact], [4584])
         self.assertTrue(exact[0]["exact_stem_match"])
         self.assertTrue(exact[0]["exact_option_set_match"])
+        self.assertIsNone(exact[0].get("passage_text"))
+        self.assertIn("source_passage_context_warning", exact[0])
+        context = build_source_context(exact)
+        self.assertIn("ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق", context)
+        self.assertNotIn("إحراق الكتب", context)
         section = resolve_exact_verbal_section(query, exact)
         self.assertEqual(section["section_name"], "التوحيدي والعالم الافتراضي")
         self.assertEqual(section["section_number"], 76)
@@ -3521,7 +3539,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             )
 
         self.assertIs(result[0], row)
-        attach_referenced.assert_not_called()
+        attach_referenced.assert_called_once()
 
     def test_referenced_paragraph_attachment_uses_current_query_not_saved_alternatives(self):
         from source_rag import _attach_referenced_verbal_paragraphs
