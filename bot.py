@@ -648,9 +648,11 @@ def ask_gemini(
         elif verbal_evidence_context and isinstance(verbal_evidence, dict):
             # The structured validator compares relation family, direction,
             # mechanism, and intervention; a broad shared label cannot select a choice.
-            answer_text = format_structured_analogy_answer(
-                raw_response_text,
-                verbal_evidence,
+            answer_text = fix_bidi(
+                format_structured_analogy_answer(
+                    raw_response_text,
+                    verbal_evidence,
+                )
             )
         else:
             answer_text = fix_bidi(raw_response_text)
