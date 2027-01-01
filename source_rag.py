@@ -1236,10 +1236,15 @@ def _attach_referenced_verbal_paragraphs(
             and _verbal_group_key(passage) == _verbal_group_key(row)
             for passage in (passage_candidates or [])
         )
+        section_scoped_recovery_available = (
+            bool(row.get("source_passage_segment_ambiguous"))
+            and _verbal_group_key(row) is not None
+        )
         if (
             len(requested) == 1
             and not current_text.strip()
             and not same_section_candidate_available
+            and not section_scoped_recovery_available
         ):
             # A lone paragraph reference with no current passage is not enough
             # to justify broad retrieval. Only an already-retrieved passage from
