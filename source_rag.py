@@ -4491,6 +4491,11 @@ def resolve_exact_source_answer(
         # saved value is the incorrect word or its correction. If the record's
         # own note explicitly replaces that saved value, never return it as a key.
         if not query_options and _ihab_open_answer_has_correction_conflict(row):
+            row["source_review_needs_review"] = True
+            row["source_review_warning"] = (
+                "ملاحظة التصحيح في السجل المفتوح تخالف الإجابة المحفوظة؛ "
+                "لا تعتمد المفتاح أو الشرح كإجابة مؤكدة دون مراجعة المصدر."
+            )
             review_required_candidates.append(row)
             continue
 
