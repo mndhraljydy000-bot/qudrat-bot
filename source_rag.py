@@ -1282,11 +1282,6 @@ def _attach_referenced_verbal_paragraphs(
                         f"question_id={row.get('id')}, paragraph={paragraph_number}, "
                         "origin=current_source_passage"
                     )
-                elif current_text.strip():
-                    # The current page has passage text, but not the requested
-                    # numbered paragraph. Do not retain its title/notes as if
-                    # they described an adjacent paragraph recovered later.
-                    mismatched.append(paragraph_number)
                 missing.append(paragraph_number)
 
         external_attached = {}
@@ -1453,6 +1448,21 @@ def _attach_referenced_verbal_paragraphs(
                     )
                 )
             ]
+
+        if not current_attached and current_text.strip():
+            # The current page contains text, but none of its numbered
+            # paragraphs matched the active request. If a valid adjacent
+            # paragraph is recovered (or the request remains unresolved), do
+            # not keep the unrelated current-page title/evidence in context.
+            row["passage_text"] = None
+            row.pop("related_passage_segments", None)
+            row.pop("passage_evidence", None)
+            row.pop("source_passage_notes", None)
+            row.pop("passage_title", None)
+            row.pop("passage_id", None)
+            row.pop("passage_ids", None)
+            if isinstance(row.get("passage_highlights"), list):
+                row["passage_highlights"] = []
 
         if mismatched:
             # If an externally recovered paragraph wins after the current-page
