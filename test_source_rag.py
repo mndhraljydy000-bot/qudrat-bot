@@ -5950,7 +5950,9 @@ class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "incomplete")
 
-    def test_complete_flag_single_choice_reading_question_keeps_passage_context_guard(self):
+    def test_complete_flag_single_choice_reading_question_keeps_passage_and_key_context(self):
+        from source_rag import build_source_context
+
         row = self._source_row(
             id=5146,
             subcategory="reading_comprehension",
@@ -5961,16 +5963,20 @@ class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
             passage_highlights=[],
         )
         query = (
-            "جملة (على المرء ...) تدل على:\n"
-            "أ) الوجوب\n"
-            "ب) الندب\n"
-            "ج) الإباحة\n"
+            "جملة (على المرء ...) تدل على:\\n"
+            "أ) الوجوب\\n"
+            "ب) الندب\\n"
+            "ج) الإباحة\\n"
             "د) الكراهة"
         )
 
         result = resolve_exact_source_answer(query, [row])
+        context = build_source_context([row])
 
-        self.assertIsNone(result)
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["label"], "أ")
+        self.assertEqual(result["option_text"], "الوجوب")
+        self.assertIn("نص القطعة الذي يجب أن يفسر السؤال", context)
 
 
 
