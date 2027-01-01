@@ -4409,6 +4409,35 @@ def search_exact_source_questions(
         return []
 
 
+
+
+def _ihab_open_answer_has_correction_conflict(row: Dict[str, Any]) -> bool:
+    """Flag open Ihab records whose note explicitly corrects their saved answer."""
+    if not isinstance(row, dict) or row.get("source_code") != "ihab_verbal":
+        return False
+    if _source_option_texts(row.get("options")):
+        return False
+    saved_answer = str(row.get("stored_answer") or "").strip()
+    question_text = str(row.get("question_text") or "").strip()
+    explanation = str(row.get("explanation") or "").strip()
+    if not saved_answer or not question_text or not explanation:
+        return False
+    correction = re.search(
+        r"(?:التصحيح|التصويب|الصواب)\\s*[:：-]\\s*(.+)",
+        explanation,
+    )
+    if not correction:
+        return False
+    saved_key = _normalize_source_option(saved_answer)
+    question_key = _normalize_source_option(question_text)
+    correction_key = _normalize_source_option(correction.group(1))
+    return bool(
+        saved_key
+        and correction_key
+        and saved_key in question_key
+        and saved_key != correction_key
+    )
+
 def resolve_exact_source_answer(
     query_text: str,
     retrieved_rows: Optional[Iterable[Dict[str, Any]]],
@@ -4455,6 +4484,13 @@ def resolve_exact_source_answer(
                 or bool(str(row.get("source_review_warning") or "").strip())
             )
         ):
+            review_required_candidates.append(row)
+            continue
+
+        # Open-answer records have no option labels to disambiguate whether the
+        # saved value is the incorrect word or its correction. If the record's
+        # own note explicitly replaces that saved value, never return it as a key.
+        if not query_options and _ihab_open_answer_has_correction_conflict(row):
             review_required_candidates.append(row)
             continue
 
