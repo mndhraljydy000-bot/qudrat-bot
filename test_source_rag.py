@@ -4291,7 +4291,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             question_text="يفهم من الفقرة (2) أن عدد الضحايا يرتبط:",
             category="verbal",
             subcategory="reading_comprehension",
-            passage_text="(2) زلزال كمتشكة لم يسفر عن خسائر في الأرواح.",
+            passage_text="(2) يرتبط عدد الضحايا بنوع المكان الذي وقع فيه الزلزال.",
             needs_image=False,
         )
         with patch("source_rag.search_verbal_passage_sections") as search:
@@ -6017,6 +6017,19 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
             "passage_match_score": 1.0,
             "match_origin": "nearby_same_section_passage_row",
         }
+
+        from source_rag import (
+            _extract_numbered_paragraph_excerpt,
+            _verbal_group_key,
+            _verbal_paragraph_matches_question,
+        )
+        candidate_excerpt = _extract_numbered_paragraph_excerpt(
+            correct_adjacent["passage_text"],
+            4,
+        )
+        self.assertIsNotNone(candidate_excerpt)
+        self.assertTrue(_verbal_paragraph_matches_question(query, row, candidate_excerpt))
+        self.assertEqual(_verbal_group_key(row), _verbal_group_key(correct_adjacent))
 
         with patch(
             "source_rag.search_verbal_passage_sections",
