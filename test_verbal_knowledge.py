@@ -109,9 +109,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "كان : صار ⭐️\n"
             "Anonymous Quiz\n"
             "58%\n"
-            "1.3K سيارة : طيارة\n"
+            "1.3K سيارة : طيارة ✓\n"
             "6%\n"
-            "146 طباعة : تأليف\n"
+            "✕ 146 طباعة : تأليف\n"
             "8%\n"
             "204 نحو : كتابة\n"
             "28%\n"
@@ -711,11 +711,28 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
     def test_structured_analogy_accepts_material_to_result_with_different_intervention(self):
         pairs = parse_analogy_pairs(
-            "ماء : ثلج\n"
-            "أ) فضة : ذهب\n"
-            "ب) خبز : دقيق\n"
-            "ج) تفاح : عصير\n"
-            "د) مسمار : حديد"
+            "ماء : ثلج 🟢\n"
+            "اختبار سري\n"
+            "فضة : ذهب\n"
+            "خبز : دقيق\n"
+            "تفاح : عصير\n"
+            "مسمار : حديد\n"
+            "أجاب 3,326 شخصًا\n"
+            "5.1K 10:38 PM"
+        )
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            [
+                "ماء : ثلج",
+                "فضة : ذهب",
+                "خبز : دقيق",
+                "تفاح : عصير",
+                "مسمار : حديد",
+            ],
+        )
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ب", "ج", "د"],
         )
         evidence = {
             "stem": pairs[0],
@@ -834,6 +851,43 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("الإجابة: أ) سيارة : طيارة", answer)
         self.assertNotIn("الإجابة: ب)", answer)
 
+
+    def test_structured_formatter_withholds_when_an_ocr_choice_is_missing(self):
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\n"
+            "أ) قرية : مدينة\n"
+            "ب) [غير واضح]\n"
+            "ج) انكسار : انعكاس\n"
+            "د) شجاعة : قوة"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "الطرف الأول جزء من الطرف الثاني",
+                "family": "part_whole",
+                "direction": "part_to_whole",
+                "mechanism": "part_of",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {"label": "أ", "pair": "قرية : مدينة"},
+                {"label": "ج", "pair": "انكسار : انعكاس"},
+                {"label": "د", "pair": "شجاعة : قوة"},
+            ],
+        }
+        answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), evidence
+        )
+        self.assertIn("لم تُقرأ جميع أحرف الخيارات بالتتابع", answer)
+        self.assertIn("الإجابة: غير محسومة", answer)
 
     def test_structured_analogy_invalid_or_incomplete_json_never_guesses(self):
         pairs = parse_analogy_pairs(
