@@ -4896,7 +4896,9 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertNotIn("source_page_notes", attached)
 
-    def test_reading_comprehension_without_saved_explanation_uses_passage_context(self):
+    def test_exact_reading_comprehension_key_is_supported_while_passage_reaches_gemini(self):
+        from source_rag import build_source_context
+
         stem = "ما الفكرة التي يؤكدها النص؟"
         row = question(
             "ihab_verbal",
@@ -4920,7 +4922,11 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "د) الإهمال"
         )
 
-        self.assertIsNone(resolve_exact_source_answer(query, [row]))
+        resolved = resolve_exact_source_answer(query, [row])
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["label"], "أ")
+        self.assertEqual(resolved["option_text"], "الرفق")
+        self.assertIn("يمكن تنمية الرفق بالتدريب", build_source_context([row]))
 
 
     def test_raw_question_needs_review_blocks_direct_answer_without_note_text(self):
@@ -5559,6 +5565,21 @@ class IhabNumberedParagraphScopeTests(unittest.TestCase):
         self.assertTrue(rows[0]["exact_stem_match"])
         self.assertTrue(rows[0]["exact_option_set_match"])
 
+        # Even with the correct passage text/highlight attached and no separate
+        # explanation field, the exact saved key remains a supported answer.
+        rows[0]["passage_text"] = (
+            "١. تعريف الواقع الافتراضي.\\n"
+            "٢. محاكي الطيران نظام أرضي يستخدمه الطيارون الجدد ويحاكي ظروف الطيران."
+        )
+        rows[0]["passage_highlights"] = [
+            "٢. محاكي الطيران نظام أرضي يستخدمه الطيارون الجدد ويحاكي ظروف الطيران."
+        ]
+        resolved = resolve_exact_source_answer(incoming, rows)
+        self.assertEqual(resolved["status"], "supported")
+        self.assertEqual(resolved["record_ids"], [4224])
+        self.assertEqual(resolved["label"], "د")
+        self.assertEqual(resolved["option_text"], "تدريب الطيارين")
+
     def test_ihab_question_4224_sends_only_requested_paragraph_two(self):
         from source_rag import (
             _attach_missing_verbal_section_passages,
@@ -5845,6 +5866,88 @@ class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
 
 
 class IhabParagraphProvenanceGuardTests(unittest.TestCase):
+    def test_unresolved_q4584_paragraph_blocks_exact_key_from_context_and_guard(self):
+        from source_rag import can_apply_exact_verbal_source_answer
+
+        stem = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+            "// وفقاً لما جاء في الفقرة (٥) العالم الافتراضي والمحاكاة يعملان بطريقة تجعل الشخص :"
+        )
+        options = [
+            "يدرك طريقة عملها",
+            "يدرك عدم واقعيتها",
+            "غير واع بعدم واقعيتها",
+            "غير مدرك لأبعاد جاذبيتها",
+        ]
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=stem,
+            options=options,
+            source_passage_context_warning=(
+                "ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق؛ لا تعتمد المقطع المرتبط."
+            ),
+        )
+        query = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\\n"
+            "أ) يدرك طريقة عملها\\n"
+            "ب) يدرك عدم واقعيتها\\n"
+            "ج) غير واع بعدم واقعيتها\\n"
+            "د) غير مدرك لأبعاد جاذبيتها"
+        )
+        resolved = {
+            "status": "supported",
+            "label": "ج",
+            "option_text": "غير واع بعدم واقعيتها",
+        }
+
+        self.assertFalse(
+            can_apply_exact_verbal_source_answer(query, resolved, [row])
+        )
+
+    def test_resolved_q4224_paragraph_allows_exact_saved_key_guard(self):
+        from source_rag import can_apply_exact_verbal_source_answer
+
+        row = question(
+            "ihab_verbal",
+            id=4224,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="١٣. يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:",
+            options=[
+                "الاستغناء عن الطيران",
+                "الاستغناء عن الطيارين",
+                "تكريس الطيران",
+                "تدريب الطيارين",
+            ],
+            passage_text=None,
+            related_passage_segments=[
+                {
+                    "paragraph_number": 2,
+                    "passage_text": "(٢) محاكي الطيران يستخدمه الطيارون الجدد.",
+                    "scan_page": 148,
+                }
+            ],
+        )
+        query = (
+            "يستنتج من الفقرة (٢) محاكي الطيران يهدف إلى:\\n"
+            "أ) الاستغناء عن الطيران\\n"
+            "ب) الاستغناء عن الطيارين\\n"
+            "ج) تكريس الطيران\\n"
+            "د) تدريب الطيارين"
+        )
+        resolved = {
+            "status": "supported",
+            "label": "د",
+            "option_text": "تدريب الطيارين",
+        }
+
+        self.assertTrue(
+            can_apply_exact_verbal_source_answer(query, resolved, [row])
+        )
+
     def test_matching_similar_search_row_with_unresolved_paragraph_still_triggers_guard(self):
         from source_rag import has_unresolved_verbal_paragraph_context
 
