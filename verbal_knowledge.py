@@ -1408,6 +1408,23 @@ def _analogy_source_family(relation: Any) -> Optional[str]:
     }.get(key)
 
 
+def _analogy_source_profile(relation: Any) -> Optional[Dict[str, str]]:
+    """Return directional profiles only for explicit, unambiguous source labels."""
+    key = _relation_semantic_key(relation)
+    return {
+        "part-of": {
+            "family": "part_whole",
+            "direction": "part_to_whole",
+            "mechanism": "part_of",
+        },
+        "contains": {
+            "family": "container_contents",
+            "direction": "whole_to_contents",
+            "mechanism": "containment",
+        },
+    }.get(key)
+
+
 def _profile_token(value: Any) -> str:
     """Normalize one structured relation-profile field to a compact stable token."""
     token = str(value or "").strip().casefold()
@@ -1444,12 +1461,21 @@ def format_structured_analogy_answer(
         if source_relation.get("relation") and not source_relation.get("conflict")
         else None
     )
+    source_profile = (
+        _analogy_source_profile(source_relation.get("relation"))
+        if source_relation.get("relation") and not source_relation.get("conflict")
+        else None
+    )
 
     def unresolved(reason: str, relation_text: Optional[str] = None) -> str:
         displayed_relation = relation_text or source_relation.get("relation")
         lines = [stem["display"]]
         if displayed_relation:
-            provenance = "من المصدر" if source_relation.get("relation") else "استنتاج لغوي"
+            provenance = (
+                "من المصدر"
+                if displayed_relation == source_relation.get("relation")
+                else "استنتاج لغوي"
+            )
             lines.append(f"العلاقة: {displayed_relation} ({provenance}).")
         else:
             lines.append("العلاقة: غير محسومة.")
@@ -1484,7 +1510,19 @@ def format_structured_analogy_answer(
         }
     ):
         return unresolved("وصف العلاقة عام أو غير محدد بما يكفي للمقارنة.")
-    if source_family and normalized_stem_profile["family"] != source_family:
+    if source_profile and any(
+        normalized_stem_profile[field] != expected
+        for field, expected in source_profile.items()
+    ):
+        return unresolved(
+            "تحليل النموذج لا يحافظ على اتجاه وآلية العلاقة المحددة صراحة في المصدر.",
+            stem_description,
+        )
+    if (
+        source_family
+        and not source_profile
+        and normalized_stem_profile["family"] != source_family
+    ):
         return unresolved(
             "التصنيف الذي استنتجه النموذج لا يتفق مع العلاقة المحددة في المصدر.",
             stem_description,
