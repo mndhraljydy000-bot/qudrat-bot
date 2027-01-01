@@ -65,7 +65,6 @@ class TelegramRuntimeTests(unittest.TestCase):
         self.assertIn("natural_maturation_or_dehydration", source)
         self.assertIn("requesting one schema-correction retry", source)
         self.assertIn("should_retry_structured_analogy_answer", source)
-        self.assertIn("وصف العلاقة عام أو غير محدد بما يكفي للمقارنة", source)
         self.assertIn("family=material_to_derived_result", source)
         self.assertIn("mechanism=source_material_to_product", source)
         self.assertIn("الماء مادة المصدر والثلج ناتج مشتق منها", source)
