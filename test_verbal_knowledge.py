@@ -1087,12 +1087,22 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
 
     def test_structured_part_whole_profile_selects_only_same_direction_option(self):
+        # OCR may walk the two-column page by screen position: B, A, D, C.
+        # The parser must restore the original answer-label order.
         pairs = parse_analogy_pairs(
             "صفحة : كتاب\n"
-            "أ) قرية : مدينة\n"
             "ب) حديقة : زهور\n"
-            "ج) انكسار : انعكاس\n"
-            "د) شجاعة : قوة"
+            "أ) قرية : مدينة\n"
+            "د) شجاعة : قوة\n"
+            "ج) انكسار : انعكاس"
+        )
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ب", "ج", "د"],
+        )
+        self.assertEqual(
+            [pair["display"] for pair in pairs[1:]],
+            ["قرية : مدينة", "حديقة : زهور", "انكسار : انعكاس", "شجاعة : قوة"],
         )
         evidence = {
             "stem": pairs[0],
