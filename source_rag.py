@@ -1170,6 +1170,45 @@ def _nearby_verbal_passage_candidates(
 
 
 
+_VERBAL_PARAGRAPH_GENERIC_TOKENS = _RELATION_STOP_WORDS | {
+    "يفهم", "يستنتج", "نستنتج", "نستنبط", "يستنبط", "تستنتج", "يستدل",
+    "يدل", "تدل", "يشير", "تشير", "الفقرة", "فقرة", "الفقرتين", "فقرات",
+    "النص", "السابق", "السابقة", "التالي", "التالية", "المذكور", "المذكورة",
+    "وفقا", "وفق", "جاء", "مما", "يلي", "الآتي", "الاتي", "بطريقة", "طريقة",
+    "بشكل", "يجعل", "يعمل", "تعمل", "الانسان", "انسان", "الشخص", "شخص",
+    "الشخصية", "شخصية", "ما", "كل", "بها", "فيه", "عليه", "عليها",
+}
+
+
+def _verbal_paragraph_topic_tokens(value: Any) -> set[str]:
+    """Return topic-bearing Arabic tokens with common clitics folded away."""
+    tokens = set()
+    prefixes = ("وال", "بال", "كال", "فال", "لل", "ال", "و", "ف", "ب", "ك", "ل")
+    for token in _informative_tokens(value):
+        if token in _VERBAL_PARAGRAPH_GENERIC_TOKENS:
+            continue
+        tokens.add(token)
+        for prefix in prefixes:
+            if token.startswith(prefix) and len(token) - len(prefix) >= 3:
+                stem = token[len(prefix):]
+                if stem not in _VERBAL_PARAGRAPH_GENERIC_TOKENS:
+                    tokens.add(stem)
+    return tokens
+
+
+def _verbal_paragraph_matches_question(
+    query_text: str,
+    row: Dict[str, Any],
+    paragraph_text: Any,
+) -> bool:
+    """Require a non-generic topic anchor from the active question/options."""
+    stem = _source_query_stem(str(query_text or ""))
+    option_texts = _source_option_texts(row.get("options"), min_count=1)
+    prompt_tokens = _verbal_paragraph_topic_tokens(" ".join([stem, *option_texts]))
+    paragraph_tokens = _verbal_paragraph_topic_tokens(paragraph_text)
+    return bool(prompt_tokens and paragraph_tokens and (prompt_tokens & paragraph_tokens))
+
+
 def _attach_referenced_verbal_paragraphs(
     supabase_client: Any,
     query_text: str,
@@ -1188,7 +1227,17 @@ def _attach_referenced_verbal_paragraphs(
         current_text = str(row.get("passage_text") or "")
         if len(requested) == 1 and not current_text.strip():
             # A lone paragraph reference with no current passage is not enough
-            # to justify broad retrieval from adjacent pages.
+            # to justify broad retrieval from adjacent pages. Mark the evidence
+            # gap so the bot can abstain instead of answering from guesses.
+            row["source_passage_context_warning"] = (
+                "لا يوجد نص مصدر موثوق للفقرة المطلوبة رقم "
+                + str(requested[0])
+                + ". لا تستخدم فقرات أخرى بديلًا؛ امتنع عن الحسم حتى يتوفر نصها."
+            )
+            print(
+                "Referenced verbal paragraph unavailable: "
+                f"question_id={row.get('id')}, paragraph={requested[0]}, reason=no_current_passage"
+            )
             continue
 
         try:
@@ -1199,13 +1248,14 @@ def _attach_referenced_verbal_paragraphs(
         current_markers = _numbered_paragraph_markers(current_text)
         current_attached = {}
         missing = []
+        mismatched = []
         for paragraph_number in requested:
             excerpt = (
                 _extract_numbered_paragraph_excerpt(current_text, paragraph_number)
                 if current_text
                 else None
             )
-            if excerpt:
+            if excerpt and _verbal_paragraph_matches_question(query_text, row, excerpt):
                 current_attached[paragraph_number] = {
                     "paragraph_number": paragraph_number,
                     "passage_id": row.get("passage_id"),
@@ -1215,6 +1265,13 @@ def _attach_referenced_verbal_paragraphs(
                     "match_origin": "current_source_passage",
                 }
             else:
+                if excerpt:
+                    mismatched.append(paragraph_number)
+                    print(
+                        "Referenced verbal paragraph rejected by topic check: "
+                        f"question_id={row.get('id')}, paragraph={paragraph_number}, "
+                        "origin=current_source_passage"
+                    )
                 missing.append(paragraph_number)
 
         external_attached = {}
@@ -1270,6 +1327,18 @@ def _attach_referenced_verbal_paragraphs(
                         if selection and not selection.get("ambiguous"):
                             excerpt = selection.get("text")
                     if not excerpt:
+                        continue
+                    if not _verbal_paragraph_matches_question(
+                        query_text,
+                        row,
+                        excerpt,
+                    ):
+                        mismatched.append(paragraph_number)
+                        print(
+                            "Referenced verbal paragraph candidate rejected by topic check: "
+                            f"question_id={row.get('id')}, paragraph={paragraph_number}, "
+                            f"page={passage.get('scan_page')}, origin={passage.get('match_origin')}"
+                        )
                         continue
                     try:
                         candidate_page = int(passage.get("scan_page") or 0)
@@ -1371,9 +1440,8 @@ def _attach_referenced_verbal_paragraphs(
             ]
 
         if unresolved:
-            # Do not send a partial answer context if the requested set is
-            # incomplete. Preserve only a current passage that is itself
-            # limited to requested paragraphs; otherwise discard it.
+            # Do not send partial or topic-mismatched answer context. Preserve
+            # only requested excerpts that passed the question-topic check.
             if current_has_unrequested_paragraphs or not current_attached:
                 row["passage_text"] = None
                 row.pop("related_passage_segments", None)
@@ -1383,12 +1451,25 @@ def _attach_referenced_verbal_paragraphs(
                 row.pop("related_passage_segments", None)
                 keep_only_highlights(current_excerpt_texts)
 
-            row["source_passage_context_warning"] = (
-                "تعذر استرجاع نص الفقرة/الفقرات المطلوبة من مصدر إيهاب: "
-                + "، ".join(str(number) for number in unresolved)
-                + ". لا تستخدم بقية القطعة أو فقرات أخرى بديلًا؛ امتنع عن الحسم "
-                "إذا لم يتوفر دليل مستقل كافٍ."
-            )
+            if mismatched:
+                row.pop("passage_evidence", None)
+                row.pop("source_passage_notes", None)
+                row.pop("passage_title", None)
+                row.pop("passage_id", None)
+                row.pop("passage_ids", None)
+                row["source_passage_context_warning"] = (
+                    "تعذر التحقق من ارتباط الفقرة/الفقرات المطلوبة بموضوع السؤال في مصدر إيهاب: "
+                    + "، ".join(str(number) for number in sorted(set(mismatched)))
+                    + ". ظهور رقم الفقرة وحده لا يثبت أنها من القطعة المقصودة؛ "
+                    "لا تستخدم هذا النص أو فقرات أخرى بديلًا، وامتنع عن الحسم دون دليل صحيح."
+                )
+            else:
+                row["source_passage_context_warning"] = (
+                    "تعذر استرجاع نص الفقرة/الفقرات المطلوبة من مصدر إيهاب: "
+                    + "، ".join(str(number) for number in unresolved)
+                    + ". لا تستخدم بقية القطعة أو فقرات أخرى بديلًا؛ امتنع عن الحسم "
+                    "إذا لم يتوفر دليل مستقل كافٍ."
+                )
         else:
             # If the current page contains other numbered paragraphs, or the
             # requested excerpts were recovered entirely from adjacent pages,
@@ -1461,14 +1542,14 @@ def _attach_missing_verbal_section_passages(
             isinstance(row, dict)
             and row.get("source_code") == "ihab_verbal"
             and bool(requested_paragraphs)
-            and (
-                len(requested_paragraphs) >= 2
-                or bool(str(row.get("passage_text") or "").strip())
-            )
         )
     ]
     paragraph_needs_recovery = any(
-        any(
+        (
+            len(requested_paragraphs) >= 2
+            or bool(str(row.get("passage_text") or "").strip())
+        )
+        and any(
             not _extract_numbered_paragraph_excerpt(
                 row.get("passage_text"),
                 paragraph_number,
@@ -4279,6 +4360,13 @@ def search_exact_source_questions(
             supabase_client,
             results[:safe_count],
         )
+        if _question_referenced_paragraph_numbers(query_text):
+            enriched_results = _attach_missing_verbal_section_passages(
+                supabase_client,
+                query_text,
+                enriched_results,
+                safe_count,
+            )
         return _attach_unlinked_reading_passage_overrides(
             supabase_client,
             query_text,
@@ -4893,23 +4981,35 @@ def build_source_context(
         source_review_flagged = bool(question.get("source_review_needs_review")) or bool(
             source_review_warning
         )
+        source_passage_context_warning = str(
+            question.get("source_passage_context_warning") or ""
+        ).strip()
+        paragraph_context_unresolved = bool(
+            source_code == "ihab_verbal"
+            and subcategory == "reading_comprehension"
+            and source_passage_context_warning
+        )
         answer_line = (
             "لا تستخدم الإجابة المسجلة: هذا السجل معلّم بأنه غير مكتمل."
             if incomplete
             else (
-                "لا تعتمد حرف الإجابة المحفوظ: نص السؤال مطابق لكن تطابق الخيارات لم يثبت."
-                if exact_option_unconfirmed
+                "لا تستخدم الإجابة المسجلة: ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق."
+                if paragraph_context_unresolved
                 else (
-                    (
-                        f"الإجابة المسجلة في المصدر (غير محسومة بسبب تحذير المراجعة): {answer_label}."
-                        if answer_label is not None
-                        else "الإجابة المسجلة غير محسومة بسبب تحذير المراجعة."
-                    )
-                    if source_review_flagged
+                    "لا تعتمد حرف الإجابة المحفوظ: نص السؤال مطابق لكن تطابق الخيارات لم يثبت."
+                    if exact_option_unconfirmed
                     else (
-                        f"الإجابة المسجلة في المصدر: {answer_label}."
-                        if answer_label is not None
-                        else "الإجابة المسجلة: لا توجد."
+                        (
+                            f"الإجابة المسجلة في المصدر (غير محسومة بسبب تحذير المراجعة): {answer_label}."
+                            if answer_label is not None
+                            else "الإجابة المسجلة غير محسومة بسبب تحذير المراجعة."
+                        )
+                        if source_review_flagged
+                        else (
+                            f"الإجابة المسجلة في المصدر: {answer_label}."
+                            if answer_label is not None
+                            else "الإجابة المسجلة: لا توجد."
+                        )
                     )
                 )
             )
@@ -4918,19 +5018,23 @@ def build_source_context(
             "السجل معلّم بأنه غير مكتمل؛ لا تعتمد إجابته أو شرحه ولا تستنتج الجزء المفقود."
             if incomplete
             else (
-                "السجل يحمل تحذير مراجعة مرتبطًا بالسؤال؛ الإجابة والشرح المحفوظان غير محسومين ولا يجوز تقديم المفتاح كإجابة مؤكدة. استخدم أدلة مستقلة فقط، وامتنع عن الحسم إن لم تكفِ."
-                if source_review_flagged
+                "ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق؛ لا تستخدم المفتاح أو الشرح حتى تتوفر الفقرة الصحيحة."
+                if paragraph_context_unresolved
                 else (
-                    "السؤال مطابق نصيًا، لكن خيارات الطالب لم تُطابق خيارات المصدر؛ لا تنقل حرف الإجابة قبل التحقق."
-                    if exact_option_unconfirmed
+                    "السجل يحمل تحذير مراجعة مرتبطًا بالسؤال؛ الإجابة والشرح المحفوظان غير محسومين ولا يجوز تقديم المفتاح كإجابة مؤكدة. استخدم أدلة مستقلة فقط، وامتنع عن الحسم إن لم تكفِ."
+                    if source_review_flagged
                     else (
-                        "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
-                        "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
-                        if source_code in SOURCE_NAMES
+                        "السؤال مطابق نصيًا، لكن خيارات الطالب لم تُطابق خيارات المصدر؛ لا تنقل حرف الإجابة قبل التحقق."
+                        if exact_option_unconfirmed
                         else (
-                            "حالة الإجابة: موثقة."
-                            if verified
-                            else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                            "الإجابة والشرح محفوظان في مصدر اعتمده المستخدم. عند التطابق الدقيق لنص السؤال والخيارات، "
+                            "استخدمهما مرجعًا أساسيًا ولا تخفض الثقة بسبب verified=false."
+                            if source_code in SOURCE_NAMES
+                            else (
+                                "حالة الإجابة: موثقة."
+                                if verified
+                                else "حالة الإجابة: غير موثقة بشكل مستقل؛ استخدمها بحذر بعد مطابقة نص السؤال والخيارات."
+                            )
                         )
                     )
                 )
