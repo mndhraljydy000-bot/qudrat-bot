@@ -3604,6 +3604,87 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
 
         self.assertNotIn("related_passage_segments", row)
 
+    def test_mozambique_paragraph_recovers_from_adjacent_page_and_discards_wrong_current_passage(self):
+        from source_rag import (
+            _attach_missing_verbal_section_passages,
+            build_source_context,
+        )
+
+        row = question(
+            "ihab_verbal",
+            id=5701,
+            source_page_id=815,
+            scan_page=493,
+            section_id=440,
+            section_name="السحب وموزمبيق",
+            section_number=166,
+            question_text="يفهم من الفقرة (١) أن :",
+            options=[
+                "البحر يحد موزمبيق من الغرب",
+                "تنزانيا تحد موزمبيق من الجنوب",
+                "البحر يحد موزمبيق من الشرق",
+                "جنوب أفريقيا تحد موزمبيق من الشمال",
+            ],
+            stored_answer="البحر يحد موزمبيق من الشرق",
+            category="verbal",
+            subcategory="reading_comprehension",
+            passage_id=292,
+            passage_title="مرض الأمعاء",
+            passage_text=(
+                "مرض الأمعاء يصيب الأطفال الذين يتناولون الحليب الصناعي "
+                "٣ أضعاف الأطفال الذين يتناولون حليب الأم."
+            ),
+            needs_image=False,
+        )
+        correct_adjacent_passage = {
+            "id": 291,
+            "passage_id": 291,
+            "source_code": "ihab_verbal",
+            "source_page_id": 814,
+            "scan_page": 492,
+            "section_id": 440,
+            "section_name": "السحب وموزمبيق",
+            "section_number": 166,
+            "passage_title": None,
+            "passage_text": (
+                "بعض السحب ينتشر أفقياً على صورة طبقات رقيقة.\n"
+                "١. موزمبيق بلد أفريقي تقع على امتداد الساحل الشرقي لأفريقيا، "
+                "بين تنزانيا في الشمال وجنوب أفريقيا في الجنوب، والمرتفعات تحدها "
+                "من الغرب."
+            ),
+            "passage_match_score": 0.8,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+        query = (
+            "يفهم من الفقرة (١) أن :\n"
+            "أ) البحر يحد موزمبيق من الغرب\n"
+            "ب) تنزانيا تحد موزمبيق من الجنوب\n"
+            "ج) البحر يحد موزمبيق من الشرق\n"
+            "د) جنوب أفريقيا تحد موزمبيق من الشمال"
+        )
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[correct_adjacent_passage],
+        ):
+            result = _attach_missing_verbal_section_passages(
+                object(), query, [row], 8
+            )
+
+        self.assertIs(result[0], row)
+        self.assertIsNone(row.get("passage_text"))
+        self.assertNotIn("passage_id", row)
+        self.assertNotIn("passage_title", row)
+        self.assertEqual(len(row["related_passage_segments"]), 1)
+        self.assertEqual(row["related_passage_segments"][0]["scan_page"], 492)
+        self.assertIn("موزمبيق", row["related_passage_segments"][0]["passage_text"])
+        self.assertNotIn("source_passage_context_warning", row)
+
+        context = build_source_context([row])
+        self.assertIn("موزمبيق", context)
+        self.assertNotIn("مرض الأمعاء", context)
+
+
     def test_page_wide_aggregate_passage_is_scoped_to_each_reading_question(self):
         from source_rag import _attach_verbal_page_passages
         questions = [
