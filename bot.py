@@ -61,6 +61,7 @@ from verbal_knowledge import (
     format_analogy_section_lookup,
     format_direct_analogy_answer,
     format_structured_analogy_answer,
+    should_retry_structured_analogy_answer,
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
     guard_verbal_answer_consistency,
@@ -654,12 +655,45 @@ def ask_gemini(
         elif verbal_evidence_context and isinstance(verbal_evidence, dict):
             # The structured validator compares relation family, direction,
             # mechanism, and intervention; a broad shared label cannot select a choice.
-            answer_text = fix_bidi(
-                format_structured_analogy_answer(
-                    raw_response_text,
-                    verbal_evidence,
-                )
+            structured_answer = format_structured_analogy_answer(
+                raw_response_text,
+                verbal_evidence,
             )
+            if should_retry_structured_analogy_answer(structured_answer):
+                print(
+                    "Structured verbal analogy output was incomplete; "
+                    "requesting one schema-correction retry."
+                )
+                retry_contents = list(contents)
+                retry_contents[0] = (
+                    str(contents[0])
+                    + "\\n\\nهذه محاولة تصحيح واحدة لأن الرد السابق لم يطابق بنية JSON المطلوبة. "
+                    + "أعد قراءة الزوج الأصلي وكل الخيارات من الصورة المرفقة، ثم أخرج JSON كاملًا وصالحًا "
+                    + "بنفس المخطط السابق، مع خيار واحد لكل حرف ظاهر وبالنص المطابق تمامًا. "
+                    + "لا تضف خيارًا غير موجود، ولا تحذف خيارًا واضحًا، ولا تغيّر اتجاه العلاقة. "
+                    + "إذا كان جزء من الصورة غير مقروء فاحتفظ بحرفه واجعل النتيجة غير محسومة؛ لا تخمّن."
+                )
+                try:
+                    retry_response = generate_gemini_content(
+                        retry_contents,
+                        thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
+                    )
+                    retry_text = retry_response.text or ""
+                    retry_answer = format_structured_analogy_answer(
+                        retry_text,
+                        verbal_evidence,
+                    )
+                    if not should_retry_structured_analogy_answer(retry_answer):
+                        structured_answer = retry_answer
+                        print("Structured verbal analogy correction retry: accepted.")
+                    else:
+                        print("Structured verbal analogy correction retry: still incomplete; keeping safe first result.")
+                except Exception as retry_exc:
+                    print(
+                        "Structured verbal analogy correction retry unavailable:",
+                        type(retry_exc).__name__,
+                    )
+            answer_text = fix_bidi(structured_answer)
         else:
             answer_text = fix_bidi(raw_response_text)
         if verbal_evidence and not verbal_evidence_context:
