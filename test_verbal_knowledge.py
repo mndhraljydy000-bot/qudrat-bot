@@ -709,7 +709,7 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "سبب الاختيار: المبارزة نوع من القتال، مثلما أن صلة الرحم نوع من البر."
         ))
 
-    def test_structured_analogy_rejects_same_broad_transformation_with_different_mechanism(self):
+    def test_structured_analogy_accepts_material_to_result_with_different_intervention(self):
         pairs = parse_analogy_pairs(
             "ماء : ثلج\n"
             "أ) فضة : ذهب\n"
@@ -731,48 +731,50 @@ class VerbalKnowledgeTests(unittest.TestCase):
         }
         payload = {
             "stem_relation": {
-                "description": "تغير حالة الماء من سائل إلى صلب بالتجمد",
-                "family": "state_transition",
-                "direction": "liquid_to_solid",
-                "mechanism": "freezing",
+                "description": "مادة أصلية تتحول إلى ناتج مشتق ذي صورة جديدة",
+                "family": "material_to_derived_result",
+                "direction": "source_to_result",
+                "mechanism": "material_conversion",
                 "intervention": "natural",
             },
             "options": [
                 {
                     "label": "أ", "pair": "فضة : ذهب",
-                    "description": "عنصران من الفئة نفسها",
+                    "description": "معدنان من الفئة نفسها",
                     "family": "category", "direction": "category_to_category",
                     "mechanism": "classification", "intervention": "not_applicable",
-                    "matches": False, "reason": "عنصران مختلفان من المعادن.",
+                    "matches": False, "reason": "عنصران من فئة المعادن.",
                 },
                 {
                     "label": "ب", "pair": "خبز : دقيق",
-                    "description": "منتج ومادة خام",
-                    "family": "raw_material_processing", "direction": "product_to_ingredient",
-                    "mechanism": "ingredient_composition", "intervention": "human_mediated",
-                    "matches": False, "reason": "العلاقة عكس اتجاه الإنتاج.",
+                    "description": "ناتج ثم مادته الأصلية",
+                    "family": "material_to_source", "direction": "result_to_source",
+                    "mechanism": "ingredient_origin", "intervention": "human_mediated",
+                    "matches": False, "reason": "الترتيب معكوس.",
                 },
                 {
                     "label": "ج", "pair": "تفاح : عصير",
-                    "description": "تحويل مادة خام إلى منتج",
-                    "family": "raw_material_processing", "direction": "fruit_to_juice",
-                    "mechanism": "extraction", "intervention": "human_mediated",
-                    "matches": True, "reason": "كلاهما تحول بحسب الوصف العام.",
+                    "description": "مادة أصلية تتحول إلى ناتج مشتق",
+                    "family": "material_to_derived_result",
+                    "direction": "source_to_result",
+                    "mechanism": "material_conversion",
+                    "intervention": "human_mediated",
+                    "matches": True, "reason": "التفاح مادة أصلية والعصير ناتجها.",
                 },
                 {
                     "label": "د", "pair": "مسمار : حديد",
-                    "description": "منتج مصنوع من مادة",
-                    "family": "material_product", "direction": "product_to_material",
+                    "description": "منتج ومادته المصنوع منها",
+                    "family": "material_to_source", "direction": "result_to_source",
                     "mechanism": "composition", "intervention": "human_mediated",
-                    "matches": False, "reason": "شيء ومادته.",
+                    "matches": False, "reason": "المسمار منتج والحديد مادته.",
                 },
             ],
         }
         answer = format_structured_analogy_answer(json.dumps(payload, ensure_ascii=False), evidence)
         self.assertIn("ج) تفاح : عصير — العلاقة:", answer)
-        self.assertIn("(لا يطابق)", answer)
-        self.assertIn("الإجابة: غير محسومة؛ لا يوجد خيار ثبت أنه يطابق العلاقة الدقيقة.", answer)
-        self.assertNotIn("الإجابة: ج)", answer)
+        self.assertIn("(يطابق)", answer)
+        self.assertIn("الإجابة: ج) تفاح : عصير", answer)
+        self.assertIn("تختلف وسيلة حدوثها", answer)
 
 
     def test_structured_formatter_cannot_override_two_matching_saved_kan_sara_keys(self):
