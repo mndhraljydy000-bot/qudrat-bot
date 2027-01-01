@@ -46,6 +46,7 @@ from source_rag import (
     resolve_exact_source_answer,
     resolve_exact_verbal_section,
     has_unresolved_verbal_paragraph_context,
+    can_apply_exact_verbal_source_answer,
     format_exact_source_answer,
     guard_exact_source_answer_consistency,
     search_source_knowledge,
@@ -975,10 +976,12 @@ def answer_multiple_photo_questions(
             else:
                 exact_source_answer_context = (
                     format_exact_source_answer(exact_source_answer)
-                    if exact_source_answer
-                    and exact_source_answer.get("status") == "supported"
-                    and is_verbal_question
-                    and not unresolved_verbal_paragraph_context
+                    if is_verbal_question
+                    and can_apply_exact_verbal_source_answer(
+                        block_text,
+                        exact_source_answer,
+                        resolver_rows,
+                    )
                     else None
                 )
                 exact_ids = {
@@ -1064,9 +1067,11 @@ def answer_multiple_photo_questions(
 
                 if (
                     is_verbal_question
-                    and exact_source_answer
-                    and exact_source_answer.get("status") == "supported"
-                    and not unresolved_verbal_paragraph_context
+                    and can_apply_exact_verbal_source_answer(
+                        block_text,
+                        exact_source_answer,
+                        resolver_rows,
+                    )
                 ):
                     guarded_response = guard_exact_source_answer_consistency(
                         response_text,
@@ -1929,9 +1934,12 @@ def handle_text(message):
             return
         exact_source_answer_context = (
             format_exact_source_answer(exact_source_answer)
-            if exact_source_answer and exact_source_answer.get("status") == "supported"
-            and is_verbal_question
-            and not unresolved_verbal_paragraph_context
+            if is_verbal_question
+            and can_apply_exact_verbal_source_answer(
+                search_text,
+                exact_source_answer,
+                resolver_rows,
+            )
             else None
         )
         # Keep the old database-only shortcut for quantitative answers unchanged.
@@ -2001,9 +2009,10 @@ def handle_text(message):
             exact_source_answer_context=exact_source_answer_context,
         )
         if is_verbal_question:
-            if (
-                exact_source_answer
-                and exact_source_answer.get("status") == "supported"
+            if can_apply_exact_verbal_source_answer(
+                search_text,
+                exact_source_answer,
+                resolver_rows,
             ):
                 guarded_response = guard_exact_source_answer_consistency(
                     response_text,
