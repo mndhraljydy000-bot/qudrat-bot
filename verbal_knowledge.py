@@ -400,8 +400,9 @@ def _relation_semantic_key(value: Any) -> str:
     if _is_category_relation(value):
         return "category"
     if normalized in {
-        "يحتوي على", "تحتوي على", "يتضمن", "تتضمن",
-        "محتو على", "محتوية على",
+        # normalize_phrase maps the final alif maqsura in "على" to "ي".
+        "يحتوي علي", "تحتوي علي", "يتضمن", "تتضمن",
+        "محتو علي", "محتوية علي",
     }:
         return "contains"
     if normalized == "جزء من" or normalized.startswith("جزء من "):
@@ -2099,7 +2100,11 @@ def search_verbal_analogy_evidence(
         direct_relevance = candidate_pair["signature"] in relevant_pair_signatures
         reverse_relevance = (
             candidate_pair["reverse_signature"] in relevant_pair_signatures
-            and (_is_category_relation(relation) or _inverse_relation(relation))
+            and (
+                _is_category_relation(relation)
+                or _inverse_relation(relation)
+                or _is_ambiguous_contains_hint(relation)
+            )
         )
         if not (direct_relevance or reverse_relevance):
             continue
