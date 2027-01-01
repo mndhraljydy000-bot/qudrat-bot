@@ -2056,6 +2056,39 @@ def search_verbal_analogy_evidence(
         return None
     if len(pairs) < 2 or not is_verbal_analogy_question(working_query):
         return None
+
+    # Keep relevant Ihab source rows already retrieved by the caller as local
+    # evidence candidates. This is especially important for relation-only
+    # inverse pairs whose saved row may not be returned by the exact RPC query.
+    relevant_pair_signatures = {pair["signature"] for pair in pairs}
+    seeded_ids = {
+        row.get("id") for row in source_seed_rows
+        if isinstance(row, dict) and row.get("id") is not None
+    }
+    for candidate in source_rows or []:
+        if (
+            not isinstance(candidate, dict)
+            or candidate.get("source_code") != "ihab_verbal"
+        ):
+            continue
+        candidate_pair = _parse_pair_line(candidate.get("question_text") or "")
+        if not candidate_pair:
+            continue
+        relation = _relation_hint(candidate)
+        direct_relevance = candidate_pair["signature"] in relevant_pair_signatures
+        reverse_relevance = (
+            candidate_pair["reverse_signature"] in relevant_pair_signatures
+            and (_is_category_relation(relation) or _inverse_relation(relation))
+        )
+        if not (direct_relevance or reverse_relevance):
+            continue
+        candidate_id = candidate.get("id")
+        if candidate_id is not None and candidate_id in seeded_ids:
+            continue
+        source_seed_rows.append(dict(candidate))
+        if candidate_id is not None:
+            seeded_ids.add(candidate_id)
+
     safe_count = max(4, min(int(match_count or 18), 24))
     candidates = _candidate_queries(working_query, pairs)
     futures = [
