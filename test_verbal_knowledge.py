@@ -1095,6 +1095,54 @@ class VerbalKnowledgeTests(unittest.TestCase):
 
 
 
+    def test_structured_formatter_rejects_direction_reversed_against_explicit_source(self):
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\\n"
+            "أ) كتاب : صفحة"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": "جزء من",
+                "relations": ["جزء من"],
+                "semantic_keys": ["part-of"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "الطرف الأول كل ويأتي بعده الجزء",
+                "family": "part_whole",
+                "direction": "whole_to_part",
+                "mechanism": "part_of",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {
+                    "label": "أ",
+                    "pair": "كتاب : صفحة",
+                    "description": "الكتاب كل والصفحة جزء منه",
+                    "family": "part_whole",
+                    "direction": "whole_to_part",
+                    "mechanism": "part_of",
+                    "intervention": "not_applicable",
+                    "matches": True,
+                    "reason": "الكل إلى الجزء.",
+                }
+            ],
+        }
+        answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), evidence
+        )
+        self.assertIn("لا يحافظ على اتجاه وآلية العلاقة", answer)
+        self.assertIn("الإجابة: غير محسومة", answer)
+        self.assertIn("(استنتاج لغوي)", answer)
+        self.assertNotIn("الإجابة: أ)", answer)
+
+
     def test_review_warning_on_unrelated_candidate_does_not_block_clean_exact_answer(self):
         query = (
             "كان : صار\n"
