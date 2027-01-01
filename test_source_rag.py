@@ -3200,10 +3200,10 @@ class SourceContextMatchQualityTests(unittest.TestCase):
             ),
         )
         query = (
-            "الباقي عمليات تحدث للماء\\n"
-            "أ) فوران\\n"
-            "ب) غليان\\n"
-            "ج) فيضان\\n"
+            "الباقي عمليات تحدث للماء\n"
+            "أ) فوران\n"
+            "ب) غليان\n"
+            "ج) فيضان\n"
             "د) انصهار"
         )
 
@@ -3241,7 +3241,7 @@ class SourceContextMatchQualityTests(unittest.TestCase):
         self.assertEqual(result["record_ids"], [7177])
         self.assertTrue(row["source_review_needs_review"])
         context = build_source_context([row])
-        self.assertIn("غير محسومة بسبب تحذير المراجعة", context)
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
         self.assertNotIn("الإجابة المسجلة في المصدر: أشقى", context)
 
     def test_ihab_multiple_choice_error_correction_remains_eligible(self):
@@ -4554,10 +4554,10 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "(البوتوكس التجميلي يخفف من ظهور التجاعيد حول العين)"
         )
         query = (
-            "يفهم من النص أن :\\n"
-            "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\\n"
-            "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\\n"
-            "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\\n"
+            "يفهم من النص أن :\n"
+            "أ) البوتوكس التجميلي أقدم من البوتوكس العلاجي\n"
+            "ب) البوتوكس العلاجي أقدم من البوتوكس التجميلي\n"
+            "ج) البوتوكس العادي لا يستخدم إلا في علاج العين\n"
             f"د) {saved_option}"
         )
         row = {
@@ -4580,7 +4580,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
             "stored_answer": saved_option,
             "passage_id": None,
             "passage_text": (
-                "القمر الصناعي ::\\n"
+                "القمر الصناعي ::\n"
                 "المحطة الفضائية عبارة عن قمر اصطناعي ضخم يدور حول الأرض مدة طويلة."
             ),
             "passage_title": None,
@@ -4606,7 +4606,7 @@ class VerbalPassageEvidenceTests(unittest.TestCase):
                 "التجميلي. وكانت بداية استخدام البوتوكس في عام ١٩٧٣ حيث تم استخدامه "
                 "في معالجة تقلص العضلات وانقباض الأجفان، ومن أبرز المعضلات التي حلها "
                 "البوتوكس العلاجي علاج كسل العين: وهو مرض لا يمكن للشخص المصاب به "
-                "التحكم في الجفن.\\n"
+                "التحكم في الجفن.\n"
                 "البوتوكس التجميلي يساعد في شد تجاعيد الوجه ورفعها وقلة ظهور التجاعيد "
                 "فيها ويساعد البوتوكس في علاج التجاعيد والتشنجات الحادثة في البشرة. "
                 "ويتم حقن إبر البوتوكس في جلسات من ١٠ إلى ١٥ دقيقة وتصبح نتيجة حقن "
@@ -5759,6 +5759,7 @@ class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
     def test_page_597_duplicate_block_preserves_review_flag_and_highlights(self):
         from source_rag import (
             _attach_verbal_source_metadata,
+            build_source_context,
             resolve_exact_source_answer,
         )
 
@@ -5846,6 +5847,10 @@ class IhabDuplicateContentBlockReviewEvidenceTests(unittest.TestCase):
         )
         result = resolve_exact_source_answer(query, [attached])
         self.assertEqual(result["status"], "review_required")
+        context = build_source_context([attached])
+        self.assertIn("أجزاء مفقودة", context)
+        self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: أ", context)
         context = build_source_context([attached])
         self.assertIn("أجزاء مفقودة", context)
         self.assertIn("لا يوجد مفتاح معتمد للاستخدام", context)
