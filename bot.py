@@ -60,6 +60,8 @@ from verbal_knowledge import (
     direct_analogy_source_diagnostics,
     format_analogy_section_lookup,
     format_direct_analogy_answer,
+    format_structured_analogy_answer,
+    should_retry_structured_analogy_answer,
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
     guard_verbal_answer_consistency,
@@ -590,15 +592,35 @@ def ask_gemini(
     prompt += f"\nسؤال الطالب:\n{user_text}\n"
     if verbal_evidence_context:
         prompt += (
-            "\n\nمتطلب تحقق إلزامي قبل اعتماد الإجابة: "
-            "اكتب العنوان حرفيًا: تحليل الخيارات للتحقق. "
-            "بعده اكتب سطرًا مستقلًا لكل خيار ظاهر، مع الحفاظ على حرفه الأصلي وترتيبه، "
-            "وبهذا القالب الحرفي: أ) [الحكم: لا يطابق] وصف العلاقة، أو "
-            "ب) [الحكم: يطابق] وصف العلاقة. "
-            "استخدم داخل الأقواس المربعة فقط إحدى العبارتين حرفيًا: الحكم: يطابق أو الحكم: لا يطابق. "
-            "لا تكتفِ بسرد الخيارات ولا تحذف أي خيار. إذا لم تستطع تصنيف كل الخيارات "
-            "بوضوح، فلا تكتب إجابة نهائية ولا تخمّن. لا تغيّر الأحرف الأصلية للخيارات "
-            "حتى لو كانت متباعدة مثل أ، ب، د."
+            "\n\nمهم جدًا: أخرج JSON صالحًا فقط دون أي كلام قبله أو بعده، لأن النتيجة ستُراجع آليًا. "
+            "استخدم هذا الشكل بالضبط: "
+            "{\"stem_relation\":{\"description\":\"وصف العلاقة الدقيقة\",\"family\":\"part_whole\","
+            "\"direction\":\"part_to_whole\",\"mechanism\":\"part_of\","
+            "\"intervention\":\"not_applicable\"},"
+            "\"options\":[{\"label\":\"أ\",\"pair\":\"نص الخيار كما ظهر\","
+            "\"description\":\"وصف علاقة هذا الخيار\",\"family\":\"...\","
+            "\"direction\":\"...\",\"mechanism\":\"...\",\"intervention\":\"...\","
+            "\"matches\":false,\"reason\":\"سبب مختصر\"}]} . "
+            "يجب أن تحتوي options على كل الخيارات وبالترتيب نفسه، وكل خيار يتضمن حرف الصورة ونصه المطابق تمامًا. "
+            "استخدم family وdirection وmechanism وintervention لتصنيف الزوج الأصلي وكل خيار على حدة؛ "
+            "لا تجعل matches صحيحة إلا إذا تطابقت الأبعاد الأساسية الثلاثة: family وdirection وmechanism. "
+            "family تصف نوع العلاقة، direction اتجاه الطرفين، mechanism بنية العلاقة أو التحول، "
+            "وintervention يصف هل العملية طبيعية أو بشرية أو بأداة؛ وهو سياق تفسيري ولا يلزم أن يكون متطابقًا "
+            "إذا كانت بنية العلاقة واتجاهها متماثلين. "
+            "استخدم رموزًا قصيرة باللغة الإنجليزية وبصيغة snake_case، ولا تكتب other أو unknown "
+            "ولا تستخدم وصفًا فضفاضًا مثل transformation وحده بدل تحديد نمط العلاقة واتجاهها. "
+            "مثال دقيق: ماء : ثلج وتفاح : عصير يمكن أن يشتركا في علاقة مادة أصلية تُستخدم لصنع ناتج مشتق "
+            "(family=material_to_derived_result, direction=source_to_result, mechanism=source_material_to_product)، "
+            "لأن الماء يُستخدم لصنع الثلج والتفاح يُستخدم لصنع العصير. قد تختلف وسيلة الإنتاج (تجمد طبيعي مقابل عصر بشري)، "
+            "لكن بنية العلاقة هنا هي مادة المصدر إلى المنتج الناتج؛ لا تجعل اختلاف التدخل وحده سببًا للرفض. "
+            "لا تعمم ذلك على كل تحول. مثال بلح : تمر وعنب : زبيب يصف تحولًا طبيعيًا في الثمرة بالنضج أو التجفيف "
+            "(family=fruit_state_transition, direction=raw_fruit_to_natural_state, mechanism=natural_maturation_or_dehydration)، "
+            "وهذه آلية مختلفة عن استخدام مادة لصنع منتج مثل العصير؛ لا تقبل تفاح : عصير لهذا المثال لمجرد أن كليهما تحول. "
+            "في المقابل، خبز : دقيق ومسمار : حديد يعكسان الترتيب من الناتج إلى المادة الأصلية، "
+            "فلا يطابقان اتجاه المادة إلى الناتج. "
+            "ومثال آخر: صفحة : كتاب علاقة part_whole باتجاه part_to_whole وآلية part_of؛ "
+            "حديقة : زهور تتجه من الكل إلى المحتويات وليست العلاقة نفسها. "
+            "لا تستخدم إجابة سؤال آخر كمفتاح للسؤال الحالي، وإذا لم يوجد خيار واحد تتطابق بنيته واتجاهه فاجعل النتيجة غير محسومة."
         )
     prompt += "\nاكتب الحل الآن:"
     try:
@@ -630,115 +652,51 @@ def ask_gemini(
             # Format first, then apply RTL protection exactly once to all <pre>
             # blocks, including any fraction blocks created by the formatter.
             answer_text = fix_bidi(format_quantitative_explanation(raw_response_text))
-        else:
-            answer_text = fix_bidi(raw_response_text)
-        if verbal_evidence_context:
-            current_options = (
-                verbal_evidence.get("options")
-                if isinstance(verbal_evidence, dict)
-                else None
+        elif verbal_evidence_context and isinstance(verbal_evidence, dict):
+            # The structured validator compares relation family, direction,
+            # mechanism, and intervention; a broad shared label cannot select a choice.
+            structured_answer = format_structured_analogy_answer(
+                raw_response_text,
+                verbal_evidence,
             )
-            guard_diagnostics = verbal_answer_consistency_diagnostics(
-                answer_text,
-                options=current_options,
-            )
-            if (
-                isinstance(current_options, list)
-                and len(current_options) >= 2
-                and guard_diagnostics.get("unique_analysis_index") is None
-                and (
-                    guard_diagnostics.get("analysis_count") != len(current_options)
-                    or any(
-                        status not in {"يطابق", "لا يطابق"}
-                        for status in guard_diagnostics.get("analysis_statuses", {}).values()
-                    )
+            if should_retry_structured_analogy_answer(structured_answer):
+                print(
+                    "Structured verbal analogy output was incomplete; "
+                    "requesting one schema-correction retry."
                 )
-            ):
-                # A single targeted retry repairs missing option-by-option judgments;
-                # it never bypasses the same strict consistency guard.
-                retry_prompt = build_verbal_option_recheck_prompt(
-                    classification_text,
-                    verbal_evidence_context,
-                    answer_text,
+                retry_contents = list(contents)
+                retry_contents[0] = (
+                    str(contents[0])
+                    + "\n\nهذه محاولة تصحيح واحدة لأن الرد السابق لم يطابق بنية JSON المطلوبة. "
+                    + "أعد قراءة الزوج الأصلي وكل الخيارات من الصورة المرفقة، ثم أخرج JSON كاملًا وصالحًا "
+                    + "بنفس المخطط السابق، مع خيار واحد لكل حرف ظاهر وبالنص المطابق تمامًا. "
+                    + "لا تضف خيارًا غير موجود، ولا تحذف خيارًا واضحًا، ولا تغيّر اتجاه العلاقة. "
+                    + "إذا كان جزء من الصورة غير مقروء فاحتفظ بحرفه واجعل النتيجة غير محسومة؛ لا تخمّن."
                 )
-                retry_contents = [retry_prompt]
-                if image_bytes:
-                    retry_contents.extend([
-                        "صورة السؤال الأصلية للمراجعة:",
-                        types.Part.from_bytes(data=image_bytes, mime_type=image_mime_type),
-                    ])
-                elif image_b64:
-                    retry_contents.extend([
-                        "صورة السؤال الأصلية للمراجعة:",
-                        types.Part.from_bytes(
-                            data=base64.b64decode(image_b64),
-                            mime_type=image_mime_type,
-                        ),
-                    ])
-                for index, source_image in enumerate(source_images or [], start=1):
-                    retry_contents.extend([
-                        f"صورة المصدر المرجعية رقم {index}:",
-                        types.Part.from_bytes(
-                            data=source_image["image_bytes"],
-                            mime_type=source_image.get("mime_type", "image/png"),
-                        ),
-                    ])
                 try:
                     retry_response = generate_gemini_content(
                         retry_contents,
                         thinking_level="MEDIUM" if (image_bytes or image_b64) else None,
                     )
-                    retry_text = fix_bidi(
-                        retry_response.text or ""
-                    )
-                    retry_diagnostics = verbal_answer_consistency_diagnostics(
+                    retry_text = retry_response.text or ""
+                    retry_answer = format_structured_analogy_answer(
                         retry_text,
-                        options=current_options,
+                        verbal_evidence,
                     )
-                    retry_is_complete = (
-                        retry_diagnostics.get("unique_analysis_index") is not None
-                        and (
-                            not retry_diagnostics.get("has_final_answer_label")
-                            or retry_diagnostics.get("selected_option_index")
-                            == retry_diagnostics.get("unique_analysis_index")
-                        )
-                    )
-                    if retry_is_complete:
-                        answer_text = retry_text
-                        guard_diagnostics = retry_diagnostics
-                        print(
-                            "Verbal option recheck: accepted complete unique analysis "
-                            f"(option_index={retry_diagnostics.get('unique_analysis_index')}, "
-                            f"options={len(current_options)})."
-                        )
+                    if not should_retry_structured_analogy_answer(retry_answer):
+                        structured_answer = retry_answer
+                        print("Structured verbal analogy correction retry: accepted.")
                     else:
-                        print(
-                            "Verbal option recheck: did not establish one unique match "
-                            f"(analysis_count={retry_diagnostics.get('analysis_count')}, "
-                            f"statuses={retry_diagnostics.get('analysis_statuses')})."
-                        )
+                        print("Structured verbal analogy correction retry: still incomplete; keeping safe first result.")
                 except Exception as retry_exc:
                     print(
-                        "Verbal option recheck unavailable:",
+                        "Structured verbal analogy correction retry unavailable:",
                         type(retry_exc).__name__,
                     )
-
-            guarded_text = guard_verbal_answer_consistency(
-                answer_text,
-                options=current_options,
-            )
-            if guarded_text != answer_text:
-                print(
-                    "Verbal answer consistency guard: "
-                    "status=withheld, "
-                    f"current_options={len(current_options or [])}, "
-                    f"selected_index={guard_diagnostics.get('selected_option_index')}, "
-                    f"unique_analysis_index={guard_diagnostics.get('unique_analysis_index')}, "
-                    f"analysis_count={guard_diagnostics.get('analysis_count')}, "
-                    f"analysis_statuses={guard_diagnostics.get('analysis_statuses')}."
-                )
-            answer_text = guarded_text
-        if verbal_evidence:
+            answer_text = fix_bidi(structured_answer)
+        else:
+            answer_text = fix_bidi(raw_response_text)
+        if verbal_evidence and not verbal_evidence_context:
             answer_text = format_verbal_answer_with_database_relations(
                 answer_text, verbal_evidence
             )
@@ -1006,22 +964,10 @@ def answer_multiple_photo_questions(
                     source_image_rows,
                     max_images=2 if has_conflicting_source_answers(source_image_rows) else 1,
                 )
-                source_review_blocks_analogy = any(
-                    isinstance(row, dict)
-                    and (
-                        bool(row.get("source_review_needs_review"))
-                        or bool(str(row.get("source_review_warning") or "").strip())
-                    )
-                    for row in list(exact_source_rows) + list(similar) + list(analogy_exact_rows or [])
-                )
-                verbal_evidence_context = (
-                    None
-                    if source_review_blocks_analogy
-                    else build_verbal_analogy_context(analogy_evidence)
-                )
-                verbal_evidence = (
-                    None if source_review_blocks_analogy else analogy_evidence
-                )
+                # Review warnings are filtered per source row during analogy retrieval.
+                # An unrelated similar question must not erase clean evidence for this stem.
+                verbal_evidence_context = build_verbal_analogy_context(analogy_evidence)
+                verbal_evidence = analogy_evidence
 
                 student_prompt = (
                     "طلب الطالب الأصلي:\n"
@@ -1437,23 +1383,9 @@ def process_photo_for_answer(reply_message, photo_message, student_instruction):
             analogy_evidence.get("exact_rows", [])
             if isinstance(analogy_evidence, dict) else []
         )
-        source_review_rows = (
-            list(exact_source_rows or [])
-            + list(similar or [])
-            + list(analogy_exact_rows or [])
-        )
-        source_review_blocks_direct_analogy = any(
-            isinstance(row, dict)
-            and (
-                bool(row.get("source_review_needs_review"))
-                or bool(str(row.get("source_review_warning") or "").strip())
-            )
-            for row in source_review_rows
-        )
         if (
             direct_analogy_answer
             and should_use_direct_analogy_answer(instruction)
-            and not source_review_blocks_direct_analogy
         ):
             sent_message = reply_safely(reply_message, direct_analogy_answer)
             answer_id = persist_answer_message(
@@ -1812,24 +1744,11 @@ def handle_text(message):
             analogy_evidence.get("exact_rows", [])
             if isinstance(analogy_evidence, dict) else []
         )
-        source_review_blocks_analogy = any(
-            isinstance(row, dict) and (
-                bool(row.get("source_review_needs_review"))
-                or bool(str(row.get("source_review_warning") or "").strip())
-            )
-            for row in (
-                list(exact_source_rows or [])
-                + list(similar or [])
-                + list(analogy_exact_rows or [])
-            )
-        )
-        verbal_evidence_for_response = (
-            None if source_review_blocks_analogy else analogy_evidence
-        )
-        verbal_evidence_context_for_response = (
-            None
-            if source_review_blocks_analogy
-            else build_verbal_analogy_context(analogy_evidence)
+        # Review warnings are handled per record in the analogy evidence builder.
+        # A warning on an unrelated retrieval candidate must not discard the whole set.
+        verbal_evidence_for_response = analogy_evidence
+        verbal_evidence_context_for_response = build_verbal_analogy_context(
+            analogy_evidence
         )
         # For verbal questions, use all retrieved rows as candidates for the
         # strict exact resolver. It still requires the normalized full stem and

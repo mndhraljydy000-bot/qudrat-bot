@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ from verbal_knowledge import (
     build_verbal_analogy_context,
     format_analogy_section_lookup,
     format_direct_analogy_answer,
+    format_structured_analogy_answer,
     parse_analogy_pairs,
     search_verbal_analogy_evidence,
     should_use_direct_analogy_answer,
@@ -107,9 +109,9 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "كان : صار ⭐️\n"
             "Anonymous Quiz\n"
             "58%\n"
-            "1.3K سيارة : طيارة\n"
+            "1.3K سيارة : طيارة ✓\n"
             "6%\n"
-            "146 طباعة : تأليف\n"
+            "✕ 146 طباعة : تأليف\n"
             "8%\n"
             "204 نحو : كتابة\n"
             "28%\n"
@@ -707,9 +709,282 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "سبب الاختيار: المبارزة نوع من القتال، مثلما أن صلة الرحم نوع من البر."
         ))
 
-    def test_formatter_preserves_linguistic_relation_when_source_has_no_complete_relation(self):
-        from verbal_knowledge import guard_verbal_answer_consistency
+    def test_structured_analogy_accepts_material_to_result_with_different_intervention(self):
+        pairs = parse_analogy_pairs(
+            "ماء : ثلج 🟢\n"
+            "اختبار سري\n"
+            "فضة : ذهب\n"
+            "خبز : دقيق\n"
+            "تفاح : عصير\n"
+            "مسمار : حديد\n"
+            "أجاب 3,326 شخصًا\n"
+            "5.1K 10:38 PM"
+        )
+        self.assertEqual(
+            [pair["display"] for pair in pairs],
+            [
+                "ماء : ثلج",
+                "فضة : ذهب",
+                "خبز : دقيق",
+                "تفاح : عصير",
+                "مسمار : حديد",
+            ],
+        )
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ب", "ج", "د"],
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": index, "relation": None, "records": [], "conflict": False}
+                for index in range(4)
+            ],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "مادة أصلية تتحول إلى ناتج مشتق ذي صورة جديدة",
+                "family": "material_to_derived_result",
+                "direction": "source_to_result",
+                "mechanism": "source_material_to_product",
+                "intervention": "natural",
+            },
+            "options": [
+                {
+                    "label": "أ", "pair": "فضة : ذهب",
+                    "description": "معدنان من الفئة نفسها",
+                    "family": "category", "direction": "category_to_category",
+                    "mechanism": "classification", "intervention": "not_applicable",
+                    "matches": False, "reason": "عنصران من فئة المعادن.",
+                },
+                {
+                    "label": "ب", "pair": "خبز : دقيق",
+                    "description": "ناتج ثم مادته الأصلية",
+                    "family": "material_to_source", "direction": "result_to_source",
+                    "mechanism": "ingredient_origin", "intervention": "human_mediated",
+                    "matches": False, "reason": "الترتيب معكوس.",
+                },
+                {
+                    "label": "ج", "pair": "تفاح : عصير",
+                    "description": "مادة أصلية تتحول إلى ناتج مشتق",
+                    "family": "material_to_derived_result",
+                    "direction": "source_to_result",
+                    "mechanism": "source_material_to_product",
+                    "intervention": "human_mediated",
+                    "matches": True, "reason": "التفاح مادة أصلية والعصير ناتجها.",
+                },
+                {
+                    "label": "د", "pair": "مسمار : حديد",
+                    "description": "منتج ومادته المصنوع منها",
+                    "family": "material_to_source", "direction": "result_to_source",
+                    "mechanism": "composition", "intervention": "human_mediated",
+                    "matches": False, "reason": "المسمار منتج والحديد مادته.",
+                },
+            ],
+        }
+        answer = format_structured_analogy_answer(json.dumps(payload, ensure_ascii=False), evidence)
+        self.assertIn("ج) تفاح : عصير — العلاقة:", answer)
+        self.assertIn("(يطابق)", answer)
+        self.assertIn("الإجابة: ج) تفاح : عصير", answer)
+        self.assertIn("تختلف وسيلة حدوثها", answer)
 
+
+    def test_structured_analogy_distinguishes_natural_fruit_transition_from_material_product(self):
+        pairs = parse_analogy_pairs(
+            "بلح : تمر\n"
+            "أ) عنب : زبيب\n"
+            "ب) تفاح : عصير"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [
+                {"option_index": 0, "relation": None, "records": [], "conflict": False},
+                {"option_index": 1, "relation": None, "records": [], "conflict": False},
+            ],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "ثمرة تتحول طبيعيًا بالنضج أو التجفيف إلى صورتها اللاحقة",
+                "family": "fruit_state_transition",
+                "direction": "raw_fruit_to_natural_state",
+                "mechanism": "natural_maturation_or_dehydration",
+                "intervention": "natural",
+            },
+            "options": [
+                {
+                    "label": "أ", "pair": "عنب : زبيب",
+                    "description": "العنب يتحول طبيعيًا إلى زبيب بالتجفيف",
+                    "family": "fruit_state_transition",
+                    "direction": "raw_fruit_to_natural_state",
+                    "mechanism": "natural_maturation_or_dehydration",
+                    "intervention": "natural",
+                    "matches": True, "reason": "تحول طبيعي في الثمرة.",
+                },
+                {
+                    "label": "ب", "pair": "تفاح : عصير",
+                    "description": "التفاح مادة تستخدم لصنع العصير",
+                    "family": "material_to_derived_result",
+                    "direction": "source_to_result",
+                    "mechanism": "source_material_to_product",
+                    "intervention": "human_mediated",
+                    "matches": False, "reason": "مادة خام إلى منتج يُصنع منها.",
+                },
+            ],
+        }
+        answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), evidence
+        )
+        self.assertIn("أ) عنب : زبيب — العلاقة:", answer)
+        self.assertIn("(يطابق)", answer)
+        self.assertIn("ب) تفاح : عصير — العلاقة:", answer)
+        self.assertIn("(لا يطابق)", answer)
+        self.assertIn("الإجابة: أ) عنب : زبيب", answer)
+        self.assertNotIn("الإجابة: ب)", answer)
+
+
+    def test_structured_analogy_retries_schema_failures_but_not_true_ambiguity(self):
+        from verbal_knowledge import should_retry_structured_analogy_answer
+
+        self.assertTrue(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ تعذر التحقق من تحليل الخيارات المنظم."
+            )
+        )
+        self.assertTrue(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ عدد أحكام الخيارات لا يطابق الخيارات الظاهرة."
+            )
+        )
+        self.assertTrue(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ تحليل النموذج لا يحافظ على اتجاه وآلية العلاقة المحددة صراحة في المصدر."
+            )
+        )
+        self.assertFalse(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ أكثر من خيار يطابق العلاقة بالمواصفات نفسها."
+            )
+        )
+        self.assertFalse(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ لم تُقرأ جميع أحرف الخيارات بالتتابع."
+            )
+        )
+        self.assertFalse(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ توجد علاقات مصدرية مختلفة للزوج الأصلي."
+            )
+        )
+
+
+    def test_structured_formatter_cannot_override_two_matching_saved_kan_sara_keys(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        options = parse_analogy_pairs(query)[1:]
+        first = row(
+            5019,
+            "كان : صار",
+            ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            answer="سيارة : طيارة",
+            explanation=None,
+        )
+        second = row(
+            5045,
+            "كان : صار",
+            ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            answer="طيارة : سيارة",
+            explanation="العلاقة: فئة",
+        )
+        evidence = {
+            "stem": parse_analogy_pairs(query)[0],
+            "options": options,
+            "exact_rows": [first, second],
+            "stem_relation_evidence": {
+                "relation": "فئة", "relations": ["فئة"],
+                "semantic_keys": ["category"], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        contradictory_model = json.dumps({
+            "stem_relation": {
+                "description": "انتقال إلى مرحلة تالية",
+                "family": "chronological_sequence",
+                "direction": "before_to_after",
+                "mechanism": "temporal_progression",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {
+                    "label": label, "pair": pair["display"],
+                    "description": "علاقة مختلفة",
+                    "family": "other_relation", "direction": "other_direction",
+                    "mechanism": "other_mechanism", "intervention": "not_applicable",
+                    "matches": index == 1, "reason": "تخمين من النموذج.",
+                }
+                for index, (label, pair) in enumerate(zip(["أ", "ب", "ج", "د"], options))
+            ],
+        }, ensure_ascii=False)
+        answer = format_structured_analogy_answer(contradictory_model, evidence)
+        self.assertIn("العلاقة: فئة", answer)
+        self.assertIn("الإجابة: أ) سيارة : طيارة", answer)
+        self.assertNotIn("الإجابة: ب)", answer)
+        self.assertNotIn("تطور", answer)
+        self.assertNotIn("مرحلة زمنية", answer)
+
+
+    def test_structured_formatter_withholds_when_an_ocr_choice_is_missing(self):
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\n"
+            "أ) قرية : مدينة\n"
+            "ب) [غير واضح]\n"
+            "ج) انكسار : انعكاس\n"
+            "د) شجاعة : قوة"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "الطرف الأول جزء من الطرف الثاني",
+                "family": "part_whole",
+                "direction": "part_to_whole",
+                "mechanism": "part_of",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {"label": "أ", "pair": "قرية : مدينة"},
+                {"label": "ج", "pair": "انكسار : انعكاس"},
+                {"label": "د", "pair": "شجاعة : قوة"},
+            ],
+        }
+        answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), evidence
+        )
+        self.assertIn("لم تُقرأ جميع أحرف الخيارات بالتتابع", answer)
+        self.assertIn("الإجابة: غير محسومة", answer)
+
+    def test_structured_analogy_invalid_or_incomplete_json_never_guesses(self):
         pairs = parse_analogy_pairs(
             "ماء : ثلج\n"
             "أ) فضة : ذهب\n"
@@ -724,32 +999,291 @@ class VerbalKnowledgeTests(unittest.TestCase):
             "stem_relation_evidence": {
                 "relation": None, "relations": [], "semantic_keys": [], "conflict": False,
             },
-            "option_relation_evidence": [
-                {"option_index": 0, "relation": None, "records": [], "conflict": False},
-                {"option_index": 1, "relation": None, "records": [], "conflict": False},
-                {"option_index": 2, "relation": None, "records": [], "conflict": False},
-                {"option_index": 3, "relation": None, "records": [], "conflict": False},
+            "option_relation_evidence": [],
+        }
+        answer = format_structured_analogy_answer(
+            '{"stem_relation":{"description":"تحول","family":"state_transition"},'
+            '"options":[]}',
+            evidence,
+        )
+        self.assertIn("الإجابة: غير محسومة", answer)
+        self.assertNotIn("الإجابة: ج)", answer)
+
+
+    def test_incomplete_reversed_part_whole_record_supplies_relation_only(self):
+        query = (
+            "صفحة : كتاب\n"
+            "أ) قرية : مدينة\n"
+            "ب) حديقة : زهور\n"
+            "ج) انكسار : انعكاس\n"
+            "د) شجاعة : قوة"
+        )
+        reverse_record = row(
+            4954,
+            "كتاب : صفحة",
+            ["مجلة : مقال", "غرفة : بيت"],
+            "مجلة : مقال",
+            "العلاقة: فيه",
+        )
+        reverse_record["incomplete"] = True
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}),
+            query,
+            source_rows=[reverse_record],
+        )
+        self.assertEqual(result["exact_rows"], [])
+        # "فيه" is ambiguous in Arabic; preserve the source wording as a clue,
+        # but do not silently convert it into a confirmed part-whole relation.
+        self.assertEqual(result["stem_relation_evidence"]["relation"], "فيه")
+        self.assertNotIn("contains", result["stem_relation_evidence"]["semantic_keys"])
+        self.assertTrue(result["stem_relation_only"])
+        self.assertIsNone(build_direct_analogy_decision(result))
+        self.assertIsNone(format_direct_analogy_answer(result))
+        context = build_verbal_analogy_context(result)
+        self.assertIn("العلاقة المتاحة للزوج الأصلي", context)
+        self.assertIn("فيه", context)
+        self.assertNotIn("جزء من", context)
+        self.assertIn("لا تستخدم إجابته أو خياراته كمفتاح", context)
+        self.assertNotIn("مجلة : مقال", context)
+
+        # The ambiguous reverse hint must remain relation-only, while the
+        # structured language analysis may still compare the actual visible options.
+        payload = {
+            "stem_relation": {
+                "description": "الطرف الأول جزء من الطرف الثاني",
+                "family": "part_whole",
+                "direction": "part_to_whole",
+                "mechanism": "part_of",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {
+                    "label": "أ", "pair": "قرية : مدينة",
+                    "description": "القرية جزء من المدينة",
+                    "family": "part_whole", "direction": "part_to_whole",
+                    "mechanism": "part_of", "intervention": "not_applicable",
+                    "matches": True, "reason": "جزء إلى كل.",
+                },
+                {
+                    "label": "ب", "pair": "حديقة : زهور",
+                    "description": "الحديقة تحتوي الزهور",
+                    "family": "container_contents", "direction": "whole_to_contents",
+                    "mechanism": "containment", "intervention": "not_applicable",
+                    "matches": False, "reason": "كل إلى محتويات.",
+                },
+                {
+                    "label": "ج", "pair": "انكسار : انعكاس",
+                    "description": "ظاهرتان مختلفتان",
+                    "family": "other_relation", "direction": "event_to_event",
+                    "mechanism": "distinct_phenomena", "intervention": "not_applicable",
+                    "matches": False, "reason": "لا توجد علاقة جزء وكل.",
+                },
+                {
+                    "label": "د", "pair": "شجاعة : قوة",
+                    "description": "صفة ودرجة",
+                    "family": "property_attribute", "direction": "attribute_to_degree",
+                    "mechanism": "quality", "intervention": "not_applicable",
+                    "matches": False, "reason": "صفة ودرجة.",
+                },
             ],
         }
-        model_answer = (
-            "العلاقة: يتحول من سائل إلى صلب (استنتاج لغوي غير موثق مباشرة في القاعدة)\n"
-            "أ) فضة : ذهب: معدنان من الفئة نفسها (لا يطابق)\n"
-            "ب) خبز : دقيق: منتج ومادة خام (لا يطابق)\n"
-            "ج) تفاح : عصير: مادة تتحول إلى منتج (يطابق)\n"
-            "د) مسمار : حديد: مصنوع من مادة (لا يطابق)\n"
-            "الإجابة الصحيحة: ج) تفاح : عصير\n"
-            "سبب الاختيار: التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."
+        structured_answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), result
         )
-        guarded = guard_verbal_answer_consistency(model_answer, options=pairs[1:])
-        self.assertEqual(guarded, model_answer)
-        formatted = format_verbal_answer_with_database_relations(guarded, evidence)
-        self.assertIn("العلاقة: يتحول من سائل إلى صلب", formatted)
-        self.assertIn("استنتاج لغوي", formatted)
-        self.assertNotIn("العلاقة المستنتجة: مادة تتحول إلى منتج", formatted)
-        self.assertNotIn("التقييم: يطابق", formatted)
-        self.assertIn("التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة.", formatted)
-        self.assertTrue(formatted.endswith("التفاح يمكن تحويله إلى عصير، وهو ما يطابق العلاقة."))
-        self.assertNotIn("العلاقة: غير مسجلة.", formatted)
+        self.assertIn(
+            "العلاقة: الطرف الأول جزء من الطرف الثاني (استنتاج لغوي).",
+            structured_answer,
+        )
+        self.assertIn("الإجابة: أ) قرية : مدينة", structured_answer)
+        self.assertNotIn("الإجابة: ب)", structured_answer)
+
+
+    def test_explicit_contains_label_can_be_inverted_for_reversed_relation_only_row(self):
+        query = (
+            "صفحة : كتاب\n"
+            "أ) قرية : مدينة\n"
+            "ب) حديقة : زهور"
+        )
+        reverse_record = row(
+            4955,
+            "كتاب : صفحة",
+            ["مجلة : مقال", "غرفة : بيت"],
+            "مجلة : مقال",
+            "العلاقة: يحتوي على",
+        )
+        reverse_record["incomplete"] = True
+        result = search_verbal_analogy_evidence(
+            FakeRpc({}), query, source_rows=[reverse_record]
+        )
+        self.assertEqual(result["exact_rows"], [])
+        self.assertEqual(result["stem_relation_evidence"]["relation"], "جزء من")
+        self.assertTrue(result["stem_relation_only"])
+        context = build_verbal_analogy_context(result)
+        self.assertIn("جزء من", context)
+        self.assertIn("لا تستخدم إجابته أو خياراته كمفتاح", context)
+
+
+    def test_structured_part_whole_profile_selects_only_same_direction_option(self):
+        # OCR may walk the two-column page by screen position: B, A, D, C.
+        # The parser must restore the original answer-label order.
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\n"
+            "ب) حديقة : زهور\n"
+            "أ) قرية : مدينة\n"
+            "د) شجاعة : قوة\n"
+            "ج) انكسار : انعكاس"
+        )
+        self.assertEqual(
+            [pair["option_label"] for pair in pairs[1:]],
+            ["أ", "ب", "ج", "د"],
+        )
+        self.assertEqual(
+            [pair["display"] for pair in pairs[1:]],
+            ["قرية : مدينة", "حديقة : زهور", "انكسار : انعكاس", "شجاعة : قوة"],
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": "جزء من", "relations": ["جزء من"],
+                "semantic_keys": ["part-of"], "conflict": False,
+            },
+            "stem_relation_only": True,
+            "option_relation_evidence": [
+                {"option_index": index, "relation": None, "records": [], "conflict": False}
+                for index in range(4)
+            ],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "الطرف الأول جزء من الطرف الثاني",
+                "family": "part_whole", "direction": "part_to_whole",
+                "mechanism": "part_of", "intervention": "not_applicable",
+            },
+            "options": [
+                {
+                    "label": "أ", "pair": "قرية : مدينة",
+                    "description": "القرية جزء من المدينة",
+                    "family": "part_whole", "direction": "part_to_whole",
+                    "mechanism": "part_of", "intervention": "not_applicable",
+                    "matches": True, "reason": "جزء إلى كل.",
+                },
+                {
+                    "label": "ب", "pair": "حديقة : زهور",
+                    "description": "الحديقة تحتوي الزهور",
+                    "family": "container_contents", "direction": "whole_to_contents",
+                    "mechanism": "containment", "intervention": "not_applicable",
+                    "matches": False, "reason": "كل إلى محتويات.",
+                },
+                {
+                    "label": "ج", "pair": "انكسار : انعكاس",
+                    "description": "ظاهرتان مختلفتان",
+                    "family": "other_relation", "direction": "event_to_event",
+                    "mechanism": "distinct_phenomena", "intervention": "not_applicable",
+                    "matches": False, "reason": "لا توجد علاقة جزء وكل.",
+                },
+                {
+                    "label": "د", "pair": "شجاعة : قوة",
+                    "description": "صفة ودرجة",
+                    "family": "property_attribute", "direction": "attribute_to_degree",
+                    "mechanism": "quality", "intervention": "not_applicable",
+                    "matches": False, "reason": "صفة ودرجة.",
+                },
+            ],
+        }
+        answer = format_structured_analogy_answer(json.dumps(payload, ensure_ascii=False), evidence)
+        self.assertIn("الإجابة: أ) قرية : مدينة", answer)
+        self.assertIn("العلاقة: الطرف الأول جزء من الطرف الثاني", answer)
+        self.assertIn("ب) حديقة : زهور — العلاقة:", answer)
+        self.assertIn("(لا يطابق)", answer)
+
+
+
+    def test_structured_formatter_rejects_direction_reversed_against_explicit_source(self):
+        pairs = parse_analogy_pairs(
+            "صفحة : كتاب\n"
+            "أ) كتاب : صفحة"
+        )
+        evidence = {
+            "stem": pairs[0],
+            "options": pairs[1:],
+            "exact_rows": [],
+            "stem_relation_evidence": {
+                "relation": "جزء من",
+                "relations": ["جزء من"],
+                "semantic_keys": ["part-of"],
+                "conflict": False,
+            },
+            "option_relation_evidence": [],
+        }
+        payload = {
+            "stem_relation": {
+                "description": "الطرف الأول كل ويأتي بعده الجزء",
+                "family": "part_whole",
+                "direction": "whole_to_part",
+                "mechanism": "part_of",
+                "intervention": "not_applicable",
+            },
+            "options": [
+                {
+                    "label": "أ",
+                    "pair": "كتاب : صفحة",
+                    "description": "الكتاب كل والصفحة جزء منه",
+                    "family": "part_whole",
+                    "direction": "whole_to_part",
+                    "mechanism": "part_of",
+                    "intervention": "not_applicable",
+                    "matches": True,
+                    "reason": "الكل إلى الجزء.",
+                }
+            ],
+        }
+        answer = format_structured_analogy_answer(
+            json.dumps(payload, ensure_ascii=False), evidence
+        )
+        self.assertIn("لا يحافظ على اتجاه وآلية العلاقة", answer)
+        self.assertIn("الإجابة: غير محسومة", answer)
+        self.assertIn("(استنتاج لغوي)", answer)
+        self.assertNotIn("الإجابة: أ)", answer)
+
+
+    def test_review_warning_on_unrelated_candidate_does_not_block_clean_exact_answer(self):
+        query = (
+            "كان : صار\n"
+            "أ) سيارة : طيارة\n"
+            "ب) طباعة : تأليف\n"
+            "ج) نحو : كتابة\n"
+            "د) حدث : زمان"
+        )
+        clean_one = row(
+            5019, "كان : صار",
+            ["سيارة : طيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "سيارة : طيارة",
+        )
+        clean_two = row(
+            5045, "كان : صار",
+            ["طيارة : سيارة", "كتابة : نحو", "طباعة : تأليف", "حدث : زمان"],
+            "طيارة : سيارة", "فئة",
+        )
+        unrelated = row(99001, "قلم : كتابة", [], "قلم : كتابة", "العلاقة: أداة واستخدام")
+        unrelated["source_review_needs_review"] = True
+        unrelated["source_review_warning"] = "warning unrelated to current question"
+        responses = {
+            query: [clean_one, clean_two, unrelated],
+            "كان صار": [clean_one, clean_two, unrelated],
+            "سيارة طيارة": [clean_one, clean_two, unrelated],
+            "طباعة تأليف": [clean_one, clean_two, unrelated],
+            "نحو كتابة": [clean_one, clean_two, unrelated],
+            "حدث زمان": [clean_one, clean_two, unrelated],
+        }
+        result = search_verbal_analogy_evidence(FakeRpc(responses), query)
+        decision = build_direct_analogy_decision(result)
+        self.assertEqual(decision["status"], "supported")
+        self.assertEqual(decision["option_index"], 0)
+        self.assertEqual(decision["support_count"], 2)
+        self.assertGreater(result["review_flagged_other_count"], 0)
+        self.assertNotIn(99001, [item.get("id") for item in result["rows"]])
 
     def test_formatter_can_resolve_one_uniquely_matching_model_analysis_without_final_line(self):
         from verbal_knowledge import guard_verbal_answer_consistency
@@ -2052,6 +2586,41 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("should_use_direct_analogy_answer", called)
         self.assertIn("ask_gemini", called)
         self.assertIn("guard_exact_source_answer_consistency", called)
+
+    def test_photo_handler_uses_direct_source_analogy_before_gemini(self):
+        import ast
+        from pathlib import Path
+
+        source = Path("bot.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        handler = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "process_photo_for_answer"
+        )
+        calls = [
+            node for node in ast.walk(handler)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+        ]
+        called_names = {node.func.id for node in calls}
+        self.assertIn("search_verbal_analogy_evidence", called_names)
+        self.assertIn("format_direct_analogy_answer", called_names)
+        self.assertIn("should_use_direct_analogy_answer", called_names)
+        self.assertIn("ask_gemini", called_names)
+
+        direct_call_lines = [
+            node.lineno for node in calls
+            if node.func.id == "format_direct_analogy_answer"
+        ]
+        gemini_call_lines = [
+            node.lineno for node in calls
+            if node.func.id == "ask_gemini"
+        ]
+        self.assertTrue(direct_call_lines)
+        self.assertTrue(gemini_call_lines)
+        self.assertLess(min(direct_call_lines), min(gemini_call_lines))
+
 
     def test_generation_model_is_pinned_to_flash_lite(self):
         import ast

@@ -29,6 +29,45 @@ class QuestionRoutingTests(unittest.TestCase):
         self.assertEqual(result["subcategory"], "analogy")
         self.assertEqual(result["confidence"], "high")
 
+    def test_classifies_telegram_poll_screenshots_as_verbal_analogies(self):
+        poll_result = (
+            "كان : صار ⭐️\n"
+            "Anonymous Quiz\n"
+            "58%\n"
+            "1.3K سيارة : طيارة ✓\n"
+            "6%\n"
+            "✕ 146 طباعة : تأليف\n"
+            "8%\n"
+            "204 نحو : كتابة\n"
+            "28%\n"
+            "662 حدث : زمان\n"
+            "2,410 answered\n"
+            "O 4.3K 11:12 PM"
+        )
+        quiz_post = (
+            "ماء : ثلج 🟢\n"
+            "اختبار سري\n"
+            "فضة : ذهب\n"
+            "خبز : دقيق\n"
+            "تفاح : عصير\n"
+            "مسمار : حديد\n"
+            "أجاب 3,326 شخصًا\n"
+            "5.1K 10:38 PM"
+        )
+        page_scan = (
+            "١٢ صفحة : كتاب\n"
+            "أ) قرية : مدينة\n"
+            "ب) حديقة : زهور\n"
+            "ج) انكسار : انعكاس\n"
+            "د) شجاعة : قوة"
+        )
+        for text in (poll_result, quiz_post, page_scan):
+            with self.subTest(text=text[:30]):
+                result = classify_question_kind(text)
+                self.assertEqual(result["category"], "verbal")
+                self.assertEqual(result["subcategory"], "analogy")
+                self.assertEqual(result["confidence"], "high")
+
     def test_classifies_reading_comprehension_before_generic_verbal(self):
         result = classify_question_kind("ماذا نستنتج من النص؟\nأ) الصبر\nب) العلم\nج) العمل")
         self.assertEqual(result["subcategory"], "reading_comprehension")
@@ -104,10 +143,10 @@ class QuestionRoutingTests(unittest.TestCase):
 
     def test_classifies_odd_one_out_from_shared_meaning_instruction(self):
         text = (
-            "لا تشاركهم المعنى\\n"
-            "أ) حقل\\n"
-            "ب) سكة\\n"
-            "ج) درب\\n"
+            "لا تشاركهم المعنى\n"
+            "أ) حقل\n"
+            "ب) سكة\n"
+            "ج) درب\n"
             "د) جادة"
         )
         result = classify_question_kind(text)
@@ -159,7 +198,7 @@ class QuestionRoutingTests(unittest.TestCase):
 
     def test_classifies_parenthesized_meaning_prompt_as_vocabulary(self):
         result = classify_question_kind(
-            "معنى (تأزم):\\nأ) تعقد\\nب) تفكك"
+            "معنى (تأزم):\nأ) تعقد\nب) تفكك"
         )
         self.assertEqual(result["category"], "verbal")
         self.assertEqual(result["subcategory"], "vocabulary_candidate")
@@ -167,29 +206,29 @@ class QuestionRoutingTests(unittest.TestCase):
 
     def test_classifies_word_meaning_prompt_without_space_as_vocabulary(self):
         result = classify_question_kind(
-            "معنى(تأزم):\\nأ) تعقد\\nب) تفكك"
+            "معنى(تأزم):\nأ) تعقد\nب) تفكك"
         )
         self.assertEqual(result["subcategory"], "vocabulary_candidate")
 
     def test_text_anchored_meaning_question_stays_reading_comprehension(self):
         result = classify_question_kind(
-            "ما معنى (لا تأبى عليك) حسب النص:\\n"
-            "أ) النفور منها\\nب) التقرب منك"
+            "ما معنى (لا تأبى عليك) حسب النص:\n"
+            "أ) النفور منها\nب) التقرب منك"
         )
         self.assertEqual(result["category"], "verbal")
         self.assertEqual(result["subcategory"], "reading_comprehension")
 
     def test_word_prompt_that_says_it_indicates_meaning_is_vocabulary(self):
         result = classify_question_kind(
-            "كلمة (تقلبات) تدل على:\\nأ) المفاجأة\\nب) التوقع"
+            "كلمة (تقلبات) تدل على:\nأ) المفاجأة\nب) التوقع"
         )
         self.assertEqual(result["subcategory"], "vocabulary_candidate")
 
     def test_explicit_vocabulary_marker_precedes_ocr_colon_pairs(self):
         text = (
-            "معنى كلمة تأزم\\n"
-            "أ) تعقد\\nب) تفكك\\n"
-            "أ - القسم : اللفظي\\n"
+            "معنى كلمة تأزم\n"
+            "أ) تعقد\nب) تفكك\n"
+            "أ - القسم : اللفظي\n"
             "ب - الإجابة : تم الالتزام بتعليمة عدم الحل"
         )
         result = classify_question_kind(text)
@@ -198,9 +237,9 @@ class QuestionRoutingTests(unittest.TestCase):
 
     def test_explicit_reading_marker_precedes_ocr_colon_pairs(self):
         text = (
-            "ما معنى لا تأبى عليك حسب النص\\n"
-            "أ) النفور منها\\nب) التقرب منك\\n"
-            "أ - القسم : اللفظي\\n"
+            "ما معنى لا تأبى عليك حسب النص\n"
+            "أ) النفور منها\nب) التقرب منك\n"
+            "أ - القسم : اللفظي\n"
             "ب - الإجابة : تم الالتزام بتعليمة عدم الحل"
         )
         result = classify_question_kind(text)
@@ -211,10 +250,10 @@ class QuestionRoutingTests(unittest.TestCase):
         from question_routing import temporal_decade_guidance
 
         question = (
-            "معركة ذات الصواري كانت في:\\n"
-            "أ) الربع الثاني من القرن السابع\\n"
-            "ب) العقد السادس من القرن السابع\\n"
-            "ج) الربع الثالث من القرن السادس\\n"
+            "معركة ذات الصواري كانت في:\n"
+            "أ) الربع الثاني من القرن السابع\n"
+            "ب) العقد السادس من القرن السابع\n"
+            "ج) الربع الثالث من القرن السادس\n"
             "د) العقد الخامس من القرن السادس"
         )
         guidance = temporal_decade_guidance(question)
