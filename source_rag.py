@@ -2394,7 +2394,7 @@ def _select_aggregate_verbal_passage_segment(
     stem_text = _source_query_stem(question_text)
     has_alternative_stems = (
         "//" in stem_text
-        or bool(re.search(r"\\s+/\\s+", stem_text))
+        or bool(re.search(r"\s+/\s+", stem_text))
     )
     # When a source row stores several mutually exclusive wordings, do not
     # combine their generic stem tokens. Let the complete saved choices select
