@@ -5338,17 +5338,22 @@ class IhabNumberedParagraphScopeTests(unittest.TestCase):
             "١. فقرة أولى لا ينبغي إرسالها.\n"
             "٢. فقرة ثانية مطلوبة تتحدث عن محاكي الطيران وتدريب الطيارين.\n"
             "٣. فقرة ثالثة لا ينبغي إرسالها.\n"
-            "(٤) فقرة رابعة."
+            "(٤) فقرة رابعة.\n"
+            "هـ. فقرة خامسة عن الزلازل."
         )
         self.assertEqual(
             [number for number, _, _ in _numbered_paragraph_markers(text)],
-            [1, 2, 3, 4],
+            [1, 2, 3, 4, 5],
         )
         excerpt = _extract_numbered_paragraph_excerpt(text, 2)
         self.assertIsNotNone(excerpt)
         self.assertIn("فقرة ثانية مطلوبة", excerpt)
         self.assertNotIn("فقرة أولى", excerpt)
         self.assertNotIn("فقرة ثالثة", excerpt)
+        fifth_excerpt = _extract_numbered_paragraph_excerpt(text, 5)
+        self.assertIsNotNone(fifth_excerpt)
+        self.assertIn("فقرة خامسة عن الزلازل", fifth_excerpt)
+        self.assertNotIn("فقرة رابعة", fifth_excerpt)
 
     def test_ihab_question_4224_saved_number_prefix_matches_incoming_stem(self):
         from source_rag import (
