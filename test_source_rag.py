@@ -3177,6 +3177,8 @@ class SourceContextMatchQualityTests(unittest.TestCase):
         self.assertEqual(result["status"], "review_required")
 
     def test_ihab_open_answer_with_correction_note_conflict_requires_review(self):
+        from source_rag import build_source_context
+
         row = question(
             "ihab_verbal",
             id=7177,
@@ -3196,6 +3198,10 @@ class SourceContextMatchQualityTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "review_required")
         self.assertEqual(result["record_ids"], [7177])
+        self.assertTrue(row["source_review_needs_review"])
+        context = build_source_context([row])
+        self.assertIn("غير محسومة بسبب تحذير المراجعة", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: أشقى", context)
 
     def test_ihab_multiple_choice_error_correction_remains_eligible(self):
         row = question(
