@@ -5866,6 +5866,52 @@ class IhabCompleteFlagSingleOptionTests(unittest.TestCase):
 
 
 class IhabParagraphProvenanceGuardTests(unittest.TestCase):
+    def test_unresolved_q4584_context_omits_saved_key_explanation_and_wrong_passages(self):
+        from source_rag import build_source_context
+
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text="يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان:",
+            options=[
+                "يدرك طريقة عملها",
+                "يدرك عدم واقعيتها",
+                "غير واع بعدم واقعيتها",
+                "غير مدرك لأبعاد جاذبيتها",
+            ],
+            stored_answer="ج",
+            explanation="شرح خاص بالقطعة القديمة لا يجوز استعماله.",
+            passage_text="(٤) تتحدث هذه الفقرة عن إحراق الكتب في بيت التوحيدي.",
+            passage_title="قطعة التوحيدي",
+            passage_highlights=["جملة مظللة من القطعة الخاطئة"],
+            source_passage_notes=["ملاحظة خاصة بالقطعة القديمة"],
+            related_passage_segments=[
+                {
+                    "paragraph_number": 4,
+                    "passage_text": "(٤) فقرة بديلة غير مؤكدة عن إحراق الكتب.",
+                    "scan_page": 230,
+                }
+            ],
+            source_passage_context_warning=(
+                "ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق؛ لا تستخدم المقطع المرتبط."
+            ),
+            needs_image=False,
+            incomplete=False,
+        )
+
+        context = build_source_context([row])
+
+        self.assertIn("ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق", context)
+        self.assertIn("لا تستخدم المفتاح أو الشرح", context)
+        self.assertNotIn("الإجابة المسجلة في المصدر: ج", context)
+        self.assertNotIn("شرح خاص بالقطعة القديمة", context)
+        self.assertNotIn("إحراق الكتب", context)
+        self.assertNotIn("جملة مظللة من القطعة الخاطئة", context)
+        self.assertNotIn("ملاحظة خاصة بالقطعة القديمة", context)
+        self.assertNotIn("فقرة بديلة غير مؤكدة", context)
+
     def test_unresolved_q4584_paragraph_blocks_exact_key_from_context_and_guard(self):
         from source_rag import can_apply_exact_verbal_source_answer
 
