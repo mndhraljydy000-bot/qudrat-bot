@@ -870,6 +870,11 @@ class VerbalKnowledgeTests(unittest.TestCase):
                 "الإجابة: غير محسومة؛ تحليل النموذج لا يحافظ على اتجاه وآلية العلاقة المحددة صراحة في المصدر."
             )
         )
+        self.assertTrue(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ وصف العلاقة عام أو غير محدد بما يكفي للمقارنة."
+            )
+        )
         self.assertFalse(
             should_retry_structured_analogy_answer(
                 "الإجابة: غير محسومة؛ أكثر من خيار يطابق العلاقة بالمواصفات نفسها."
