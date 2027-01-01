@@ -5074,9 +5074,17 @@ def build_source_context(
         answer = question.get("stored_answer")
         verified = bool(question.get("verified"))
         explanation = question.get("explanation")
+        source_passage_context_warning = str(
+            question.get("source_passage_context_warning") or ""
+        ).strip()
+        paragraph_context_unresolved = bool(
+            source_code == "ihab_verbal"
+            and subcategory == "reading_comprehension"
+            and source_passage_context_warning
+        )
         relation_hint = (
             None
-            if bool(question.get("incomplete"))
+            if bool(question.get("incomplete")) or paragraph_context_unresolved
             else _source_relation_hint(
                 question.get("question_text"),
                 explanation,
@@ -5119,14 +5127,6 @@ def build_source_context(
         source_review_warning = str(question.get("source_review_warning") or "").strip()
         source_review_flagged = bool(question.get("source_review_needs_review")) or bool(
             source_review_warning
-        )
-        source_passage_context_warning = str(
-            question.get("source_passage_context_warning") or ""
-        ).strip()
-        paragraph_context_unresolved = bool(
-            source_code == "ihab_verbal"
-            and subcategory == "reading_comprehension"
-            and source_passage_context_warning
         )
         answer_line = (
             "لا تستخدم الإجابة المسجلة: هذا السجل معلّم بأنه غير مكتمل."
@@ -5218,12 +5218,20 @@ def build_source_context(
             (
                 "شرح المصدر المستخرج: غير مستخدم لأن السجل معلّم بأنه غير مكتمل."
                 if incomplete
-                else f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}"
+                else (
+                    "شرح المصدر المستخرج: غير مستخدم لأن ارتباط الفقرة المطلوبة بموضوع السؤال غير متحقق."
+                    if paragraph_context_unresolved
+                    else f"شرح المصدر المستخرج: {explanation if explanation else 'لا يوجد شرح محفوظ'}"
+                )
             ),
             (
                 f"ملاحظة العلاقة المسجلة في المصدر: {relation_hint}."
                 if relation_hint
-                else "ملاحظة العلاقة المسجلة في المصدر: لا توجد."
+                else (
+                    "ملاحظة العلاقة المسجلة في المصدر: غير مستخدمة بسبب عدم التحقق من الفقرة المطلوبة."
+                    if paragraph_context_unresolved
+                    else "ملاحظة العلاقة المسجلة في المصدر: لا توجد."
+                )
             ),
             f"هل يعتمد السؤال على صورة/رسم؟: {'نعم' if needs_image else 'غير محدد أنه يحتاج صورة'}.",
             page_audit_line,
@@ -5255,7 +5263,7 @@ def build_source_context(
                 "ملاحظات هامشية رُبطت بهذا السؤال بحسب رقم السؤال أو تطابق النص: "
                 + " | ".join(str(note) for note in question["source_page_notes"])
             )
-        if question.get("source_passage_notes"):
+        if question.get("source_passage_notes") and not paragraph_context_unresolved:
             lines.append(
                 "ملاحظات محفوظة على القطعة المرتبطة بهذا السؤال: "
                 + " | ".join(str(note) for note in question["source_passage_notes"])
@@ -5265,7 +5273,7 @@ def build_source_context(
                 "تحذير سياق الفقرة المطلوبة: "
                 + str(question["source_passage_context_warning"])
             )
-        if question.get("passage_highlights"):
+        if question.get("passage_highlights") and not paragraph_context_unresolved:
             lines.append(
                 "جمل معلّمة في نص القطعة بالمصدر (قرائن سياقية؛ ليست إجابة محددة بذاتها):"
             )
@@ -5280,8 +5288,16 @@ def build_source_context(
                 + ". لا تخمّن أي جزء مفقود."
             )
 
-        passage_override = question.get("source_passage_context_override")
-        passage_text = question.get("passage_text")
+        passage_override = (
+            None
+            if paragraph_context_unresolved
+            else question.get("source_passage_context_override")
+        )
+        passage_text = (
+            None
+            if paragraph_context_unresolved
+            else question.get("passage_text")
+        )
         passage_id = question.get("passage_id")
         match_origin = question.get("match_origin")
         passage_title_override = None
@@ -5334,7 +5350,11 @@ def build_source_context(
                         "بالسؤال والخيارات من هذه القطعة المجاورة المختارة."
                     )
 
-        for related_passage in question.get("related_passage_segments") or []:
+        for related_passage in (
+            []
+            if paragraph_context_unresolved
+            else (question.get("related_passage_segments") or [])
+        ):
             if not isinstance(related_passage, dict):
                 continue
             paragraph_number = related_passage.get("paragraph_number")
