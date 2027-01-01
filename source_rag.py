@@ -1277,6 +1277,11 @@ def _attach_referenced_verbal_paragraphs(
                         f"question_id={row.get('id')}, paragraph={paragraph_number}, "
                         "origin=current_source_passage"
                     )
+                elif current_text.strip():
+                    # The current page has passage text, but not the requested
+                    # numbered paragraph. Do not retain its title/notes as if
+                    # they described an adjacent paragraph recovered later.
+                    mismatched.append(paragraph_number)
                 missing.append(paragraph_number)
 
         external_attached = {}
