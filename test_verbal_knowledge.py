@@ -852,6 +852,41 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertNotIn("الإجابة: ب)", answer)
 
 
+    def test_structured_analogy_retries_schema_failures_but_not_true_ambiguity(self):
+        from verbal_knowledge import should_retry_structured_analogy_answer
+
+        self.assertTrue(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ تعذر التحقق من تحليل الخيارات المنظم."
+            )
+        )
+        self.assertTrue(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ عدد أحكام الخيارات لا يطابق الخيارات الظاهرة."
+            )
+        )
+        self.assertTrue(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ تحليل النموذج لا يحافظ على اتجاه وآلية العلاقة المحددة صراحة في المصدر."
+            )
+        )
+        self.assertFalse(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ أكثر من خيار يطابق العلاقة بالمواصفات نفسها."
+            )
+        )
+        self.assertFalse(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ لم تُقرأ جميع أحرف الخيارات بالتتابع."
+            )
+        )
+        self.assertFalse(
+            should_retry_structured_analogy_answer(
+                "الإجابة: غير محسومة؛ توجد علاقات مصدرية مختلفة للزوج الأصلي."
+            )
+        )
+
+
     def test_structured_formatter_cannot_override_two_matching_saved_kan_sara_keys(self):
         query = (
             "كان : صار\n"
