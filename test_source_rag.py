@@ -5964,3 +5964,73 @@ class IhabParagraphProvenanceGuardTests(unittest.TestCase):
         self.assertEqual(resolved["option_text"], "٠,٥ ٪")
 
 
+
+
+    def test_same_number_wrong_topic_current_paragraph_triggers_section_recovery(self):
+        from source_rag import _attach_missing_verbal_section_passages
+
+        row = question(
+            "ihab_verbal",
+            id=4584,
+            source_page_id=552,
+            scan_page=230,
+            section_id=339,
+            section_name="التوحيدي والعالم الافتراضي",
+            section_number=76,
+            category="verbal",
+            subcategory="reading_comprehension",
+            question_text=(
+                "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان : "
+                "// وفقاً لما جاء في الفقرة (٥) العالم الافتراضي والمحاكاة يعملان بطريقة تجعل الشخص :"
+            ),
+            options=[
+                "يدرك طريقة عملها",
+                "يدرك عدم واقعيتها",
+                "غير واع بعدم واقعيتها",
+                "غير مدرك لأبعاد جاذبيتها",
+            ],
+            passage_text=(
+                "قطعة التوحيدي\\n"
+                "(٤) تتحدث هذه الفقرة عن إحراق الكتب في بيت التوحيدي."
+            ),
+            passage_title="قطعة التوحيدي",
+            needs_image=False,
+        )
+        query = (
+            "يفهم من الفقرة (٤) أن التقنية الافتراضية تعمل بشكل يجعل الانسان :\\n"
+            "أ) يدرك طريقة عملها"
+        )
+        correct_adjacent = {
+            "id": 138,
+            "passage_id": 138,
+            "source_code": "ihab_verbal",
+            "source_page_id": 551,
+            "scan_page": 229,
+            "section_id": 339,
+            "section_name": "التوحيدي والعالم الافتراضي",
+            "section_number": 76,
+            "passage_title": "قطعة العالم الافتراضي",
+            "passage_text": (
+                "قطعة العالم الافتراضي\\n"
+                "(٤) يعمل العالم الافتراضي والمحاكاة بطريقة تجعل الإنسان غير واع بعدم واقعيتها."
+            ),
+            "passage_match_score": 1.0,
+            "match_origin": "nearby_same_section_passage_row",
+        }
+
+        with patch(
+            "source_rag.search_verbal_passage_sections",
+            return_value=[correct_adjacent],
+        ) as section_search, patch(
+            "source_rag._nearby_verbal_passage_candidates",
+            return_value=[],
+        ):
+            _attach_missing_verbal_section_passages(object(), query, [row], 8)
+
+        section_search.assert_called_once()
+        self.assertIsNone(row.get("passage_text"))
+        self.assertEqual(len(row.get("related_passage_segments") or []), 1)
+        self.assertEqual(row["related_passage_segments"][0]["scan_page"], 229)
+        self.assertIn("العالم الافتراضي", row["related_passage_segments"][0]["passage_text"])
+        self.assertNotIn("إحراق الكتب", str(row.get("related_passage_segments")))
+        self.assertNotIn("source_passage_context_warning", row)
