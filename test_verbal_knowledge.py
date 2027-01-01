@@ -2587,6 +2587,41 @@ class VerbalKnowledgeTests(unittest.TestCase):
         self.assertIn("ask_gemini", called)
         self.assertIn("guard_exact_source_answer_consistency", called)
 
+    def test_photo_handler_uses_direct_source_analogy_before_gemini(self):
+        import ast
+        from pathlib import Path
+
+        source = Path("bot.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        handler = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "process_photo_for_answer"
+        )
+        calls = [
+            node for node in ast.walk(handler)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+        ]
+        called_names = {node.func.id for node in calls}
+        self.assertIn("search_verbal_analogy_evidence", called_names)
+        self.assertIn("format_direct_analogy_answer", called_names)
+        self.assertIn("should_use_direct_analogy_answer", called_names)
+        self.assertIn("ask_gemini", called_names)
+
+        direct_call_lines = [
+            node.lineno for node in calls
+            if node.func.id == "format_direct_analogy_answer"
+        ]
+        gemini_call_lines = [
+            node.lineno for node in calls
+            if node.func.id == "ask_gemini"
+        ]
+        self.assertTrue(direct_call_lines)
+        self.assertTrue(gemini_call_lines)
+        self.assertLess(min(direct_call_lines), min(gemini_call_lines))
+
+
     def test_generation_model_is_pinned_to_flash_lite(self):
         import ast
         from pathlib import Path
