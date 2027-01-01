@@ -4423,7 +4423,7 @@ def _ihab_open_answer_has_correction_conflict(row: Dict[str, Any]) -> bool:
     if not saved_answer or not question_text or not explanation:
         return False
     correction = re.search(
-        r"(?:التصحيح|التصويب|الصواب)\\s*[:：-]\\s*(.+)",
+        r"(?:التصحيح|التصويب|الصواب)\s*[:：-]\s*(.+)",
         explanation,
     )
     if not correction:
