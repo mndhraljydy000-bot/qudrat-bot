@@ -2074,6 +2074,10 @@ def search_verbal_analogy_evidence(
         candidate_pair = _parse_pair_line(candidate.get("question_text") or "")
         if not candidate_pair:
             continue
+        # Exact-stem answer rows must pass the dedicated option-set recovery
+        # check above or the exact RPC path; never seed every retrieved version.
+        if candidate_pair["signature"] == pairs[0]["signature"]:
+            continue
         relation = _relation_hint(candidate)
         direct_relevance = candidate_pair["signature"] in relevant_pair_signatures
         reverse_relevance = (
