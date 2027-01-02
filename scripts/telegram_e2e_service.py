@@ -134,8 +134,8 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
     if photo_base64:
         mime_type = str(case.get("mime_type") or "image/png").strip().lower()
         signatures = {
-            "image/png": b"\\x89PNG\\r\\n\\x1a\\n",
-            "image/jpeg": b"\\xff\\xd8\\xff",
+            "image/png": b"\x89PNG\r\n\x1a\n",
+            "image/jpeg": b"\xff\xd8\xff",
         }
         if mime_type not in signatures:
             raise ValueError(f"case {case_id}: mime_type must be image/png or image/jpeg")
@@ -148,7 +148,7 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
         if not image_bytes.startswith(signatures[mime_type]):
             raise ValueError(f"case {case_id}: image bytes do not match mime_type")
         filename = str(case.get("filename") or f"{case_id}.png").strip()
-        filename = filename.replace("/", "_").replace("\\\\", "_")[:100] or "qa-image.png"
+        filename = filename.replace("/", "_").replace("\\", "_")[:100] or "qa-image.png"
         photo_metadata = {
             "photo_sha256": hashlib.sha256(image_bytes).hexdigest(),
             "photo_size_bytes": len(image_bytes),
