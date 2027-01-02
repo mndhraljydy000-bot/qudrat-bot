@@ -165,8 +165,12 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"case {case_id}: image bytes do not match mime_type")
         filename = str(case.get("filename") or f"{case_id}.png").strip()
         filename = filename.replace("/", "_").replace("\\", "_")[:100] or "qa-image.png"
+        photo_sha256 = hashlib.sha256(image_bytes).hexdigest()
+        expected_sha256 = str(case.get("expected_sha256") or "").strip().lower()
+        if expected_sha256 and photo_sha256 != expected_sha256:
+            raise ValueError(f"case {case_id}: uploaded photo SHA-256 does not match expected source")
         photo_metadata = {
-            "photo_sha256": hashlib.sha256(image_bytes).hexdigest(),
+            "photo_sha256": photo_sha256,
             "photo_size_bytes": len(image_bytes),
             "photo_mime_type": mime_type,
         }
