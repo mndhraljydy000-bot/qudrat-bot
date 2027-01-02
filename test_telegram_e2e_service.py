@@ -98,6 +98,21 @@ class TelegramPhotoUploadTests(unittest.TestCase):
                 })
         api.assert_not_called()
 
+    def test_expected_sha256_mismatch_is_rejected_before_telegram_send(self) -> None:
+        encoded = base64.b64encode(PNG_BYTES).decode("ascii")
+        with (
+            patch.dict(qa.os.environ, {"TELEGRAM_QA_PHOTO_HASH_GUARD_B64": encoded}),
+            patch.object(qa, "telegram_api") as api,
+        ):
+            with self.assertRaisesRegex(ValueError, "SHA-256 does not match expected source"):
+                qa.run_one_case({
+                    "id": "hash-guard",
+                    "photo_env_var": "TELEGRAM_QA_PHOTO_HASH_GUARD_B64",
+                    "mime_type": "image/png",
+                    "expected_sha256": "0" * 64,
+                })
+        api.assert_not_called()
+
     def test_text_only_cases_keep_the_existing_send_message_path(self) -> None:
         with (
             patch.object(qa, "telegram_api", return_value={"message_id": 601}) as api,
