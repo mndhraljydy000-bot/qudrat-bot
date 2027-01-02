@@ -6,6 +6,8 @@ provided as private Render environment variables, never committed to GitHub.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import threading
@@ -41,13 +43,19 @@ class TelegramAPIError(RuntimeError):
     pass
 
 
-def telegram_api(method: str, data: dict[str, Any], timeout: int = 20) -> Any:
+def telegram_api(
+    method: str,
+    data: dict[str, Any],
+    timeout: int = 20,
+    files: dict[str, tuple[str, bytes, str]] | None = None,
+) -> Any:
     if not TOKEN:
         raise TelegramAPIError("TELEGRAM_QA_BOT_TOKEN is not configured")
     try:
         response = requests.post(
             f"{API_BASE}/{method}",
             data=data,
+            files=files,
             timeout=timeout,
         )
         response.raise_for_status()
@@ -112,13 +120,53 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
     case_id = str(case.get("id") or "unnamed")[:80]
     question = str(case.get("text") or "").strip()
     photo_url = str(case.get("photo_url") or "").strip()
+    photo_base64 = str(case.get("photo_base64") or "").strip()
     caption = str(case.get("caption") or question).strip()
-    if bool(question) == bool(photo_url):
-        raise ValueError(f"case {case_id}: provide exactly one of text or photo_url")
+    input_count = sum(bool(value) for value in (question, photo_url, photo_base64))
+    if input_count != 1:
+        raise ValueError(
+            f"case {case_id}: provide exactly one of text, photo_url, or photo_base64"
+        )
 
     command = f"/ask@{TARGET_BOT}"
     started = time.monotonic()
-    if photo_url:
+    photo_metadata: dict[str, Any] = {}
+    if photo_base64:
+        mime_type = str(case.get("mime_type") or "image/png").strip().lower()
+        signatures = {
+            "image/png": b"\\x89PNG\\r\\n\\x1a\\n",
+            "image/jpeg": b"\\xff\\xd8\\xff",
+        }
+        if mime_type not in signatures:
+            raise ValueError(f"case {case_id}: mime_type must be image/png or image/jpeg")
+        try:
+            image_bytes = base64.b64decode(photo_base64, validate=True)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"case {case_id}: photo_base64 is not valid base64") from exc
+        if not image_bytes or len(image_bytes) > 10 * 1024 * 1024:
+            raise ValueError(f"case {case_id}: image must be between 1 byte and 10 MiB")
+        if not image_bytes.startswith(signatures[mime_type]):
+            raise ValueError(f"case {case_id}: image bytes do not match mime_type")
+        filename = str(case.get("filename") or f"{case_id}.png").strip()
+        filename = filename.replace("/", "_").replace("\\\\", "_")[:100] or "qa-image.png"
+        photo_metadata = {
+            "photo_sha256": hashlib.sha256(image_bytes).hexdigest(),
+            "photo_size_bytes": len(image_bytes),
+            "photo_mime_type": mime_type,
+        }
+        send_result = telegram_api(
+            "sendPhoto",
+            {
+                "chat_id": f"@{GROUP}",
+                "caption": f"{command} {caption}".strip(),
+                "disable_notification": True,
+            },
+            timeout=60,
+            files={
+                "photo": (filename, image_bytes, mime_type),
+            },
+        )
+    elif photo_url:
         if not photo_url.startswith("https://"):
             raise ValueError(f"case {case_id}: photo_url must use HTTPS")
         send_result = telegram_api(
@@ -152,6 +200,7 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
             "status": "timeout",
             "sent_message_id": sent_message_id,
             "elapsed_ms": elapsed_ms,
+            **photo_metadata,
         }
 
     sender = answer.get("from") or {}
@@ -164,6 +213,7 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
         "answer_sender": sender.get("username"),
         "elapsed_ms": elapsed_ms,
         "answer": reply_text[:3500],
+        **photo_metadata,
     }
 
 
