@@ -120,13 +120,29 @@ def run_one_case(case: dict[str, Any]) -> dict[str, Any]:
     case_id = str(case.get("id") or "unnamed")[:80]
     question = str(case.get("text") or "").strip()
     photo_url = str(case.get("photo_url") or "").strip()
-    photo_base64 = str(case.get("photo_base64") or "").strip()
+    inline_photo_base64 = str(case.get("photo_base64") or "").strip()
+    photo_env_var = str(case.get("photo_env_var") or "").strip()
     caption = str(case.get("caption") or question).strip()
-    input_count = sum(bool(value) for value in (question, photo_url, photo_base64))
+    input_count = sum(
+        bool(value)
+        for value in (question, photo_url, inline_photo_base64, photo_env_var)
+    )
     if input_count != 1:
         raise ValueError(
-            f"case {case_id}: provide exactly one of text, photo_url, or photo_base64"
+            f"case {case_id}: provide exactly one of text, photo_url, photo_base64, or photo_env_var"
         )
+    photo_base64 = inline_photo_base64
+    if photo_env_var:
+        if (
+            not photo_env_var.startswith("TELEGRAM_QA_PHOTO_")
+            or not photo_env_var.replace("_", "").isalnum()
+        ):
+            raise ValueError(
+                f"case {case_id}: photo_env_var must use the TELEGRAM_QA_PHOTO_ prefix"
+            )
+        photo_base64 = str(os.environ.get(photo_env_var) or "").strip()
+        if not photo_base64:
+            raise ValueError(f"case {case_id}: the configured photo environment variable is empty")
 
     command = f"/ask@{TARGET_BOT}"
     started = time.monotonic()
