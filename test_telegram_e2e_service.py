@@ -49,6 +49,34 @@ class TelegramPhotoUploadTests(unittest.TestCase):
         self.assertEqual(result["photo_size_bytes"], len(PNG_BYTES))
         self.assertEqual(result["photo_sha256"], hashlib.sha256(PNG_BYTES).hexdigest())
 
+    def test_private_photo_environment_variable_uploads_exact_bytes(self) -> None:
+        encoded = base64.b64encode(PNG_BYTES).decode("ascii")
+        with (
+            patch.dict(qa.os.environ, {"TELEGRAM_QA_PHOTO_PAGE_1_B64": encoded}),
+            patch.object(qa, "telegram_api", return_value={"message_id": 701}) as api,
+            patch.object(qa, "find_reply", return_value=self.reply),
+        ):
+            result = qa.run_one_case({
+                "id": "private-photo-env",
+                "photo_env_var": "TELEGRAM_QA_PHOTO_PAGE_1_B64",
+                "mime_type": "image/png",
+                "caption": "private QA image",
+            })
+
+        uploaded = api.call_args.kwargs["files"]["photo"]
+        self.assertEqual(uploaded[1], PNG_BYTES)
+        self.assertEqual(result["photo_sha256"], hashlib.sha256(PNG_BYTES).hexdigest())
+
+    def test_photo_environment_variable_cannot_reference_secrets(self) -> None:
+        with patch.object(qa, "telegram_api") as api:
+            with self.assertRaisesRegex(ValueError, "TELEGRAM_QA_PHOTO_ prefix"):
+                qa.run_one_case({
+                    "id": "secret-env-guard",
+                    "photo_env_var": "TELEGRAM_QA_BOT_TOKEN",
+                    "mime_type": "image/png",
+                })
+        api.assert_not_called()
+
     def test_invalid_base64_is_rejected_before_telegram_send(self) -> None:
         with patch.object(qa, "telegram_api") as api:
             with self.assertRaisesRegex(ValueError, "not valid base64"):
